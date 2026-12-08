@@ -80,9 +80,6 @@
       <span class="name">{result.region || "?"}</span>
       {#if result.region_reachable}
         <span class="ok">reachable</span>
-        {#if !result.in_logic && !result.glitched && !result.rule_passes}
-          <div class="dim">The region is reachable, so the location's own rule is what fails.</div>
-        {/if}
       {:else}
         <span class="no">not reachable</span>
         {#if result.blocked.length}

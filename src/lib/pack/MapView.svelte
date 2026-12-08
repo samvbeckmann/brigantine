@@ -3,7 +3,6 @@
   // Wheel zooms around the cursor, dragging pans, double-click refits.
   // Clicking a pin opens its sections. What is checked comes from the AP
   // connection only; nothing here marks locations by hand.
-  import ItemIcon from "./ItemIcon.svelte";
   import { pack, type IndexedPin } from "./store.svelte";
   import { packClient } from "./client";
   import { ap } from "../ap/store.svelte";
@@ -122,15 +121,23 @@
 
   // The open pin popup, placed in panel coordinates next to the pin.
   let popup: IndexedPin | null = $state(null);
+  /** The popup's rendered height, so it can be moved up to stay on screen. */
+  let popupH = $state(0);
+  let boxW = $state(0);
+  let boxH = $state(0);
   const popupPos = $derived.by(() => {
     if (!popup || !box) return null;
     const { outer } = pinBox(popup.pin);
     const x = tx + popup.pin.x * k + (outer * k) / 2 + 6;
     const y = ty + popup.pin.y * k - 10;
-    const w = box.clientWidth;
-    const h = box.clientHeight;
     const pw = 300;
-    return { left: Math.max(4, Math.min(x, w - pw - 4)), top: Math.max(4, Math.min(y, h - 120)), maxHeight: h - 8 };
+    const maxHeight = boxH - 8;
+    const h = Math.min(popupH, maxHeight);
+    return {
+      left: Math.max(4, Math.min(x, boxW - pw - 4)),
+      top: Math.max(4, Math.min(y, boxH - h - 4)),
+      maxHeight,
+    };
   });
 
   // The tracked slot's AP locations behind the open popup's sections, for
@@ -139,9 +146,7 @@
   let hintNote: string | null = $state(null);
   $effect(() => {
     const p = popup;
-    popupLocs = null;
-    hintNote = null;
-    explainLoc = null;
+    void pack.sections; // fetch again when checks come in
     if (!p || !pack.bound) return;
     let stale = false;
     packClient.sectionLocations([...new Set(p.pin.sections)]).then(
@@ -164,7 +169,21 @@
   });
   /** Whether Universal Tracker has results for the tracked slot. */
   const utTracking = $derived(!!hintSlot && !!ut.slots[String(hintSlot.id)]?.ok);
-  let explainLoc: number | null = $state(null);
+  let openLoc: number | null = $state(null);
+  /** Opens a check's details (why it is or is not in logic, and Hint), or
+   *  closes them when already open. */
+  function toggle(id: number) {
+    openLoc = openLoc === id ? null : id;
+  }
+
+  // A new popup starts clean; the old one's locations, note and open
+  // explanation do not carry over.
+  $effect.pre(() => {
+    void popup;
+    popupLocs = null;
+    hintNote = null;
+    openLoc = null;
+  });
 
   const unchecked = (section: number) => ((popupLocs as SectionLocations | null)?.sections[String(section)] ?? []).filter((l) => !l.checked);
 
@@ -233,6 +252,26 @@
   }
 </script>
 
+{#snippet details(l: { id: number; name: string }, s: number)}
+  <div class="details">
+    {#if hintSlot && (pack.highlights[s] ?? 0) === Highlight.None}
+      <button
+        class="ask"
+        title={hintCost > hintSlot.hint_points
+          ? `A hint costs ${hintCost} points; ${hintSlot.name} has ${hintSlot.hint_points}.`
+          : `Send !hint_location ${l.name} as ${hintSlot.name}. ${hintCost ? `Costs ${hintCost} of your ${hintSlot.hint_points} hint points.` : "Hints are free on this server."}`}
+        disabled={hintCost > hintSlot.hint_points}
+        onclick={() => hint(l.name)}
+      >Hint{hintCost ? ` (${hintCost} points)` : ""}</button>
+    {/if}
+    {#if hintSlot && utTracking}
+      <Explain slot={hintSlot.id} location={l.id} />
+    {:else}
+      <p class="note">Universal Tracker is not tracking this slot, so there is no logic explanation.</p>
+    {/if}
+  </div>
+{/snippet}
+
 <svelte:window onkeydown={keydown} />
 
 <div class="mapview">
@@ -247,6 +286,8 @@
   <div
     class="viewport"
     bind:this={box}
+    bind:clientWidth={boxW}
+    bind:clientHeight={boxH}
     onwheel={wheel}
     onpointerdown={down}
     onpointermove={move}
@@ -304,7 +345,7 @@
 
     {#if popup && popupPos && pack.view}
       {@const loc = pack.view.locations[popup.pin.location]}
-      <div class="popup" style:left="{popupPos.left}px" style:top="{popupPos.top}px" style:max-height="{popupPos.maxHeight}px">
+      <div class="popup" bind:offsetHeight={popupH} style:left="{popupPos.left}px" style:top="{popupPos.top}px" style:max-height="{popupPos.maxHeight}px">
         <div class="title">
           <strong>{loc.name}</strong>
           <button class="x" onclick={() => (popup = null)} aria-label="Close">✕</button>
@@ -312,60 +353,29 @@
         {#each pack.pinSections(popup.pin) as { own, target: s } (own)}
           {@const def = pack.view.sections[s]}
           {@const left = pack.sections[s]}
-          {@const shownName = pack.view.sections[own].name || def.name}
-          <div class="section {levelClass(pack.levels.sections[own] ?? Level.Normal)}" class:done={pack.sectionDone(s)}>
-            {#if shownName}
-              <div class="sname">
-                <span class="dot"></span>{shownName}
-                {#if HIGHLIGHT[pack.highlights[s] ?? 0]}
-                  {@const hl = HIGHLIGHT[pack.highlights[s]]}
-                  <span class="hint" style:color={hl.color} title={hl.label}>★</span>
-                {/if}
-              </div>
-            {/if}
-            {#if hintSlot && !pack.sectionDone(s)}
-              {#each unchecked(s) as l (l.id)}
-                {@const hinted = (pack.highlights[s] ?? 0) !== Highlight.None}
-                {@const many = unchecked(s).length > 1}
-                <div class="asks">
-                {#if many}<span class="lname">{l.name}</span>{/if}
-                {#if !hinted}
-                <button
-                  class="ask"
-                  title={hintCost > hintSlot.hint_points
-                    ? `A hint costs ${hintCost} points; ${hintSlot.name} has ${hintSlot.hint_points}.`
-                    : `Send !hint_location ${l.name} as ${hintSlot.name}. ${hintCost ? `Costs ${hintCost} of your ${hintSlot.hint_points} hint points.` : "Hints are free on this server."}`}
-                  disabled={hintCost > hintSlot.hint_points}
-                  onclick={() => hint(l.name)}
-                >Hint{hintCost ? ` (${hintCost})` : ""}</button>
-                {/if}
-                {#if utTracking}
-                  <button
-                    class="ask"
-                    aria-expanded={explainLoc === l.id}
-                    title="Why is this {pack.levels.sections[s] === Level.Normal ? '' : 'not '}in logic? (Universal Tracker)"
-                    onclick={() => (explainLoc = explainLoc === l.id ? null : l.id)}
-                  >Why?</button>
-                {/if}
-                </div>
-                {#if explainLoc === l.id}<Explain slot={hintSlot.id} location={l.id} />{/if}
+          {@const shownName = pack.view.sections[own].name || def.name || loc.name}
+          {@const done = pack.sectionDone(s)}
+          {@const locs = hintSlot && !done ? unchecked(s) : []}
+          {@const one = locs.length === 1 ? locs[0] : null}
+          <div class="section {levelClass(pack.levels.sections[own] ?? Level.Normal)}" class:done>
+            {#snippet label()}
+              <span class="dot"></span><span class="name">{shownName}</span>
+              {#if def.item_count > 1 && !done}<span class="left">{left}/{def.item_count} left</span>{/if}
+              {#if HIGHLIGHT[pack.highlights[s] ?? 0]}
+                {@const hl = HIGHLIGHT[pack.highlights[s]]}
+                <span class="hint" style:color={hl.color} title={hl.label}>★</span>
+              {/if}
+            {/snippet}
+            {#if one}
+              <button class="sname open" aria-expanded={openLoc === one.id} onclick={() => toggle(one.id)}>{@render label()}</button>
+              {#if openLoc === one.id}{@render details(one, s)}{/if}
+            {:else}
+              <div class="sname">{@render label()}</div>
+              {#each locs as l (l.id)}
+                <button class="lname" aria-expanded={openLoc === l.id} onclick={() => toggle(l.id)}>{l.name}</button>
+                {#if openLoc === l.id}{@render details(l, s)}{/if}
               {/each}
             {/if}
-            <div class="chests">
-              {#if def.item_count === 0}
-                {#each def.hosted_item as code (code)}
-                  <span class="hosted" title="Hosted item"><ItemIcon {code} width={24} height={24} /></span>
-                {/each}
-              {:else}
-                {#each Array(def.item_count) as _, c (c)}
-                  {@const opened = c >= left}
-                  {@const img = pack.url(opened ? def.chest_opened_img : def.chest_unopened_img)}
-                  <span class="chest" class:opened title={opened ? "Checked" : "Not checked"}>
-                    {#if img}<img src={img} alt="" />{:else}<span class="glyph">{opened ? "✓" : "■"}</span>{/if}
-                  </span>
-                {/each}
-              {/if}
-            </div>
           </div>
         {/each}
         {#if hintNote}<p class="note">{hintNote}</p>{/if}
@@ -521,6 +531,7 @@
   .popup {
     position: absolute;
     z-index: 10;
+    box-sizing: border-box;
     width: 300px;
     overflow: auto;
     padding: 0.4rem;
@@ -551,8 +562,32 @@
     display: flex;
     align-items: center;
     gap: 0.35rem;
+    width: 100%;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: none;
+    border: none;
+  }
+  .name {
+    min-width: 0;
+  }
+  button.sname,
+  .lname {
+    cursor: pointer;
+    border-radius: 3px;
+  }
+  button.sname:hover,
+  .lname:hover,
+  button[aria-expanded="true"] {
+    background: var(--bg-hover);
+  }
+  .details {
+    margin: 0.2rem 0 0.3rem 0.9rem;
   }
   .dot {
+    display: inline-block;
     flex: none;
     width: 8px;
     height: 8px;
@@ -562,6 +597,11 @@
   .hint {
     text-shadow: 0 0 2px #000;
   }
+  .left {
+    margin-left: auto;
+    font-size: 0.72rem;
+    color: var(--text-dim);
+  }
   .section.done .sname {
     color: var(--text-dim);
     text-decoration: line-through;
@@ -569,47 +609,22 @@
   .section.done .dot {
     background: #3f3f3f;
   }
-  .chests {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 3px;
-    margin-top: 2px;
-  }
-  .chest {
-    display: inline-block;
-    box-sizing: border-box;
-    width: 24px;
-    height: 24px;
-    text-align: center;
-    line-height: 22px;
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    background: var(--bg-bar);
-  }
-  .chest img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-  .chest .glyph {
-    color: var(--text);
-  }
-  .chest.opened .glyph {
-    color: var(--text-dim);
-  }
-  .asks {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.3rem;
-    margin: 0.15rem 0 0.15rem 0.9rem;
-  }
+  /* One check of a section that holds several, indented under it. */
   .lname {
-    font-size: 0.75rem;
-    color: var(--text-dim);
+    display: block;
+    width: calc(100% - 0.9rem);
+    margin-left: 0.9rem;
+    padding: 0.05rem 0.2rem;
+    font: inherit;
+    font-size: 0.78rem;
+    color: var(--text);
+    text-align: left;
+    background: none;
+    border: none;
   }
   .ask {
     display: block;
+    margin-bottom: 0.25rem;
     font: inherit;
     font-size: 0.75rem;
     color: var(--text-dim);
