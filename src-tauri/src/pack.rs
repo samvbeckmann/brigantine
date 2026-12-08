@@ -10,6 +10,7 @@
 //! Windows; `pack://localhost/...` elsewhere). The generation changes with
 //! every load, so the webview never shows a cached image from another pack.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
@@ -74,6 +75,24 @@ impl PackManager {
         rx.await.map_err(|_| CommandError::msg("the pack host stopped"))
     }
 
+    /// Universal Tracker's result for a slot: (in logic, glitched) location
+    /// ids, or `None` when UT has nothing usable for it.
+    pub fn ut_logic(&self, slot: SlotId, logic: Option<(Vec<i64>, Vec<i64>)>) {
+        self.send(Box::new(move |h| {
+            match logic {
+                Some((a, b)) => {
+                    h.ut.insert(slot, (a.into_iter().collect(), b.into_iter().collect()));
+                }
+                None => {
+                    h.ut.remove(&slot);
+                }
+            }
+            if h.loaded.as_ref().is_some_and(|l| l.bound == Some(slot)) {
+                h.after_change(false);
+            }
+        }));
+    }
+
     /// Hands Archipelago events to the pack (from the AP pump).
     pub fn tracker_events(&self, events: Vec<TrackerEvent>) {
         if !events.is_empty() {
@@ -93,7 +112,7 @@ pub fn start_host(app: AppHandle, state: &AppState) {
     std::thread::Builder::new()
         .name("pack-host".into())
         .spawn(move || {
-            let mut host = Host { app, loaded: None };
+            let mut host = Host { app, loaded: None, ut: HashMap::new() };
             while let Ok(job) = rx.recv() {
                 // A panicking script binding must not take the host down.
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut host))).is_err() {
@@ -114,11 +133,27 @@ struct Loaded {
     /// slot playing the pack's game.
     choice: Option<SlotId>,
     bound: Option<SlotId>,
+    logic: LogicSource,
 }
+
+/// Where pin colours come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogicSource {
+    /// Universal Tracker when it has results for the tracked slot and the
+    /// pack maps AP locations to its sections; else the pack's own rules.
+    Auto,
+    Pack,
+    Ut,
+}
+
+type UtSets = (HashSet<i64>, HashSet<i64>);
 
 pub struct Host {
     app: AppHandle,
     loaded: Option<Loaded>,
+    /// Universal Tracker results per slot.
+    ut: HashMap<SlotId, UtSets>,
 }
 
 /// Everything the frontend needs to draw a pack.
@@ -143,7 +178,7 @@ fn game_matches(pack_game: &str, game: &str) -> bool {
 }
 
 impl Loaded {
-    fn view(&self) -> Value {
+    fn view(&self, ut: &HashMap<SlotId, UtSets>) -> Value {
         let c = self.rt.core();
         let p = &c.pack;
         let mut v = serde_json::to_value(PackView {
@@ -162,15 +197,31 @@ impl Loaded {
         })
         .unwrap_or(Value::Null);
         drop(c);
-        v["dynamic"] = self.dynamic();
+        v["dynamic"] = self.dynamic(ut);
         v
     }
 
-    fn dynamic(&self) -> Value {
+    fn dynamic(&self, ut: &HashMap<SlotId, UtSets>) -> Value {
         let mut d = self.rt.dyn_state();
         d["generation"] = json!(self.generation);
         d["choice"] = json!(self.choice);
         d["bound"] = json!(self.bound);
+        let mapped = self.rt.location_mapping().len();
+        let result = self.bound.and_then(|b| ut.get(&b));
+        let use_ut = match self.logic {
+            LogicSource::Pack => false,
+            LogicSource::Auto | LogicSource::Ut => result.is_some() && mapped > 0,
+        };
+        if use_ut {
+            let (a, b) = result.unwrap();
+            d["levels"] = serde_json::to_value(self.rt.ut_levels(a, b)).unwrap_or(Value::Null);
+        }
+        d["logic"] = json!({
+            "source": self.logic,
+            "active": if use_ut { "ut" } else { "pack" },
+            "ut_available": result.is_some(),
+            "mapped_locations": mapped,
+        });
         d
     }
 
@@ -299,7 +350,7 @@ impl Host {
         for (name, value) in l.rt.take_ui_hints() {
             let _ = self.app.emit(HINT_EVENT, json!({ "name": name, "value": value }));
         }
-        let _ = self.app.emit(STATE_EVENT, l.dynamic());
+        let _ = self.app.emit(STATE_EVENT, l.dynamic(&self.ut));
     }
 
     fn with_loaded<T>(&mut self, save: bool, f: impl FnOnce(&Runtime) -> T) -> CmdResult<T> {
@@ -344,11 +395,11 @@ pub async fn pack_open(state: State<'_, AppState>, path: String, variant: String
                 }
             }
             let files = rt.core().pack.files();
-            h.loaded = Some(Loaded { rt, generation, save_path, choice: None, bound: None });
+            h.loaded = Some(Loaded { rt, generation, save_path, choice: None, bound: None, logic: LogicSource::Auto });
             h.rebind();
             h.after_change(false);
             let l = h.loaded.as_ref().expect("just loaded");
-            Ok((l.view(), files))
+            Ok((l.view(&h.ut), files))
         })
         .await??;
     *state.packs.files.lock().unwrap() = Some((generation, result.1));
@@ -357,7 +408,7 @@ pub async fn pack_open(state: State<'_, AppState>, path: String, variant: String
 
 #[tauri::command]
 pub async fn pack_current(state: State<'_, AppState>) -> CmdResult<Option<Value>> {
-    state.packs.run(|h| h.loaded.as_ref().map(Loaded::view)).await
+    state.packs.run(|h| h.loaded.as_ref().map(|l| l.view(&h.ut))).await
 }
 
 #[tauri::command]
@@ -413,6 +464,20 @@ pub async fn pack_bind(state: State<'_, AppState>, slot: Option<SlotId>) -> CmdR
             let l = h.loaded.as_mut().ok_or_else(|| CommandError::msg("no pack is loaded"))?;
             l.choice = slot;
             h.rebind();
+            h.after_change(false);
+            Ok(())
+        })
+        .await?
+}
+
+/// Chooses where pin colours come from.
+#[tauri::command]
+pub async fn pack_set_logic(state: State<'_, AppState>, source: LogicSource) -> CmdResult<()> {
+    state
+        .packs
+        .run(move |h| -> CmdResult<()> {
+            let l = h.loaded.as_mut().ok_or_else(|| CommandError::msg("no pack is loaded"))?;
+            l.logic = source;
             h.after_change(false);
             Ok(())
         })

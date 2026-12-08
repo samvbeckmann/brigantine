@@ -17,6 +17,9 @@ pub struct Settings {
     pub connections: Vec<SavedConnection>,
     /// The PopTracker pack shown in the map and item panels.
     pub pack: Option<PackChoice>,
+    /// The Archipelago install used for Universal Tracker logic; empty
+    /// means find it automatically.
+    pub archipelago_dir: String,
 }
 
 impl Default for Settings {
@@ -27,6 +30,7 @@ impl Default for Settings {
             server: String::new(),
             connections: Vec::new(),
             pack: None,
+            archipelago_dir: String::new(),
         }
     }
 }

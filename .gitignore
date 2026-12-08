@@ -11,3 +11,4 @@ vite.config.ts.timestamp-*
 
 # Rust build output (workspace root)
 /target/
+__pycache__/

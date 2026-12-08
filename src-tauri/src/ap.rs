@@ -11,7 +11,7 @@ use std::{
 };
 
 use brigantine_ap::{
-    ConnEvent, ConnHandle, ConnectParams, DataPackageCache, Session, SlotId, Snapshot, UiEvent,
+    ConnEvent, ConnHandle, ConnectParams, DataPackageCache, Session, SlotId, Snapshot, TrackerEvent, UiEvent,
     connection,
     protocol::{ClientMessage, HintStatus},
 };
@@ -66,6 +66,15 @@ impl ApManager {
             .filter(|id| s.is_connected(*id))
             .filter_map(|id| s.slot_game(id).map(|g| (id, g)))
             .collect()
+    }
+
+    pub(crate) fn ut_input(&self, id: SlotId) -> Option<brigantine_ap::UtInput> {
+        self.session.lock().unwrap().ut_input(id)
+    }
+
+    pub(crate) fn connected_slot_ids(&self) -> Vec<SlotId> {
+        let s = self.session.lock().unwrap();
+        s.slot_ids().into_iter().filter(|id| s.is_connected(*id)).collect()
     }
 
     pub(crate) fn tracker_replay(&self, id: SlotId) -> Vec<brigantine_ap::TrackerEvent> {
@@ -129,6 +138,15 @@ pub fn start_pump(app: AppHandle, state: &AppState) {
             }
             for ui in &applied.ui {
                 let _ = app.emit(EVENT, ui);
+            }
+            // UT needs items, checks, hints and slot_data.
+            let hints_changed = applied.ui.iter().any(|e| matches!(e, UiEvent::Hints { .. }));
+            let ut_relevant = applied
+                .tracker
+                .iter()
+                .any(|e| !matches!(e, TrackerEvent::Retrieved { .. } | TrackerEvent::SetReply { .. } | TrackerEvent::Bounced { .. }));
+            if hints_changed || ut_relevant {
+                state.ut.slot_changed(id);
             }
             state.packs.tracker_events(applied.tracker);
         }
@@ -232,6 +250,7 @@ pub async fn ap_reconnect(state: State<'_, AppState>, id: SlotId) -> Result<(), 
 #[tauri::command]
 pub fn ap_remove(app: AppHandle, state: State<'_, AppState>, id: SlotId) {
     state.ap.conns.lock().unwrap().remove(&id); // dropping the handle closes it
+    state.ut.slot_removed(id);
     let events = state.ap.session.lock().unwrap().remove_slot(id);
     emit_all(&app, events);
 }

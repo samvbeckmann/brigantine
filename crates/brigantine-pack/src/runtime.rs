@@ -126,6 +126,8 @@ pub struct Core {
     lua_items: Vec<RegistryKey>,
     /// Layout code → Lua item index, for codes no JSON item provides.
     pub lua_codes: HashMap<String, usize>,
+    /// AP location id → sections, from the pack's `LOCATION_MAPPING`.
+    ap_locations: Option<Rc<HashMap<i64, Vec<usize>>>>,
     handlers: HashMap<Handler, Vec<(String, RegistryKey)>>,
     watches: Vec<(String, String, RegistryKey)>,
     section_watchers: Vec<(String, RegistryKey)>,
@@ -714,33 +716,31 @@ fn evaluate_all(lua: &Lua) -> Levels {
             let mut visible = loc_visible[pin.location]
                 && rules_pass(lua, &restrict)
                 && (force.is_empty() || eval_rules(lua, &force) == level::NONE);
-            // Sections shown in this pin: visible ones, by the pin's own
-            // (possibly ref) section entries.
-            let mut shown: Vec<usize> = pin
-                .own
-                .iter()
-                .zip(&pin.sections)
-                .filter(|(own, _)| out.section_visible[**own])
-                .map(|(_, t)| *t)
-                .collect();
-            if !pin.own.is_empty() && shown.is_empty() {
-                // A hidden pin still gets a meaningful level.
+            // A pin whose sections are all hidden is hidden too.
+            if !pin.own.is_empty() && !pin.own.iter().any(|o| out.section_visible[*o]) {
                 visible = false;
-                shown = pin.sections.clone();
             }
-            let open: Vec<u8> = {
-                let c = core.borrow();
-                shown
-                    .iter()
-                    .filter(|&&s| !section_done(&c, s))
-                    .map(|&s| out.sections[s])
-                    .collect()
-            };
-            out.pins.push(combine(open).unwrap_or(level::CLEARED));
             out.pin_visible.push(visible);
         }
+        out.pins = pin_levels(&core.borrow(), &pins, &out.sections, &out.section_visible);
         out
     })
+}
+
+/// Each pin's level from its sections' levels: the sections it shows (all
+/// of them when every one is hidden), not done, combined; Cleared when
+/// none is left.
+fn pin_levels(c: &Core, pins: &[crate::Pin], sections: &[u8], visible: &[bool]) -> Vec<u8> {
+    pins.iter()
+        .map(|pin| {
+            let mut shown: Vec<usize> =
+                pin.own.iter().zip(&pin.sections).filter(|(o, _)| visible[**o]).map(|(_, t)| *t).collect();
+            if shown.is_empty() {
+                shown = pin.sections.clone();
+            }
+            combine(shown.iter().filter(|&&s| !section_done(c, s)).map(|&s| sections[s])).unwrap_or(level::CLEARED)
+        })
+        .collect()
 }
 
 fn section_done(c: &Core, s: usize) -> bool {
@@ -1248,6 +1248,7 @@ impl Runtime {
             levels: Levels::default(),
             lua_items: Vec::new(),
             lua_codes: HashMap::new(),
+            ap_locations: None,
             handlers: HashMap::new(),
             watches: Vec::new(),
             section_watchers: Vec::new(),
@@ -1323,6 +1324,70 @@ impl Runtime {
     pub fn evaluate(&self) {
         let levels = evaluate_all(&self.lua);
         self.core.borrow_mut().levels = levels;
+    }
+
+    /// AP location id → the sections it checks, read from the pack's
+    /// `LOCATION_MAPPING` global (the usual AP pack convention: id → list of
+    /// `"@Location/Section"` codes). Empty when the pack has none.
+    pub fn location_mapping(&self) -> Rc<HashMap<i64, Vec<usize>>> {
+        if let Some(m) = &self.core.borrow().ap_locations {
+            return m.clone();
+        }
+        let mut map: HashMap<i64, Vec<usize>> = HashMap::new();
+        if let Ok(LuaValue::Table(t)) = self.lua.globals().get::<LuaValue>("LOCATION_MAPPING") {
+            let mut c = self.core.borrow_mut();
+            c.sync();
+            let locs = &c.pack.locations;
+            let mut codes = Vec::new();
+            for (k, v) in t.pairs::<LuaValue, LuaValue>().flatten() {
+                let Some(id) = number(&k).map(|n| n as i64) else { continue };
+                codes.clear();
+                collect_location_codes(&v, &mut codes, 0);
+                let secs: Vec<usize> =
+                    codes.iter().filter_map(|code| locs.find_section(code)).map(|s| locs.target(s).unwrap_or(s)).collect();
+                if !secs.is_empty() {
+                    map.entry(id).or_default().extend(secs);
+                }
+            }
+        }
+        let m = Rc::new(map);
+        if !m.is_empty() {
+            self.core.borrow_mut().ap_locations = Some(m.clone());
+        }
+        m
+    }
+
+    /// The pack's levels with section reachability taken from Universal
+    /// Tracker instead: sections mapped to an in-logic location are Normal,
+    /// to a glitched one Sequence Break, otherwise None. Sections the pack
+    /// does not map keep the pack's own logic. Visibility stays the pack's.
+    pub fn ut_levels(&self, in_logic: &HashSet<i64>, glitched: &HashSet<i64>) -> Levels {
+        let map = self.location_mapping();
+        let mut over: HashMap<usize, u8> = HashMap::new();
+        for (id, secs) in map.iter() {
+            let l = if in_logic.contains(id) {
+                level::NORMAL
+            } else if glitched.contains(id) {
+                level::SEQUENCE_BREAK
+            } else {
+                level::NONE
+            };
+            for &s in secs {
+                let e = over.entry(s).or_insert(level::NONE);
+                *e = (*e).max(l);
+            }
+        }
+        let c = self.core.borrow();
+        let mut out = c.levels.clone();
+        for si in 0..out.sections.len() {
+            let t = c.pack.locations.target(si).unwrap_or(si);
+            if let Some(&l) = over.get(&t) {
+                out.sections[si] = l;
+            }
+        }
+        let pins = c.pack.locations.pins();
+        out.pins = pin_levels(&c, &pins, &out.sections, &out.section_visible);
+        out
     }
 
     pub fn lua_item_looks(&self) -> Vec<LuaItemLook> {
@@ -1569,6 +1634,26 @@ impl Runtime {
     }
 }
 
+/// `"@Location/Section"` strings in a mapping entry, also one level of
+/// nested lists.
+fn collect_location_codes(v: &LuaValue, out: &mut Vec<String>, depth: u8) {
+    match v {
+        LuaValue::String(s) => {
+            if let Ok(s) = s.to_str() {
+                if s.starts_with('@') {
+                    out.push(s.to_string());
+                }
+            }
+        }
+        LuaValue::Table(t) if depth < 2 => {
+            for x in t.clone().sequence_values::<LuaValue>().flatten() {
+                collect_location_codes(&x, out, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Item codes used by `item` and `itemgrid` layout nodes.
 fn collect_codes(v: &Value, out: &mut HashSet<String>) {
     match v {
@@ -1667,6 +1752,7 @@ mod tests {
             s.AvailableChestCount = s.AvailableChestCount - 1
         end)
         Archipelago:AddRetrievedHandler("r", function(k, v) last_retrieved = k end)
+        LOCATION_MAPPING = { [100] = {"@Cave/Chest"}, [101] = {"@Cave/Deep"}, [102] = {{"@Hidden/Thing"}}, [103] = {"bow"} }
         print("doubled", h.double(21))
     "#;
 
@@ -1725,6 +1811,23 @@ mod tests {
         let n = rt.lua.load(r#"Archipelago:Get({"a"}) Archipelago:SetNotify("b") Archipelago:LocationChecks({1})"#).exec();
         assert!(n.is_ok());
         assert_eq!(rt.take_outgoing(), vec![Outgoing::Get(vec!["a".into()]), Outgoing::SetNotify(vec!["b".into()])]);
+    }
+
+    #[test]
+    fn universal_tracker_levels() {
+        let (_d, rt) = pack(INIT);
+        let m = rt.location_mapping();
+        assert_eq!((m.len(), m[&100].clone(), m[&102].clone()), (3, vec![0], vec![2]));
+        let set = |v: &[i64]| v.iter().copied().collect::<HashSet<i64>>();
+        let l = rt.ut_levels(&set(&[100]), &set(&[101]));
+        assert_eq!(&l.sections[..3], &[level::NORMAL, level::SEQUENCE_BREAK, level::NONE]);
+        assert_eq!(l.pins[0], level::NORMAL);
+        let l = rt.ut_levels(&set(&[]), &set(&[]));
+        assert_eq!(l.pins[0], level::NONE);
+        // The pack's own levels are untouched.
+        assert_eq!(rt.core().levels.pins[0], level::NONE);
+        rt.set_section(0, 0);
+        assert_eq!(rt.ut_levels(&set(&[101]), &set(&[])).pins[0], level::NORMAL);
     }
 
     #[test]

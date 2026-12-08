@@ -149,7 +149,7 @@ Tauri's MSI or NSIS installer, auto-update through the Tauri updater with GitHub
 | 1 | Text client ✅ (2026-12-08) | Connect 1..n slots; chat, feeds, hints, received items reach parity with Axolotl's core |
 | 2 | Pack viewer ✅ (2026-12-08) | Load a PopTracker pack; render maps, pins and item grid; manual clicking works (no logic) |
 | 3 | Pack logic ✅ (2026-12-08, 2 packs so far) | Lua runtime + rule evaluator; AP autotracking handlers; pin colours match PopTracker on 5+ real packs |
-| 4 | UT bridge | Bridge apworld; in-logic list from UT for a slot; pins coloured by UT; name mapping |
+| 4 | UT bridge ✅ (2026-12-08) | Bridge apworld; in-logic list from UT for a slot; pins coloured by UT; name mapping |
 | 5 | Polish | Auto-tab maps, player-position icon, hint-from-map, logic-source switching, overlays |
 | 6 | Extras | Pack browser/updater, spoiler spheres, "why not in logic", entrance tracking UI |
 
@@ -174,6 +174,15 @@ Notes from milestone 3:
 - Pin colours: green in logic, orange sequence break, blue inspectable, yellow partly reachable, red out of logic, grey done. Hidden pins and sections (visibility rules) are not drawn.
 - Verified on Clair Obscur 0.5.0 with a seed from the local Archipelago install on a local server: auto-binding, slot_data options, received items and checked locations all reach the pack. All 14 sphere-1 locations from the spoiler that map to pack sections show as in logic. TTYD 1.1.4 runs its Lua items (139). Load takes about 20 ms (release) and a full logic pass about 1 ms.
 - Still open from the milestone's "done when": side-by-side colour comparison with PopTracker itself, on 5+ packs (Outer Wilds and Sekiro packs still to find). Emulator memory autotracking is not supported (its hooks are accepted and ignored).
+
+Notes from milestone 4:
+- The bridge is `bridge/brigantine_bridge` (Python, MIT). `src-tauri/build.rs` zips it into `brigantine_bridge.apworld` with fixed timestamps and the app embeds it. The In Logic panel offers to install it (or update it when the installed bytes differ) into `<Archipelago>\custom_worlds`. It adds a hidden launcher component and a hidden placeholder world, so generation is unaffected.
+- The Archipelago folder is found at `C:\ProgramData\Archipelago`, `%LOCALAPPDATA%`, `Program Files` or the user folder, or set under Panels → Archipelago folder. UT must be installed there (`custom_worlds\tracker.apworld`).
+- Brigantine opens a localhost TCP listener on a random port and starts `ArchipelagoLauncher.exe "Brigantine Bridge" -- --port N --token T` without a console window. The bridge connects back and says hello with the token and the AP and UT versions; then it's JSON lines, one UT `TrackerCore` per slot. The bridge never talks to the AP server: the `ut` worker in `src-tauri/src/ut.rs` forwards each slot's game, slot_data, received items, missing locations and hints, batching bursts of changes into one update.
+- Worlds that need a YAML (no `ut_can_gen_without_yaml`) are built from Archipelago's `Players` folder, as UT does; when that fails, the panel says so.
+- Pin colours come from UT when the pack defines a `LOCATION_MAPPING` table (AP location id → `@section` codes, the usual AP pack convention) and UT has results; mapped sections take UT's level, unmapped ones keep the pack's. Pack → Logic switches between Automatic, Pack rules and Universal Tracker.
+- Verified on the Clair Obscur seed: install from the panel, bridge start (about 4 s), track (under 0.3 s), 29 locations in logic grouped by region. UT and the pack's rules agree on pins (66 vs 68 in-logic sections; the pack also marks 2 sequence breaks). Checking 5 in-logic locations from another client took the list from 29 to 26 live.
+- Not done: `tracker_world["poptracker_name_mapping"]`, fuzzy name matching and hand-fixed mappings (only `LOCATION_MAPPING` is read); per-entrance and event display beyond counts.
 
 ---
 

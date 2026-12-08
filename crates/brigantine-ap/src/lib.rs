@@ -8,4 +8,4 @@ pub mod session;
 
 pub use connection::{ConnEvent, ConnHandle, ConnStatus, ConnectParams, SlotId};
 pub use datapackage::DataPackageCache;
-pub use session::{Applied, Session, Snapshot, TrackerEvent, UiEvent};
+pub use session::{Applied, Session, Snapshot, TrackerEvent, UiEvent, UtInput};

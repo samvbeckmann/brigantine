@@ -19,7 +19,7 @@ use crate::{
     connection::{ConnEvent, ConnStatus, SlotId},
     datapackage::DataPackageCache,
     protocol::{
-        ClientMessage, Connected, Hint, JsonMessagePart, NetworkItem, NetworkPlayer, NetworkSlot,
+        ClientMessage, Connected, Hint, HintStatus, JsonMessagePart, NetworkItem, NetworkPlayer, NetworkSlot,
         PrintJson, RoomInfo, RoomUpdate, ServerMessage, hints_key,
     },
 };
@@ -201,6 +201,23 @@ pub enum TrackerEvent {
     },
     Bounced { slot_id: SlotId, data: serde_json::Value },
     Disconnected { slot_id: SlotId },
+}
+
+/// What Universal Tracker needs for one slot.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UtInput {
+    pub game: String,
+    /// The slot's real name (not its alias).
+    pub slot_name: String,
+    pub slot: i64,
+    pub team: i64,
+    pub slot_data: serde_json::Value,
+    /// Received items as `[item, location, player, flags]`.
+    pub items: Vec<[i64; 4]>,
+    pub missing: Vec<i64>,
+    /// Location → hint status, for hints on this slot's own locations that
+    /// are neither found nor marked "avoid".
+    pub hints: BTreeMap<i64, u8>,
 }
 
 /// Result of applying one connection event.
@@ -551,6 +568,35 @@ impl Session {
             return Vec::new();
         }
         self.tracker_connected(id).into_iter().chain(self.tracker_items(id, 0)).collect()
+    }
+
+    /// Universal Tracker's input for a connected slot.
+    pub fn ut_input(&self, id: SlotId) -> Option<UtInput> {
+        if !self.is_connected(id) {
+            return None;
+        }
+        let s = self.slots.get(&id)?;
+        let (slot, team) = (s.slot?, s.team?);
+        let info = self.slot_info.get(&slot);
+        let mut missing: Vec<i64> = s.missing.iter().copied().collect();
+        missing.sort_unstable();
+        let hints = s
+            .hints
+            .iter()
+            .filter(|h| h.finding_player == slot && !h.found)
+            .filter(|h| !matches!(h.status, HintStatus::Found | HintStatus::Avoid))
+            .map(|h| (h.location, u8::from(h.status)))
+            .collect();
+        Some(UtInput {
+            game: info.map(|i| i.game.clone()).unwrap_or_default(),
+            slot_name: info.map(|i| i.name.clone()).unwrap_or_else(|| s.name.clone()),
+            slot,
+            team,
+            slot_data: s.slot_data.clone(),
+            items: s.received.iter().map(|i| [i.item, i.location, i.player, i64::from(i.flags)]).collect(),
+            missing,
+            hints,
+        })
     }
 
     pub fn is_connected(&self, id: SlotId) -> bool {

@@ -5,6 +5,8 @@
   import ConnectionBar from "./ap/ConnectionBar.svelte";
   import { pack } from "./pack/store.svelte";
   import { ap } from "./ap/store.svelte";
+  import { ut } from "./ut/store.svelte";
+  import type { LogicSource } from "./pack/types";
 
   let {
     session,
@@ -24,7 +26,7 @@
     onswitch: (name: string) => void;
     oncreate: (name: string, forkFrom: string | undefined) => void;
     ondelete: (name: string) => void;
-    onsettings: (s: Settings) => void;
+    onsettings: (s: Settings) => void | Promise<void>;
     /** Load a pack (path and variant), or close it with null. */
     onpack: (choice: { path: string; variant: string } | null) => void;
   } = $props();
@@ -126,6 +128,28 @@
               Not tracking a slot: marks are manual
             {/if}
           </p>
+          <label class="tracking">
+            Logic
+            <select
+              value={pack.logic?.source ?? "auto"}
+              onchange={(e) => pack.setLogic((e.currentTarget as HTMLSelectElement).value as LogicSource)}
+            >
+              <option value="auto">Automatic</option>
+              <option value="pack">Pack rules</option>
+              <option value="ut">Universal Tracker</option>
+            </select>
+          </label>
+          <p class="note">
+            {#if pack.logic?.active === "ut"}
+              Pins coloured by Universal Tracker ({pack.logic.mapped_locations} mapped locations)
+            {:else if pack.logic && pack.logic.source !== "pack" && !pack.logic.mapped_locations}
+              Pack rules: this pack maps no locations for Universal Tracker
+            {:else if pack.logic && pack.logic.source !== "pack" && !pack.logic.ut_available}
+              Pack rules: no Universal Tracker results yet
+            {:else}
+              Pins coloured by the pack's rules
+            {/if}
+          </p>
           <button role="menuitem" onclick={resetMarks}>Clear manual marks</button>
           <button role="menuitem" onclick={() => { onpack(null); openMenu = null; }}>Close pack</button>
         {/if}
@@ -149,6 +173,17 @@
             onchange={(e) => onsettings({ ...session.settings, streamer_mode: (e.target as HTMLInputElement).checked })}
           />
           Streamer mode
+        </label>
+        <label class="field" title="Where Archipelago is installed, for Universal Tracker. Leave blank to look in the usual places.">
+          Archipelago folder
+          <input
+            placeholder="Find automatically"
+            value={session.settings.archipelago_dir}
+            onchange={async (e) => {
+              await onsettings({ ...session.settings, archipelago_dir: (e.target as HTMLInputElement).value.trim() });
+              ut.refresh();
+            }}
+          />
         </label>
       </div>
     {/if}
@@ -203,6 +238,17 @@
     gap: 0.4rem;
     align-items: center;
     padding: 0.2rem 0.5rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.2rem 0.5rem;
+    color: var(--text-dim);
+    font-size: 0.8rem;
+  }
+  .field input {
+    min-width: 16rem;
   }
   .error {
     color: var(--danger);

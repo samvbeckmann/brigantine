@@ -328,6 +328,7 @@ mod tests {
                 auto_connect: false,
             }],
             pack: Some(crate::PackChoice { path: "C:/packs/x.zip".into(), variant: "map".into() }),
+            archipelago_dir: "D:/Games/Archipelago".into(),
         };
         p.save_settings(&settings).unwrap();
         assert_eq!(p.load_settings().unwrap(), settings);

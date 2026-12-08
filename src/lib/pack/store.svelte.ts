@@ -2,7 +2,7 @@
 
 import type { PackChoice } from "../backend";
 import { packClient } from "./client";
-import { Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LuaItemLook, type MouseButton, type PackView, type Pin } from "./types";
+import { Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type MouseButton, type PackView, type Pin } from "./types";
 
 /** How a pin looks without logic: done, partly done or not started. */
 export type PinStatus = "open" | "partial" | "cleared";
@@ -29,6 +29,7 @@ class PackStore {
   luaCodes: Record<string, number> = $state.raw({});
   choice: number | null = $state(null);
   bound: number | null = $state(null);
+  logic: LogicInfo | null = $state.raw(null);
   /** The last `Tracker:UiHint("ActivateTab", …)`; seq makes repeats count. */
   tabHint: { name: string; seq: number } | null = $state(null);
   loading = $state(false);
@@ -112,6 +113,7 @@ class PackStore {
     this.luaCodes = d?.lua_codes ?? {};
     this.choice = d?.choice ?? null;
     this.bound = d?.bound ?? null;
+    this.logic = d?.logic ?? null;
   }
 
   private setView(v: PackView | null) {
@@ -175,6 +177,10 @@ class PackStore {
 
   bind(slot: number | null) {
     return this.act(() => packClient.bind(slot));
+  }
+
+  setLogic(source: LogicSource) {
+    return this.act(() => packClient.setLogic(source));
   }
 
   setSection(index: number, available: number) {

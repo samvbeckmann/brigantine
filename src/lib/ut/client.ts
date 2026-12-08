@@ -1,0 +1,39 @@
+// Universal Tracker commands (src-tauri/src/ut.rs) and the `ut-state` event.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { isTauri } from "../backend";
+import type { UtSnapshot } from "./types";
+
+export interface UtClient {
+  snapshot(): Promise<UtSnapshot>;
+  subscribe(f: (s: UtSnapshot) => void): Promise<() => void>;
+  installBridge(): Promise<void>;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  refresh(): Promise<void>;
+}
+
+const tauriClient: UtClient = {
+  snapshot: () => invoke("ut_snapshot"),
+  subscribe: (f) => listen<UtSnapshot>("ut-state", (e) => f(e.payload)),
+  installBridge: () => invoke("ut_install_bridge"),
+  start: () => invoke("ut_start"),
+  stop: () => invoke("ut_stop"),
+  refresh: () => invoke("ut_refresh"),
+};
+
+const unsupported = () => Promise.reject(new Error("Universal Tracker needs the desktop app."));
+const browserClient: UtClient = {
+  snapshot: async () => ({
+    status: { ap_dir: null, ut_installed: false, bridge: "missing", state: "stopped", error: null, ap_version: null, ut_version: null },
+    slots: {},
+  }),
+  subscribe: async () => () => {},
+  installBridge: unsupported,
+  start: unsupported,
+  stop: unsupported,
+  refresh: async () => {},
+};
+
+export const utClient: UtClient = isTauri ? tauriClient : browserClient;

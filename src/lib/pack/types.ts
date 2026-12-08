@@ -188,6 +188,21 @@ export interface DynState {
   choice: number | null;
   /** The slot being tracked now. */
   bound: number | null;
+  logic: LogicInfo;
+}
+
+/** Where pin colours come from: the pack's rules or Universal Tracker. */
+export type LogicSource = "auto" | "pack" | "ut";
+
+export interface LogicInfo {
+  /** What the user picked. */
+  source: LogicSource;
+  /** What is in use now. */
+  active: "pack" | "ut";
+  /** Whether UT has results for the tracked slot. */
+  ut_available: boolean;
+  /** Locations the pack maps to its sections (LOCATION_MAPPING). */
+  mapped_locations: number;
 }
 
 export type MouseButton = "left" | "right";

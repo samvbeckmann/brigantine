@@ -8,7 +8,7 @@ A Windows desktop app for [Archipelago](https://archipelago.gg) multiworlds that
 
 See [docs/PLAN.md](docs/PLAN.md) for the design and milestones.
 
-**Status:** milestone 3, pack logic. Brigantine connects one or more slots of a multiworld and shows chat, the full and personal item feeds, hints (with status changes) and received items. It runs PopTracker packs (from PopTracker's pack folder) with their Lua scripts: maps, pins coloured by the pack's logic, and the item grid, kept up to date from the connected Archipelago slot or clicked by hand.
+**Status:** milestone 4, Universal Tracker bridge. Brigantine connects one or more slots of a multiworld and shows chat, the full and personal item feeds, hints (with status changes) and received items. It runs PopTracker packs (from PopTracker's pack folder) with their Lua scripts: maps, pins coloured by the pack's logic, and the item grid, kept up to date from the connected Archipelago slot or clicked by hand. With Universal Tracker installed in the local Archipelago, the In Logic panel lists what each slot can reach now, and pins can be coloured by UT instead of the pack.
 
 ## Layout
 
@@ -19,6 +19,7 @@ src/                     SvelteKit + TypeScript frontend
   lib/backend.ts         typed command wrappers (+ a localStorage stand-in for browser-only dev)
   lib/Dock.svelte        dockview host; saves layout to the active profile
   lib/panels.ts          panel registry and default layout
+bridge/                  the Brigantine Bridge apworld (runs Universal Tracker inside Archipelago)
 docs/PLAN.md             design document
 ```
 

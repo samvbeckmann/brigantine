@@ -1,6 +1,7 @@
 mod ap;
 mod commands;
 mod pack;
+mod ut;
 
 use std::sync::Mutex;
 
@@ -14,6 +15,7 @@ pub struct AppState {
     pub profile: Mutex<Profile>,
     pub ap: ap::ApManager,
     pub packs: pack::PackManager,
+    pub ut: ut::UtManager,
 }
 
 /// `--profile=NAME` or `--profile NAME` from the command line.
@@ -58,11 +60,13 @@ pub fn run() {
             profile: Mutex::new(profile),
             ap,
             packs,
+            ut: ut::UtManager::new(),
         })
         .register_asynchronous_uri_scheme_protocol("pack", pack::protocol)
         .setup(move |app| {
             ap::start_pump(app.handle().clone(), &app.state::<AppState>());
             pack::start_host(app.handle().clone(), &app.state::<AppState>());
+            ut::start_worker(app.handle().clone(), &app.state::<AppState>());
             if let Some(window) = app.get_webview_window("main") {
                 window.set_title(&title)?;
             }
@@ -94,6 +98,12 @@ pub fn run() {
             pack::pack_click_lua_item,
             pack::pack_bind,
             pack::pack_log,
+            pack::pack_set_logic,
+            ut::ut_snapshot,
+            ut::ut_install_bridge,
+            ut::ut_start,
+            ut::ut_stop,
+            ut::ut_refresh,
             pack::pack_reset,
         ])
         .run(tauri::generate_context!())

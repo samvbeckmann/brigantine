@@ -22,6 +22,8 @@ export interface Settings {
   server: string;
   connections: SavedConnection[];
   pack: PackChoice | null;
+  /** Archipelago install for Universal Tracker logic; "" finds it. */
+  archipelago_dir: string;
 }
 
 export interface ProfileInfo {
@@ -66,6 +68,7 @@ export const defaultSettings = (): Settings => ({
   server: "",
   connections: [],
   pack: null,
+  archipelago_dir: "",
 });
 
 /** Browser-only stand-in with the same behaviour, for UI development. */

@@ -7,6 +7,7 @@
   import { backend, type SessionInfo, type Settings } from "$lib/backend";
   import { ap } from "$lib/ap/store.svelte";
   import { pack } from "$lib/pack/store.svelte";
+  import { ut } from "$lib/ut/store.svelte";
   import "$lib/theme.css";
 
   let session: SessionInfo | null = $state(null);
@@ -67,6 +68,7 @@
       await pack.show(session.settings.pack ?? null);
     });
     run(() => ap.start());
+    run(() => ut.start());
   });
 </script>
 

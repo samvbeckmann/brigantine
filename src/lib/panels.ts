@@ -10,6 +10,7 @@ import HintsPanel from "./panels/HintsPanel.svelte";
 import ReceivedPanel from "./panels/ReceivedPanel.svelte";
 import MapPanel from "./panels/MapPanel.svelte";
 import ItemsPanel from "./panels/ItemsPanel.svelte";
+import LogicPanel from "./panels/LogicPanel.svelte";
 
 export interface PanelDef {
   id: string;
@@ -23,7 +24,7 @@ export interface PanelDef {
 export const PANELS: PanelDef[] = [
   { id: "map", title: "Map", blurb: "PopTracker pack maps with pins coloured by logic.", milestone: 2, component: MapPanel },
   { id: "items", title: "Items", blurb: "The pack's item grid, filled in from received items.", milestone: 2, component: ItemsPanel },
-  { id: "logic", title: "In Logic", blurb: "Unchecked locations grouped by region: in logic, sequence break, out of logic.", milestone: 4, component: Placeholder },
+  { id: "logic", title: "In Logic", blurb: "Unchecked locations grouped by region: in logic, sequence break, out of logic.", milestone: 4, component: LogicPanel },
   { id: "chat", title: "Chat", blurb: "Player chat and server messages, with a send box.", milestone: 1, component: ChatPanel },
   { id: "feed", title: "Full Feed", blurb: "Every item sent in the multiworld.", milestone: 1, component: FeedPanel },
   { id: "personal", title: "Personal Feed", blurb: "Only items and hints to or from your slots.", milestone: 1, component: FeedPanel },

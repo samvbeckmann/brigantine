@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { DynState, Library, MouseButton, PackView } from "./types";
+import type { DynState, Library, LogicSource, MouseButton, PackView } from "./types";
 
 export interface UiHint {
   name: string;
@@ -24,6 +24,8 @@ export interface PackClient {
   reset(): Promise<void>;
   /** Picks the Archipelago slot to track; null follows the pack's game. */
   bind(slot: number | null): Promise<void>;
+  /** Picks where pin colours come from. */
+  setLogic(source: LogicSource): Promise<void>;
   log(): Promise<string[]>;
   onState(f: (s: DynState) => void): Promise<() => void>;
   onHint(f: (h: UiHint) => void): Promise<() => void>;
@@ -47,6 +49,7 @@ const tauriClient: PackClient = {
   toggleHosted: (index) => invoke("pack_toggle_hosted", { index }),
   reset: () => invoke("pack_reset"),
   bind: (slot) => invoke("pack_bind", { slot }),
+  setLogic: (source) => invoke("pack_set_logic", { source }),
   log: () => invoke("pack_log"),
   onState: (f) => listen<DynState>("pack-state", (e) => f(e.payload)),
   onHint: (f) => listen<UiHint>("pack-hint", (e) => f(e.payload)),
@@ -65,6 +68,7 @@ const browserClient: PackClient = {
   toggleHosted: unsupported,
   reset: unsupported,
   bind: unsupported,
+  setLogic: unsupported,
   log: async () => [],
   onState: async () => () => {},
   onHint: async () => () => {},
