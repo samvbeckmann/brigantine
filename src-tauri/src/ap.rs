@@ -1,0 +1,253 @@
+//! Bridges the Archipelago session to the frontend: commands to connect,
+//! chat and update hints, and a pump task that applies connection events to
+//! the session and emits the resulting UI events as `ap-event`.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+use brigantine_ap::{
+    ConnEvent, ConnHandle, ConnectParams, DataPackageCache, Session, SlotId, Snapshot, UiEvent,
+    connection,
+    protocol::{ClientMessage, HintStatus},
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::mpsc;
+
+use crate::{AppState, commands::CommandError};
+
+pub const EVENT: &str = "ap-event";
+
+struct SlotConn {
+    params: ConnectParams,
+    handle: Option<ConnHandle>,
+    /// Bumped on every (re)connect; events from older attempts are dropped
+    /// so a late "disconnected" cannot overwrite a fresh connection's state.
+    generation: u32,
+}
+
+type Tagged = (SlotId, u32, ConnEvent);
+
+pub struct ApManager {
+    cache: Arc<DataPackageCache>,
+    uuid: String,
+    session: Mutex<Session>,
+    conns: Mutex<HashMap<SlotId, SlotConn>>,
+    next_id: AtomicU32,
+    events: mpsc::UnboundedSender<Tagged>,
+    /// Taken by [`start_pump`].
+    receiver: Mutex<Option<mpsc::UnboundedReceiver<Tagged>>>,
+}
+
+impl ApManager {
+    pub fn new(cache: DataPackageCache, uuid: String) -> Self {
+        let cache = Arc::new(cache);
+        let (tx, rx) = mpsc::unbounded_channel();
+        Self {
+            session: Mutex::new(Session::new(cache.clone())),
+            cache,
+            uuid,
+            conns: Mutex::new(HashMap::new()),
+            next_id: AtomicU32::new(1),
+            events: tx,
+            receiver: Mutex::new(Some(rx)),
+        }
+    }
+
+    fn send_to(&self, id: SlotId, msg: ClientMessage) -> Result<(), CommandError> {
+        let conns = self.conns.lock().unwrap();
+        match conns.get(&id).and_then(|c| c.handle.as_ref()) {
+            Some(h) => {
+                h.send(msg);
+                Ok(())
+            }
+            None => Err(CommandError::msg("that slot is not connected")),
+        }
+    }
+
+    fn start(&self, id: SlotId) {
+        let mut conns = self.conns.lock().unwrap();
+        if let Some(c) = conns.get_mut(&id) {
+            c.generation += 1;
+            let (tx, generation) = (self.events.clone(), c.generation);
+            let sink: connection::EventSink = Arc::new(move |e| {
+                let _ = tx.send((id, generation, e));
+            });
+            c.handle = Some(connection::spawn(
+                c.params.clone(),
+                self.cache.clone(),
+                sink,
+            ));
+        }
+    }
+
+    fn is_current(&self, id: SlotId, generation: u32) -> bool {
+        self.conns
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|c| c.generation == generation)
+    }
+}
+
+/// Applies connection events to the session and forwards UI events.
+pub fn start_pump(app: AppHandle, state: &AppState) {
+    let mut rx = state
+        .ap
+        .receiver
+        .lock()
+        .unwrap()
+        .take()
+        .expect("pump started twice");
+    tauri::async_runtime::spawn(async move {
+        while let Some((id, generation, event)) = rx.recv().await {
+            let state = app.state::<AppState>();
+            if !state.ap.is_current(id, generation) {
+                continue;
+            }
+            let applied = state.ap.session.lock().unwrap().apply(id, event);
+            for (slot, msg) in applied.outgoing {
+                let _ = state.ap.send_to(slot, msg);
+            }
+            for ui in &applied.ui {
+                let _ = app.emit(EVENT, ui);
+            }
+        }
+    });
+}
+
+fn emit_all(app: &AppHandle, events: impl IntoIterator<Item = UiEvent>) {
+    for e in events {
+        let _ = app.emit(EVENT, &e);
+    }
+}
+
+/// Normalised server address, for comparing slots' servers.
+fn same_server(a: &str, b: &str) -> bool {
+    connection::candidate_urls(a) == connection::candidate_urls(b)
+}
+
+#[tauri::command]
+pub fn ap_snapshot(state: State<'_, AppState>) -> Snapshot {
+    state.ap.session.lock().unwrap().snapshot()
+}
+
+/// Adds a slot and starts connecting it. Returns its id.
+#[tauri::command]
+pub async fn ap_connect(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server: String,
+    slot: String,
+    password: String,
+) -> Result<SlotId, CommandError> {
+    let (server, slot) = (server.trim().to_owned(), slot.trim().to_owned());
+    if server.is_empty() || slot.is_empty() {
+        return Err(CommandError::msg("enter a server address and a slot name"));
+    }
+    {
+        let conns = state.ap.conns.lock().unwrap();
+        if let Some(other) = conns
+            .values()
+            .find(|c| !same_server(&c.params.server, &server))
+        {
+            return Err(CommandError::msg(format!(
+                "already connected to {}; remove those slots to switch servers",
+                other.params.server
+            )));
+        }
+        if conns
+            .values()
+            .any(|c| c.params.slot.eq_ignore_ascii_case(&slot))
+        {
+            return Err(CommandError::msg(format!(
+                "slot \"{slot}\" is already added"
+            )));
+        }
+    }
+    let id = state.ap.next_id.fetch_add(1, Ordering::Relaxed);
+    let params = ConnectParams {
+        server,
+        slot: slot.clone(),
+        password,
+        uuid: state.ap.uuid.clone(),
+    };
+    state.ap.conns.lock().unwrap().insert(
+        id,
+        SlotConn {
+            params,
+            handle: None,
+            generation: 0,
+        },
+    );
+    let added = state.ap.session.lock().unwrap().add_slot(id, &slot);
+    emit_all(&app, [added]);
+    state.ap.start(id);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn ap_disconnect(state: State<'_, AppState>, id: SlotId) {
+    if let Some(c) = state.ap.conns.lock().unwrap().get_mut(&id) {
+        if let Some(h) = c.handle.take() {
+            h.close();
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn ap_reconnect(state: State<'_, AppState>, id: SlotId) -> Result<(), CommandError> {
+    {
+        let mut conns = state.ap.conns.lock().unwrap();
+        let c = conns
+            .get_mut(&id)
+            .ok_or_else(|| CommandError::msg("unknown slot"))?;
+        if let Some(h) = c.handle.take() {
+            h.close();
+        }
+    }
+    state.ap.start(id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ap_remove(app: AppHandle, state: State<'_, AppState>, id: SlotId) {
+    state.ap.conns.lock().unwrap().remove(&id); // dropping the handle closes it
+    let events = state.ap.session.lock().unwrap().remove_slot(id);
+    emit_all(&app, events);
+}
+
+#[tauri::command]
+pub fn ap_say(state: State<'_, AppState>, id: SlotId, text: String) -> Result<(), CommandError> {
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return Ok(());
+    }
+    state.ap.send_to(id, ClientMessage::Say { text })
+}
+
+#[tauri::command]
+pub fn ap_update_hint(
+    state: State<'_, AppState>,
+    id: SlotId,
+    player: i64,
+    location: i64,
+    status: u8,
+) -> Result<(), CommandError> {
+    let status = HintStatus::from(status);
+    if matches!(status, HintStatus::Found | HintStatus::Other(_)) {
+        return Err(CommandError::msg("that hint status cannot be set"));
+    }
+    state.ap.send_to(
+        id,
+        ClientMessage::UpdateHint {
+            player,
+            location,
+            status,
+        },
+    )
+}

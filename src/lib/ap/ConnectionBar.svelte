@@ -1,0 +1,255 @@
+<script lang="ts">
+  // Server address and slot entry, plus one chip per slot showing its
+  // connection state and check progress. Saved slots from the profile appear
+  // as dashed chips for one-click reconnecting.
+  import { ap } from "./store.svelte";
+  import { apClient } from "./client";
+  import type { Settings } from "../backend";
+  import type { SlotView } from "./types";
+
+  let {
+    settings,
+    onsettings,
+  }: {
+    settings: Settings;
+    onsettings: (s: Settings) => void;
+  } = $props();
+
+  let server = $state("");
+  let slot = $state("");
+  let password = $state("");
+  let error: string | null = $state(null);
+  let menuFor: number | null = $state(null);
+
+  // Reset the server field whenever the profile (and so its settings) changes.
+  $effect(() => {
+    server = settings.server;
+  });
+
+  const streamer = $derived(settings.streamer_mode);
+  const saved = $derived(
+    settings.connections.filter((c) => !ap.slots.some((s) => s.name.toLowerCase() === c.slot.toLowerCase())),
+  );
+
+  async function connect(name: string, pass: string) {
+    try {
+      error = null;
+      await apClient.connect(server, name, pass);
+      const known = settings.connections.some((c) => c.slot.toLowerCase() === name.toLowerCase());
+      onsettings({
+        ...settings,
+        server: server.trim(),
+        connections: known ? settings.connections : [...settings.connections, { slot: name.trim(), auto_connect: true }],
+      });
+      return true;
+    } catch (e) {
+      error = String(e);
+      return false;
+    }
+  }
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (await connect(slot, password)) {
+      slot = "";
+      password = "";
+    }
+  }
+
+  function forget(name: string) {
+    onsettings({ ...settings, connections: settings.connections.filter((c) => c.slot !== name) });
+  }
+
+  async function act(s: SlotView, what: "disconnect" | "reconnect" | "remove") {
+    menuFor = null;
+    try {
+      error = null;
+      if (what === "disconnect") await apClient.disconnect(s.id);
+      else if (what === "reconnect") await apClient.reconnect(s.id);
+      else await apClient.remove(s.id);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  function statusText(s: SlotView): string {
+    switch (s.status.state) {
+      case "connected":
+        return `Connected${s.game ? ` · ${s.game}` : ""}`;
+      case "connecting":
+        return "Connecting…";
+      case "authenticating":
+        return "Logging in…";
+      case "reconnecting":
+        return `Reconnecting in ${s.status.in_secs}s: ${s.status.error}`;
+      case "disconnected":
+        return s.status.error ? `Disconnected: ${s.status.error}` : "Disconnected";
+    }
+  }
+
+  function closeMenu(e: MouseEvent) {
+    if (menuFor !== null && !(e.target as Element).closest(".chip")) menuFor = null;
+  }
+</script>
+
+<svelte:window onclick={closeMenu} />
+
+<div class="bar">
+  <form class="connect" onsubmit={submit}>
+    <input
+      class="server"
+      type={streamer ? "password" : "text"}
+      placeholder="archipelago.gg:38281"
+      bind:value={server}
+      disabled={ap.slots.length > 0}
+      title={ap.slots.length > 0 ? "Remove all slots to change server" : "Server address"}
+      aria-label="Server address"
+    />
+    <input placeholder="Slot name" bind:value={slot} aria-label="Slot name" />
+    <input type="password" placeholder="Password" bind:value={password} class="password" aria-label="Room password" />
+    <button type="submit" disabled={!server.trim() || !slot.trim()}>{ap.slots.length ? "Add slot" : "Connect"}</button>
+  </form>
+
+  <div class="chips">
+    {#each ap.slots as s (s.id)}
+      <div class="chip state-{s.status.state}" title={statusText(s)}>
+        <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="name">{s.name}</span>
+          {#if s.total}<span class="progress">{s.checked}/{s.total}</span>{/if}
+        </button>
+        {#if menuFor === s.id}
+          <div class="menu" role="menu">
+            <p class="status">{statusText(s)}</p>
+            {#if s.slot !== null}<p class="detail">Slot {s.slot} · {s.hint_points} hint points</p>{/if}
+            {#if s.status.state === "connected" || s.status.state === "reconnecting"}
+              <button role="menuitem" onclick={() => act(s, "disconnect")}>Disconnect</button>
+            {:else if s.status.state === "disconnected"}
+              <button role="menuitem" onclick={() => act(s, "reconnect")}>Reconnect</button>
+            {/if}
+            <button role="menuitem" onclick={() => act(s, "remove")}>Remove</button>
+          </div>
+        {/if}
+      </div>
+    {/each}
+    {#each saved as c (c.slot)}
+      <div class="chip saved">
+        <button class="chip-main" onclick={() => connect(c.slot, password)} disabled={!server.trim()} title="Connect {c.slot}">
+          <span class="name">{c.slot}</span>
+        </button>
+        <button class="forget" onclick={() => forget(c.slot)} title="Forget {c.slot}" aria-label="Forget {c.slot}">✕</button>
+      </div>
+    {/each}
+  </div>
+
+  {#if error}<div class="error" role="alert" title={error}>{error}</div>{/if}
+</div>
+
+<style>
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+    flex: 1;
+  }
+  .connect {
+    display: flex;
+    gap: 0.35rem;
+  }
+  .server {
+    width: 12rem;
+  }
+  .connect input {
+    width: 9rem;
+  }
+  .connect .password {
+    width: 6.5rem;
+  }
+  .chips {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .chip {
+    position: relative;
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg-panel);
+  }
+  .chip-main {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    border: none;
+    background: none;
+    border-radius: 999px;
+    padding: 0.15rem 0.6rem;
+  }
+  .dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--text-dim);
+  }
+  .state-connected .dot {
+    background: #4caf7a;
+  }
+  .state-connecting .dot,
+  .state-authenticating .dot,
+  .state-reconnecting .dot {
+    background: #e0b341;
+  }
+  .state-disconnected .dot {
+    background: var(--danger);
+  }
+  .progress {
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .saved {
+    border-style: dashed;
+    color: var(--text-dim);
+  }
+  .forget {
+    border: none;
+    background: none;
+    color: var(--text-dim);
+    padding: 0 0.45rem 0 0;
+    border-radius: 999px;
+  }
+  .menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 100;
+    min-width: 14rem;
+    display: flex;
+    flex-direction: column;
+    padding: 0.3rem;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  }
+  .menu p {
+    margin: 0.2rem 0.4rem;
+  }
+  .menu .detail {
+    color: var(--text-dim);
+  }
+  .menu button {
+    text-align: left;
+    border: none;
+    background: none;
+  }
+  .error {
+    color: var(--danger);
+    max-width: 22rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+</style>

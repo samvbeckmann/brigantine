@@ -4,6 +4,10 @@
 import type { Component } from "svelte";
 import type { AddPanelOptions, DockviewApi } from "dockview-core";
 import Placeholder from "./panels/Placeholder.svelte";
+import ChatPanel from "./panels/ChatPanel.svelte";
+import FeedPanel from "./panels/FeedPanel.svelte";
+import HintsPanel from "./panels/HintsPanel.svelte";
+import ReceivedPanel from "./panels/ReceivedPanel.svelte";
 
 export interface PanelDef {
   id: string;
@@ -18,11 +22,11 @@ export const PANELS: PanelDef[] = [
   { id: "map", title: "Map", blurb: "PopTracker pack maps with pins coloured by logic.", milestone: 2, component: Placeholder },
   { id: "items", title: "Items", blurb: "The pack's item grid, filled in from received items.", milestone: 2, component: Placeholder },
   { id: "logic", title: "In Logic", blurb: "Unchecked locations grouped by region: in logic, sequence break, out of logic.", milestone: 4, component: Placeholder },
-  { id: "chat", title: "Chat", blurb: "Player chat and server messages, with a send box.", milestone: 1, component: Placeholder },
-  { id: "feed", title: "Full Feed", blurb: "Every item sent in the multiworld.", milestone: 1, component: Placeholder },
-  { id: "personal", title: "Personal Feed", blurb: "Only items and hints to or from your slots.", milestone: 1, component: Placeholder },
-  { id: "hints", title: "Hints", blurb: "Sortable table of hints for your slots, with hint status.", milestone: 1, component: Placeholder },
-  { id: "received", title: "Received Items", blurb: "Everything your slots have received, with counts.", milestone: 1, component: Placeholder },
+  { id: "chat", title: "Chat", blurb: "Player chat and server messages, with a send box.", milestone: 1, component: ChatPanel },
+  { id: "feed", title: "Full Feed", blurb: "Every item sent in the multiworld.", milestone: 1, component: FeedPanel },
+  { id: "personal", title: "Personal Feed", blurb: "Only items and hints to or from your slots.", milestone: 1, component: FeedPanel },
+  { id: "hints", title: "Hints", blurb: "Sortable table of hints for your slots, with hint status.", milestone: 1, component: HintsPanel },
+  { id: "received", title: "Received Items", blurb: "Everything your slots have received, with counts.", milestone: 1, component: ReceivedPanel },
   { id: "overview", title: "Overview", blurb: "Multiworld progress from the web tracker.", milestone: 5, component: Placeholder },
 ];
 

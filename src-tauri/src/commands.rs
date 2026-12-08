@@ -11,6 +11,12 @@ use crate::{AppState, window_title};
 #[serde(transparent)]
 pub struct CommandError(String);
 
+impl CommandError {
+    pub fn msg(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+}
+
 impl From<ProfileError> for CommandError {
     fn from(e: ProfileError) -> Self {
         Self(e.to_string())

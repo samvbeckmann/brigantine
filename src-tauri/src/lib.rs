@@ -1,7 +1,9 @@
+mod ap;
 mod commands;
 
 use std::sync::Mutex;
 
+use brigantine_ap::DataPackageCache;
 use brigantine_core::{AppPaths, Profile, ProfileStore};
 use tauri::Manager;
 
@@ -9,6 +11,7 @@ use tauri::Manager;
 pub struct AppState {
     pub store: ProfileStore,
     pub profile: Mutex<Profile>,
+    pub ap: ap::ApManager,
 }
 
 /// `--profile=NAME` or `--profile NAME` from the command line.
@@ -37,14 +40,23 @@ pub fn run() {
         .open_startup(requested_profile().as_deref())
         .unwrap_or_else(|e| panic!("could not open profile in {}: {e}", store.root().display()));
     let title = window_title(profile.name());
+    let uuid = paths.client_uuid().unwrap_or_else(|e| {
+        panic!(
+            "could not create client id in {}: {e}",
+            paths.config_root.display()
+        )
+    });
+    let ap = ap::ApManager::new(DataPackageCache::new(paths.datapackage_dir()), uuid);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             store,
             profile: Mutex::new(profile),
+            ap,
         })
         .setup(move |app| {
+            ap::start_pump(app.handle().clone(), &app.state::<AppState>());
             if let Some(window) = app.get_webview_window("main") {
                 window.set_title(&title)?;
             }
@@ -59,6 +71,13 @@ pub fn run() {
             commands::create_profile,
             commands::switch_profile,
             commands::delete_profile,
+            ap::ap_snapshot,
+            ap::ap_connect,
+            ap::ap_disconnect,
+            ap::ap_reconnect,
+            ap::ap_remove,
+            ap::ap_say,
+            ap::ap_update_hint,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -8,7 +8,7 @@ A Windows desktop app for [Archipelago](https://archipelago.gg) multiworlds that
 
 See [docs/PLAN.md](docs/PLAN.md) for the design and milestones.
 
-**Status:** milestone 0, the skeleton. The window has dockable placeholder panels, and profiles save settings and layout. Nothing connects to a server yet.
+**Status:** milestone 1, the text client. Brigantine connects one or more slots of a multiworld and shows chat, the full and personal item feeds, hints (with status changes) and received items. Maps, item grids and logic are still placeholders.
 
 ## Layout
 

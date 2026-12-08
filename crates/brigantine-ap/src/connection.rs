@@ -1,0 +1,392 @@
+//! One websocket connection to an Archipelago server for one slot.
+//!
+//! [`spawn`] starts a task that performs the handshake (RoomInfo → data
+//! packages → Connect → Connected), subscribes to the slot's hints and then
+//! forwards every server packet as a [`ConnEvent`]. After a successful
+//! connection, dropped connections are retried with backoff.
+
+use std::{sync::Arc, time::Duration};
+
+use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
+use tokio::{
+    net::TcpStream,
+    sync::{mpsc, watch},
+    time::timeout,
+};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+
+use crate::{
+    datapackage::DataPackageCache,
+    protocol::{
+        CLIENT_VERSION, ClientMessage, Connected, ITEMS_HANDLING_ALL, RoomInfo, ServerMessage,
+        client_tags, encode_frame, hints_key, parse_frame,
+    },
+};
+
+/// Identifies one slot connection within a Brigantine session.
+pub type SlotId = u32;
+
+pub const DEFAULT_PORT: u16 = 38281;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_BACKOFF_SECS: u64 = 30;
+
+#[derive(Debug, Clone)]
+pub struct ConnectParams {
+    /// As typed by the user: `host`, `host:port`, `ws://…` or `wss://…`.
+    pub server: String,
+    pub slot: String,
+    pub password: String,
+    pub uuid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ConnStatus {
+    Connecting,
+    Authenticating,
+    Connected,
+    Reconnecting { in_secs: u64, error: String },
+    Disconnected { error: Option<String> },
+}
+
+#[derive(Debug, Clone)]
+pub enum ConnEvent {
+    Status(ConnStatus),
+    Room(RoomInfo),
+    Connected(Box<Connected>),
+    Message(ServerMessage),
+}
+
+/// Controls a running connection task. Dropping it closes the connection.
+#[derive(Debug)]
+pub struct ConnHandle {
+    commands: mpsc::UnboundedSender<ClientMessage>,
+    cancel: watch::Sender<bool>,
+}
+
+impl ConnHandle {
+    /// Queues a packet. Packets sent while disconnected are dropped.
+    pub fn send(&self, msg: ClientMessage) {
+        let _ = self.commands.send(msg);
+    }
+
+    pub fn close(&self) {
+        let _ = self.cancel.send(true);
+    }
+}
+
+impl Drop for ConnHandle {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// URLs to try for what the user typed, most likely first. Without a
+/// scheme, `wss` is tried before `ws` (public hosts use TLS), except for
+/// local addresses.
+pub fn candidate_urls(input: &str) -> Vec<String> {
+    let input = input.trim().trim_end_matches('/');
+    if input.starts_with("ws://") || input.starts_with("wss://") {
+        return vec![input.to_owned()];
+    }
+    let host_port = if has_port(input) {
+        input.to_owned()
+    } else {
+        format!("{input}:{DEFAULT_PORT}")
+    };
+    let local = ["localhost", "127.", "[::1]", "192.168.", "10."]
+        .iter()
+        .any(|p| host_port.starts_with(p));
+    let (first, second) = if local { ("ws", "wss") } else { ("wss", "ws") };
+    vec![
+        format!("{first}://{host_port}"),
+        format!("{second}://{host_port}"),
+    ]
+}
+
+fn has_port(host: &str) -> bool {
+    match host.rsplit_once(':') {
+        Some((h, p)) => {
+            !h.is_empty()
+                && !h.ends_with(':')
+                && p.chars().all(|c| c.is_ascii_digit())
+                && !p.is_empty()
+        }
+        None => false,
+    }
+}
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+/// Receives a connection's events, on the connection's task.
+pub type EventSink = Arc<dyn Fn(ConnEvent) + Send + Sync>;
+
+enum Failure {
+    /// Worth retrying (network trouble).
+    Retry(String),
+    /// Retrying will not help (bad slot name, wrong password).
+    Fatal(String),
+}
+
+pub fn spawn(params: ConnectParams, cache: Arc<DataPackageCache>, sink: EventSink) -> ConnHandle {
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+    let (cancel_tx, mut cancel_rx) = watch::channel(false);
+    tokio::spawn(async move {
+        let emit = |e: ConnEvent| sink(e);
+        let mut ever_connected = false;
+        let mut backoff = 1;
+        loop {
+            emit(ConnEvent::Status(ConnStatus::Connecting));
+            let result = tokio::select! {
+                r = run_once(&params, &cache, &sink, &mut cmd_rx, &mut ever_connected) => r,
+                _ = cancel_rx.wait_for(|c| *c) => Ok(()),
+            };
+            let error = match result {
+                Ok(()) => {
+                    emit(ConnEvent::Status(ConnStatus::Disconnected { error: None }));
+                    return;
+                }
+                Err(Failure::Fatal(e)) => {
+                    emit(ConnEvent::Status(ConnStatus::Disconnected {
+                        error: Some(e),
+                    }));
+                    return;
+                }
+                Err(Failure::Retry(e)) if !ever_connected => {
+                    // Never got in: most likely a typo, so report instead of retrying.
+                    emit(ConnEvent::Status(ConnStatus::Disconnected {
+                        error: Some(e),
+                    }));
+                    return;
+                }
+                Err(Failure::Retry(e)) => e,
+            };
+            emit(ConnEvent::Status(ConnStatus::Reconnecting {
+                in_secs: backoff,
+                error,
+            }));
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(backoff)) => {}
+                _ = cancel_rx.wait_for(|c| *c) => {
+                    emit(ConnEvent::Status(ConnStatus::Disconnected { error: None }));
+                    return;
+                }
+            }
+            backoff = (backoff * 2).min(MAX_BACKOFF_SECS);
+        }
+    });
+    ConnHandle {
+        commands: cmd_tx,
+        cancel: cancel_tx,
+    }
+}
+
+async fn open(server: &str) -> Result<Ws, Failure> {
+    let mut last = String::from("no address to connect to");
+    for url in candidate_urls(server) {
+        match timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
+            Ok(Ok((ws, _))) => return Ok(ws),
+            Ok(Err(e)) => last = format!("{url}: {e}"),
+            Err(_) => last = format!("{url}: timed out"),
+        }
+    }
+    Err(Failure::Retry(last))
+}
+
+async fn send(ws: &mut Ws, msgs: &[ClientMessage]) -> Result<(), Failure> {
+    ws.send(Message::text(encode_frame(msgs)))
+        .await
+        .map_err(|e| Failure::Retry(format!("send failed: {e}")))
+}
+
+/// Reads the next frame's packets. Unparseable packets are logged and skipped.
+async fn recv(ws: &mut Ws) -> Result<Vec<ServerMessage>, Failure> {
+    loop {
+        let frame = match ws.next().await {
+            Some(Ok(f)) => f,
+            Some(Err(e)) => return Err(Failure::Retry(format!("connection lost: {e}"))),
+            None => return Err(Failure::Retry("connection closed by server".into())),
+        };
+        match frame {
+            Message::Text(text) => match parse_frame(&text) {
+                Ok(msgs) => {
+                    return Ok(msgs
+                        .into_iter()
+                        .filter_map(|m| m.map_err(|e| log::warn!("skipping bad packet: {e}")).ok())
+                        .collect());
+                }
+                Err(e) => log::warn!("skipping bad frame: {e}"),
+            },
+            Message::Close(f) => {
+                let why = f.map(|f| f.reason.to_string()).filter(|r| !r.is_empty());
+                return Err(Failure::Retry(
+                    why.unwrap_or_else(|| "connection closed by server".into()),
+                ));
+            }
+            _ => {} // ping/pong handled by tungstenite
+        }
+    }
+}
+
+async fn run_once(
+    params: &ConnectParams,
+    cache: &DataPackageCache,
+    sink: &EventSink,
+    commands: &mut mpsc::UnboundedReceiver<ClientMessage>,
+    ever_connected: &mut bool,
+) -> Result<(), Failure> {
+    let emit = |e: ConnEvent| sink(e);
+    let mut ws = open(&params.server).await?;
+
+    let connected = timeout(HANDSHAKE_TIMEOUT, handshake(&mut ws, params, cache, &emit))
+        .await
+        .map_err(|_| Failure::Retry("server did not finish the handshake".into()))??;
+    *ever_connected = true;
+    let key = hints_key(connected.team, connected.slot);
+    emit(ConnEvent::Connected(Box::new(connected)));
+    emit(ConnEvent::Status(ConnStatus::Connected));
+    send(
+        &mut ws,
+        &[
+            ClientMessage::SetNotify {
+                keys: vec![key.clone()],
+            },
+            ClientMessage::Get { keys: vec![key] },
+        ],
+    )
+    .await?;
+
+    loop {
+        tokio::select! {
+            msgs = recv(&mut ws) => {
+                for m in msgs? {
+                    emit(ConnEvent::Message(m));
+                }
+            }
+            cmd = commands.recv() => match cmd {
+                Some(msg) => send(&mut ws, &[msg]).await?,
+                None => {
+                    let _ = ws.close(None).await;
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+async fn handshake(
+    ws: &mut Ws,
+    params: &ConnectParams,
+    cache: &DataPackageCache,
+    emit: &impl Fn(ConnEvent),
+) -> Result<Connected, Failure> {
+    // 1. RoomInfo
+    let room = loop {
+        if let Some(r) = recv(ws).await?.into_iter().find_map(|m| match m {
+            ServerMessage::RoomInfo(r) => Some(r),
+            _ => None,
+        }) {
+            break r;
+        }
+    };
+
+    // 2. Data packages for games not cached at the announced checksum.
+    let missing = cache.missing(&room.games, &room.datapackage_checksums);
+    if !missing.is_empty() {
+        send(ws, &[ClientMessage::GetDataPackage { games: missing }]).await?;
+        'wait: loop {
+            for m in recv(ws).await? {
+                if let ServerMessage::DataPackage { data } = m {
+                    for (game, d) in &data.games {
+                        cache.insert(game, d);
+                    }
+                    break 'wait;
+                }
+            }
+        }
+    }
+    emit(ConnEvent::Room(room));
+
+    // 3. Connect
+    send(
+        ws,
+        &[ClientMessage::Connect {
+            password: params.password.clone(),
+            game: String::new(),
+            name: params.slot.clone(),
+            uuid: params.uuid.clone(),
+            version: CLIENT_VERSION,
+            items_handling: ITEMS_HANDLING_ALL,
+            tags: client_tags(),
+            slot_data: true,
+        }],
+    )
+    .await?;
+    emit(ConnEvent::Status(ConnStatus::Authenticating));
+
+    // 4. Connected or refused. Anything else arriving meanwhile is passed on.
+    loop {
+        for m in recv(ws).await? {
+            match m {
+                ServerMessage::Connected(c) => return Ok(c),
+                ServerMessage::ConnectionRefused { errors } => {
+                    return Err(Failure::Fatal(refusal_text(&errors, &params.slot)));
+                }
+                other => emit(ConnEvent::Message(other)),
+            }
+        }
+    }
+}
+
+fn refusal_text(errors: &[String], slot: &str) -> String {
+    let reasons: Vec<String> = errors
+        .iter()
+        .map(|e| match e.as_str() {
+            "InvalidSlot" => format!("no slot named \"{slot}\" in this room"),
+            "InvalidPassword" => "wrong or missing password".into(),
+            "IncompatibleVersion" => "the server needs a newer client version".into(),
+            "InvalidGame" => "game mismatch".into(),
+            other => other.to_owned(),
+        })
+        .collect();
+    if reasons.is_empty() {
+        "connection refused".into()
+    } else {
+        format!("connection refused: {}", reasons.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_urls_add_port_and_scheme() {
+        assert_eq!(
+            candidate_urls("archipelago.gg:38281"),
+            vec!["wss://archipelago.gg:38281", "ws://archipelago.gg:38281"]
+        );
+        assert_eq!(
+            candidate_urls(" archipelago.gg "),
+            vec!["wss://archipelago.gg:38281", "ws://archipelago.gg:38281"]
+        );
+        assert_eq!(
+            candidate_urls("localhost:5000"),
+            vec!["ws://localhost:5000", "wss://localhost:5000"]
+        );
+        assert_eq!(
+            candidate_urls("ws://example.com:1/"),
+            vec!["ws://example.com:1"]
+        );
+    }
+
+    #[test]
+    fn refusal_reasons_are_readable() {
+        assert_eq!(
+            refusal_text(&["InvalidSlot".into()], "Mal"),
+            "connection refused: no slot named \"Mal\" in this room"
+        );
+        assert_eq!(refusal_text(&[], "x"), "connection refused");
+    }
+}

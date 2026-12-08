@@ -53,3 +53,61 @@ button:not(:disabled):hover {
   --dv-separator-border: var(--border);
   --dv-paneview-header-border-color: var(--border);
 }
+
+/* Archipelago text colours: players, item classifications, locations. */
+.player {
+  color: #f5e3a3;
+}
+.player.me {
+  color: #ee77ee;
+  font-weight: 600;
+}
+.item-progression {
+  color: #af99ef;
+}
+.item-useful {
+  color: #6d8be8;
+}
+.item-trap {
+  color: #fa8072;
+}
+.item-filler {
+  color: #4fd1d9;
+}
+.location {
+  color: #3ddc84;
+}
+.entrance {
+  color: #6495ed;
+}
+.status.s30,
+.hint-status.s30 {
+  color: #ee77ee;
+}
+.status.s20,
+.hint-status.s20 {
+  color: #fa8072;
+}
+.status.s10,
+.hint-status.s10 {
+  color: var(--text-dim);
+}
+.status.s40,
+.hint-status.s40 {
+  color: #3ddc84;
+}
+.ap-color-bold { font-weight: 700; }
+.ap-color-underline { text-decoration: underline; }
+.ap-color-red { color: #ef6b6b; }
+.ap-color-green { color: #3ddc84; }
+.ap-color-yellow { color: #f5e3a3; }
+.ap-color-blue { color: #6d8be8; }
+.ap-color-magenta { color: #ee77ee; }
+.ap-color-cyan { color: #4fd1d9; }
+.ap-color-white { color: #ffffff; }
+.ap-color-black { color: #888888; }
+
+select {
+  font: inherit;
+  color: inherit;
+}

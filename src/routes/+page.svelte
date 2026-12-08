@@ -4,7 +4,8 @@
   import Dock from "$lib/Dock.svelte";
   import TopBar from "$lib/TopBar.svelte";
   import { addPanel } from "$lib/panels";
-  import { backend, type SessionInfo } from "$lib/backend";
+  import { backend, type SessionInfo, type Settings } from "$lib/backend";
+  import { ap } from "$lib/ap/store.svelte";
   import "$lib/theme.css";
 
   let session: SessionInfo | null = $state(null);
@@ -40,8 +41,15 @@
     if (next) session = next;
   }
 
+  async function saveSettings(settings: Settings) {
+    if (!session) return;
+    session = { ...session, settings };
+    await run(() => backend.saveSettings(settings));
+  }
+
   onMount(() => {
     run(async () => (session = await backend.getSession()));
+    run(() => ap.start());
   });
 </script>
 
@@ -55,6 +63,7 @@
       onswitch={switchProfile}
       oncreate={createProfile}
       ondelete={deleteProfile}
+      onsettings={saveSettings}
     />
     <Dock bind:this={dock} onready={(a) => (api = a)} />
   {:else if error}

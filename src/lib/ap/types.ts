@@ -1,0 +1,129 @@
+// Mirrors the serialized types in crates/brigantine-ap/src/session.rs and
+// connection.rs.
+
+export type SlotId = number;
+
+export type Part =
+  | { type: "text"; text: string }
+  | { type: "player"; text: string; me: boolean }
+  | { type: "item"; text: string; flags: number }
+  | { type: "location"; text: string }
+  | { type: "entrance"; text: string }
+  | { type: "color"; text: string; color: string }
+  | { type: "hint_status"; text: string; status: number };
+
+export type MessageKind = "chat" | "item" | "hint" | "system" | "command" | "local";
+
+export interface LogEntry {
+  id: number;
+  time: number;
+  kind: MessageKind;
+  parts: Part[];
+  personal: boolean;
+  slot: SlotId;
+}
+
+export type ConnStatus =
+  | { state: "connecting" }
+  | { state: "authenticating" }
+  | { state: "connected" }
+  | { state: "reconnecting"; in_secs: number; error: string }
+  | { state: "disconnected"; error: string | null };
+
+export interface SlotView {
+  id: SlotId;
+  name: string;
+  status: ConnStatus;
+  team: number | null;
+  slot: number | null;
+  game: string | null;
+  hint_points: number;
+  checked: number;
+  total: number;
+}
+
+export interface PlayerView {
+  team: number;
+  slot: number;
+  name: string;
+  game: string;
+  me: boolean;
+}
+
+export interface RoomView {
+  seed: string;
+  server_version: string | null;
+  hint_cost: number;
+  players: PlayerView[];
+}
+
+export interface HintView {
+  receiving: string;
+  receiving_me: boolean;
+  finding: string;
+  finding_me: boolean;
+  item: string;
+  item_flags: number;
+  location: string;
+  entrance: string;
+  found: boolean;
+  status: number;
+  finding_player: number;
+  location_id: number;
+  can_update: boolean;
+}
+
+export interface ReceivedView {
+  index: number;
+  item: string;
+  flags: number;
+  sender: string;
+  sender_me: boolean;
+  location: string;
+}
+
+export type UiEvent =
+  | ({ kind: "slot" } & SlotView)
+  | { kind: "slot_removed"; id: SlotId }
+  | ({ kind: "room" } & RoomView)
+  | { kind: "message"; entry: LogEntry }
+  | { kind: "hints"; slot: SlotId; hints: HintView[] }
+  | { kind: "received"; slot: SlotId; items: ReceivedView[]; reset: boolean };
+
+export interface Snapshot {
+  slots: SlotView[];
+  room: RoomView | null;
+  log: LogEntry[];
+  hints: Record<string, HintView[]>;
+  received: Record<string, ReceivedView[]>;
+}
+
+export const HINT_STATUS = {
+  unspecified: 0,
+  no_priority: 10,
+  avoid: 20,
+  priority: 30,
+  found: 40,
+} as const;
+
+export const HINT_STATUS_LABEL: Record<number, string> = {
+  0: "Unspecified",
+  10: "No Priority",
+  20: "Avoid",
+  30: "Priority",
+  40: "Found",
+};
+
+export const ITEM_FLAGS = { progression: 1, useful: 2, trap: 4 } as const;
+
+/** CSS class for an item's classification, matching Archipelago's colours. */
+export function itemClass(flags: number): string {
+  if (flags & ITEM_FLAGS.trap) return "item-trap";
+  if (flags & ITEM_FLAGS.progression) return "item-progression";
+  if (flags & ITEM_FLAGS.useful) return "item-useful";
+  return "item-filler";
+}
+
+export function partsText(parts: Part[]): string {
+  return parts.map((p) => p.text).join("");
+}

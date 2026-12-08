@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Connection bar (inactive until milestone 1), panel menu and profile menu.
-  import type { SessionInfo } from "./backend";
+  // Connection bar, view menu and profile menu.
+  import type { SessionInfo, Settings } from "./backend";
   import { PANELS } from "./panels";
+  import ConnectionBar from "./ap/ConnectionBar.svelte";
 
   let {
     session,
@@ -11,6 +12,7 @@
     onswitch,
     oncreate,
     ondelete,
+    onsettings,
   }: {
     session: SessionInfo;
     error: string | null;
@@ -19,6 +21,7 @@
     onswitch: (name: string) => void;
     oncreate: (name: string, forkFrom: string | undefined) => void;
     ondelete: (name: string) => void;
+    onsettings: (s: Settings) => void;
   } = $props();
 
   let openMenu: "panels" | "profiles" | null = $state(null);
@@ -48,13 +51,7 @@
 <header>
   <div class="brand" title="Brigantine">⚓ Brigantine</div>
 
-  <form class="connect" onsubmit={(e) => e.preventDefault()}>
-    <input placeholder="archipelago.gg:38281" value={session.settings.server} disabled />
-    <input placeholder="Slot name" disabled />
-    <button disabled title="Connecting arrives in milestone 1">Connect</button>
-  </form>
-
-  <div class="spacer"></div>
+  <ConnectionBar settings={session.settings} {onsettings} />
 
   {#if error}
     <div class="error" role="alert">{error}</div>
@@ -69,6 +66,14 @@
         {/each}
         <hr />
         <button role="menuitem" onclick={() => { onresetlayout(); openMenu = null; }}>Reset layout</button>
+        <label class="toggle" title="Hide the server address while streaming">
+          <input
+            type="checkbox"
+            checked={session.settings.streamer_mode}
+            onchange={(e) => onsettings({ ...session.settings, streamer_mode: (e.target as HTMLInputElement).checked })}
+          />
+          Streamer mode
+        </label>
       </div>
     {/if}
   </div>
@@ -117,15 +122,11 @@
     letter-spacing: 0.02em;
     white-space: nowrap;
   }
-  .connect {
+  .toggle {
     display: flex;
-    gap: 0.35rem;
-  }
-  .connect input {
-    width: 11rem;
-  }
-  .spacer {
-    flex: 1;
+    gap: 0.4rem;
+    align-items: center;
+    padding: 0.2rem 0.5rem;
   }
   .error {
     color: var(--danger);

@@ -146,7 +146,7 @@ Tauri's MSI or NSIS installer, auto-update through the Tauri updater with GitHub
 | # | Milestone | Done when |
 |---|---|---|
 | 0 | Skeleton ✅ (2026-12-08) | Tauri + workspace builds; dockable empty panels; settings and profile persist |
-| 1 | Text client | Connect 1..n slots; chat, feeds, hints, received items reach parity with Axolotl's core |
+| 1 | Text client ✅ (2026-12-08) | Connect 1..n slots; chat, feeds, hints, received items reach parity with Axolotl's core |
 | 2 | Pack viewer | Load a PopTracker pack; render maps, pins and item grid; manual clicking works (no logic) |
 | 3 | Pack logic | Lua runtime + rule evaluator; AP autotracking handlers; pin colours match PopTracker on 5+ real packs |
 | 4 | UT bridge | Bridge apworld; in-logic list from UT for a slot; pins coloured by UT; name mapping |
@@ -155,12 +155,17 @@ Tauri's MSI or NSIS installer, auto-update through the Tauri updater with GitHub
 
 Milestones 1 and 2 can be built in parallel. Milestone 3 is the biggest piece of work, because PopTracker's Lua API surface is large and real packs use it in creative ways.
 
+Known gaps after milestone 1:
+- No websocket compression: tokio-tungstenite lacks permessage-deflate, so the server logs a warning per connection. `yawc` supports it and is the likely swap.
+- Passwords are not saved between runs (the OS keyring is planned).
+- The overview panel is still a placeholder (milestone 5).
+
 ---
 
 ## 5. Dev machine notes (checked 2026-12-08)
 - Archipelago is installed at `C:\ProgramData\Archipelago`, with UT (`tracker.apworld`) in `custom_worlds`. That makes option A practical right away.
 - Custom worlds installed: Clair Obscur, Don't Starve Together, Forbidden Memories, Monster Hunter World, Outer Wilds, Pokémon XD, Sekiro, Super Mario Sunshine, TTYD, XCOM 2 WotC. These are candidate test targets.
-- Node 24 / npm 11, VS 2022 Build Tools (MSVC 14.44) and WebView2 are present. **Rust is not installed yet** (needs `rustup`).
+- Node 24 / npm 11, VS 2022 Build Tools (MSVC 14.44) and WebView2 are present. Rust was installed with `rustup` on 2026-12-08.
 
 ## 6. Open questions for you
 1. ~~**UI tech**~~: **Decided (2026-12-08): Tauri 2 with a web frontend.**

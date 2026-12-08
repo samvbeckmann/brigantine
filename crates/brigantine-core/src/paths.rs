@@ -33,4 +33,37 @@ impl AppPaths {
     pub fn profiles_dir(&self) -> PathBuf {
         self.config_root.join("profiles")
     }
+
+    pub fn datapackage_dir(&self) -> PathBuf {
+        self.cache_root.join("datapackage")
+    }
+
+    /// This install's Archipelago client UUID, created on first use. The
+    /// server uses it to tell clients apart; it carries no personal data.
+    pub fn client_uuid(&self) -> std::io::Result<String> {
+        let path = self.config_root.join("client-uuid");
+        if let Some(existing) = crate::fsutil::read_optional(&path)? {
+            let existing = existing.trim();
+            if !existing.is_empty() {
+                return Ok(existing.to_owned());
+            }
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        crate::fsutil::write_atomic(&path, id.as_bytes())?;
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_uuid_is_stable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::under(tmp.path());
+        let a = paths.client_uuid().unwrap();
+        assert_eq!(a.len(), 36);
+        assert_eq!(paths.client_uuid().unwrap(), a);
+    }
 }
