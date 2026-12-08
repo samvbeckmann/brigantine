@@ -10,7 +10,7 @@ Archipelago server itself; Brigantine forwards what it already knows.
 from worlds.AutoWorld import World
 from worlds.LauncherComponents import Component, Type, components
 
-BRIDGE_VERSION = 1
+BRIDGE_VERSION = 2
 
 
 def launch_bridge(*args: str) -> None:

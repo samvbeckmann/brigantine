@@ -9,6 +9,8 @@
   import { ap } from "../ap/store.svelte";
   import { apClient } from "../ap/client";
   import { Level, type Pin, type SectionLocations } from "./types";
+  import { ut } from "../ut/store.svelte";
+  import Explain from "../ut/Explain.svelte";
 
   let { maps }: { maps: string[] } = $props();
 
@@ -139,6 +141,7 @@
     const p = popup;
     popupLocs = null;
     hintNote = null;
+    explainLoc = null;
     if (!p || !pack.bound) return;
     let stale = false;
     packClient.sectionLocations([...new Set(p.pin.sections)]).then(
@@ -159,6 +162,10 @@
     if (!hintSlot || pct <= 0) return 0;
     return Math.max(1, Math.floor((pct * hintSlot.total) / 100));
   });
+  /** Whether Universal Tracker has results for the tracked slot. */
+  const utTracking = $derived(!!hintSlot && !!ut.slots[String(hintSlot.id)]?.ok);
+  let explainLoc: number | null = $state(null);
+
   const unchecked = (section: number) => ((popupLocs as SectionLocations | null)?.sections[String(section)] ?? []).filter((l) => !l.checked);
 
   async function hint(name: string) {
@@ -289,8 +296,13 @@
                 {#if (pack.highlights[s] ?? 0) > 0}<span class="hint" title="Hinted">★</span>{/if}
               </div>
             {/if}
-            {#if hintSlot && !pack.sectionDone(s) && !((pack.highlights[s] ?? 0) > 0)}
+            {#if hintSlot && !pack.sectionDone(s)}
               {#each unchecked(s) as l (l.id)}
+                {@const hinted = (pack.highlights[s] ?? 0) > 0}
+                {@const many = unchecked(s).length > 1}
+                <div class="asks">
+                {#if many}<span class="lname">{l.name}</span>{/if}
+                {#if !hinted}
                 <button
                   class="ask"
                   title={hintCost > hintSlot.hint_points
@@ -298,7 +310,18 @@
                     : `Send !hint_location ${l.name} as ${hintSlot.name}. ${hintCost ? `Costs ${hintCost} of your ${hintSlot.hint_points} hint points.` : "Hints are free on this server."}`}
                   disabled={hintCost > hintSlot.hint_points}
                   onclick={() => hint(l.name)}
-                >Hint{unchecked(s).length > 1 ? ` ${l.name}` : ""}{hintCost ? ` (${hintCost})` : ""}</button>
+                >Hint{hintCost ? ` (${hintCost})` : ""}</button>
+                {/if}
+                {#if utTracking}
+                  <button
+                    class="ask"
+                    aria-expanded={explainLoc === l.id}
+                    title="Why is this {pack.levels.sections[s] === Level.Normal ? '' : 'not '}in logic? (Universal Tracker)"
+                    onclick={() => (explainLoc = explainLoc === l.id ? null : l.id)}
+                  >Why?</button>
+                {/if}
+                </div>
+                {#if explainLoc === l.id}<Explain slot={hintSlot.id} location={l.id} />{/if}
               {/each}
             {/if}
             <div class="chests">
@@ -547,9 +570,19 @@
   .chest.opened .glyph {
     color: var(--text-dim);
   }
+  .asks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin: 0.15rem 0 0.15rem 0.9rem;
+  }
+  .lname {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+  }
   .ask {
     display: block;
-    margin: 0.15rem 0 0.15rem 0.9rem;
     font: inherit;
     font-size: 0.75rem;
     color: var(--text-dim);

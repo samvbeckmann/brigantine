@@ -10,7 +10,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "fs"] }
-tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+yawc = "0.5"
+url = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 log = "0.4"
 

@@ -5,6 +5,7 @@
   import { pack } from "../pack/store.svelte";
   import { ut } from "../ut/store.svelte";
   import type { UtLocation } from "../ut/types";
+  import Explain from "../ut/Explain.svelte";
   import type { PanelDef } from "../panels";
 
   let { def: _def }: { def: PanelDef } = $props();
@@ -12,6 +13,9 @@
   let picked: number | null = $state(null);
   let filter = $state("");
   let showBreaks = $state(true);
+  let showOut = $state(false);
+  /** The location whose explanation is open. */
+  let explaining: number | null = $state(null);
   let collapsed: Record<string, boolean> = $state({});
 
   // The slot shown: the user's pick, else the slot the pack tracks, else
@@ -27,8 +31,12 @@
 
   const groups = $derived.by(() => {
     const needle = filter.trim().toLowerCase();
-    const m = new Map<string, UtLocation[]>();
-    for (const l of result?.locations ?? []) {
+    const m = new Map<string, Entry[]>();
+    const all: Entry[] = [
+      ...(result?.locations ?? []).map((l) => ({ ...l, out: false })),
+      ...(showOut ? (result?.out_of_logic ?? []) : []).map((l) => ({ ...l, out: true })),
+    ];
+    for (const l of all) {
       if (l.glitched && !showBreaks) continue;
       if (needle && !l.name.toLowerCase().includes(needle) && !l.region.toLowerCase().includes(needle)) continue;
       const key = l.region || "(no region)";
@@ -36,16 +44,20 @@
       if (list) list.push(l);
       else m.set(key, [l]);
     }
-    // In-logic first, then by name; regions by name.
-    const order = (l: UtLocation) => (l.glitched ? 1 : 0);
+    // In logic first, then sequence breaks, then out of logic; regions
+    // with something in logic before those without.
+    const order = (l: Entry) => (l.out ? 2 : l.glitched ? 1 : 0);
     return [...m.entries()]
       .map(([region, list]) => ({
         region,
         list: list.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)),
-        inLogic: list.filter((l) => !l.glitched).length,
+        inLogic: list.filter((l) => !l.glitched && !l.out).length,
+        reachable: list.filter((l) => !l.out).length,
       }))
-      .sort((a, b) => a.region.localeCompare(b.region));
+      .sort((a, b) => Number(!a.reachable) - Number(!b.reachable) || a.region.localeCompare(b.region));
   });
+  type Entry = UtLocation & { out: boolean };
+
   /** A location's name without its region in front, when it repeats it. */
   function short(l: UtLocation): string {
     for (const sep of [": ", " - "]) {
@@ -58,7 +70,7 @@
   const counts = $derived.by(() => {
     const ls = result?.locations ?? [];
     const breaks = ls.filter((l) => l.glitched).length;
-    return { inLogic: ls.length - breaks, breaks };
+    return { inLogic: ls.length - breaks, breaks, out: result?.out_of_logic?.length ?? 0 };
   });
 </script>
 
@@ -78,6 +90,7 @@
     </select>
     <input placeholder="Filter" bind:value={filter} aria-label="Filter locations" />
     <label title="Locations reachable only with glitched or out-of-logic tricks"><input type="checkbox" bind:checked={showBreaks} /> Breaks</label>
+    <label title="Also list unchecked locations that are not in logic"><input type="checkbox" bind:checked={showOut} /> Out of logic</label>
   </div>
 
   {#if status && (status.state !== "ready" || status.bridge !== "current")}
@@ -123,6 +136,7 @@
     <div class="summary">
       <span class="normal">{counts.inLogic} in logic</span>
       {#if counts.breaks}<span class="break">{counts.breaks} sequence break{counts.breaks === 1 ? "" : "s"}</span>{/if}
+      {#if counts.out}<span class="none">{counts.out} out of logic</span>{/if}
       {#if result.unconnected.length}<span class="dim">{result.unconnected.length} unconnected entrance{result.unconnected.length === 1 ? "" : "s"}</span>{/if}
     </div>
   {/if}
@@ -133,13 +147,19 @@
         <button class="region" aria-expanded={!collapsed[g.region]} onclick={() => (collapsed[g.region] = !collapsed[g.region])}>
           <span class="caret">{collapsed[g.region] ? "▸" : "▾"}</span>
           <span class="name">{g.region}</span>
-          <span class="n">{g.inLogic}{g.list.length > g.inLogic ? ` + ${g.list.length - g.inLogic}` : ""}</span>
+          <span class="n">{g.inLogic}{g.reachable > g.inLogic ? ` + ${g.reachable - g.inLogic}` : ""}{g.list.length > g.reachable ? ` / ${g.list.length}` : ""}</span>
         </button>
         {#if !collapsed[g.region]}
           <ul>
             {#each g.list as l (l.id)}
-              <li class:break={l.glitched} class:excluded={l.excluded} title={l.excluded ? "Excluded: will not hold progression" : undefined}>
-                {#if l.hinted}<span class="star" title="Hinted">★</span>{/if}{short(l)}
+              <li class:break={l.glitched} class:out={l.out} class:excluded={l.excluded}>
+                <button
+                  class="loc"
+                  aria-expanded={explaining === l.id}
+                  title={(l.excluded ? "Excluded: will not hold progression. " : "") + "Click to see why it is " + (l.out ? "not " : "") + "in logic."}
+                  onclick={() => (explaining = explaining === l.id ? null : l.id)}
+                >{#if l.hinted}<span class="star" title="Hinted">★</span>{/if}{short(l)}</button>
+                {#if explaining === l.id && slotId !== null}<Explain slot={slotId} location={l.id} />{/if}
               </li>
             {/each}
           </ul>
@@ -251,8 +271,29 @@
   li {
     padding: 0.08rem 0;
   }
-  li.excluded {
+  li.excluded .loc {
     opacity: 0.55;
+  }
+  li.break .loc {
+    color: var(--pin-sequence);
+  }
+  li.out .loc {
+    color: var(--text-dim);
+  }
+  .loc {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+  }
+  .loc:hover {
+    text-decoration: underline;
+  }
+  .none {
+    color: var(--pin-none);
   }
   .star {
     color: var(--pin-partial);

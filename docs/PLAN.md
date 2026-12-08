@@ -151,12 +151,12 @@ Tauri's MSI or NSIS installer, auto-update through the Tauri updater with GitHub
 | 3 | Pack logic ✅ (2026-12-08, 2 packs so far) | Lua runtime + rule evaluator; AP autotracking handlers; pin colours match PopTracker on 5+ real packs |
 | 4 | UT bridge ✅ (2026-12-08) | Bridge apworld; in-logic list from UT for a slot; pins coloured by UT; name mapping |
 | 5 | Polish ✅ (2026-12-08) | Auto-tab maps, player-position icon, hint-from-map, logic-source switching, overlays |
-| 6 | Extras | Pack browser/updater, spoiler spheres, "why not in logic", entrance tracking UI |
+| 6 | Extras (started: "why not in logic" ✅) | Pack browser/updater, spoiler spheres, "why not in logic", entrance tracking UI |
 
 Milestones 1 and 2 can be built in parallel. Milestone 3 is the biggest piece of work, because PopTracker's Lua API surface is large and real packs use it in creative ways.
 
 Known gaps after milestone 1:
-- No websocket compression: tokio-tungstenite lacks permessage-deflate, so the server logs a warning per connection. `yawc` supports it and is the likely swap.
+- ~~No websocket compression~~: fixed after milestone 5 by moving the AP connection from tokio-tungstenite to `yawc` (MPL-2.0) with permessage-deflate; the server's "does not support compressed websocket connections" warning is gone.
 - Passwords are not saved between runs (the OS keyring is planned).
 - The overview panel is still a placeholder (milestone 5).
 
@@ -190,7 +190,12 @@ Notes from milestone 5:
 - Pin overlays, drawn in screen space so they stay readable when zoomed out: ★ on pins with an unchecked hinted section, and (Pack → "Check counts on pins") the number of checks left when more than one.
 - Overview panel: every player with game and client status (Brigantine subscribes to `_read_client_status_<team>_<slot>`; those keys are not passed to pack handlers), your own slots' progress, and, when you paste the room's address, everyone's checks and last activity from the web host's tracker API (`/api/room_status`, `/api/tracker`, `/api/static_tracker`; any web host, refreshed every minute, address remembered per seed).
 - Panels opened from the menu go next to a related panel (Overview beside Chat, and so on) instead of on top of the active one.
-- Not done: the player-position icon. It needs a world to publish the player's position (UT's `tracker_world` map keys), and none of the installed worlds do; nothing in PopTracker packs provides it either.
+- Not done: the player-position icon.
+
+Notes from milestone 6 (so far):
+- "Why isn't this in logic?": the bridge keeps each slot's last UT state and answers `explain` for a location: in logic / sequence break / not; the world's own rule explanation when it has one (`explain_rule`, or `explain_json` from Archipelago's `rule_builder`, used by Outer Wilds); whether the location's region is reachable, its entrances, and the blocking frontier (entrances out of reachable regions whose rule fails); and which single progression items would each put it in logic (every progression item of the world is tried on a copy of the state, with a 20 s budget; 278 items take about 15 ms for Clair Obscur).
+- The In Logic panel can also list out-of-logic locations; clicking any location there, or "Why?" in a map pin's popup, shows the explanation.
+- Worlds with plain lambda rules (Clair Obscur, Sekiro) get the region, frontier and unlock analysis but no rule text. It needs a world to publish the player's position (UT's `tracker_world` map keys), and none of the installed worlds do; nothing in PopTracker packs provides it either.
 
 ---
 

@@ -104,6 +104,7 @@ pub fn run() {
             pack::pack_set_logic,
             pack::pack_section_locations,
             webtracker::web_tracker,
+            ut::ut_explain,
             ut::ut_snapshot,
             ut::ut_install_bridge,
             ut::ut_start,

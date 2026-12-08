@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { UtSnapshot } from "./types";
+import type { Explanation, UtSnapshot } from "./types";
 
 export interface UtClient {
   snapshot(): Promise<UtSnapshot>;
@@ -12,6 +12,7 @@ export interface UtClient {
   start(): Promise<void>;
   stop(): Promise<void>;
   refresh(): Promise<void>;
+  explain(slot: number, location: number): Promise<Explanation>;
 }
 
 const tauriClient: UtClient = {
@@ -21,6 +22,7 @@ const tauriClient: UtClient = {
   start: () => invoke("ut_start"),
   stop: () => invoke("ut_stop"),
   refresh: () => invoke("ut_refresh"),
+  explain: (slot, location) => invoke("ut_explain", { slot, location }),
 };
 
 const unsupported = () => Promise.reject(new Error("Universal Tracker needs the desktop app."));
@@ -34,6 +36,7 @@ const browserClient: UtClient = {
   start: unsupported,
   stop: unsupported,
   refresh: async () => {},
+  explain: unsupported,
 };
 
 export const utClient: UtClient = isTauri ? tauriClient : browserClient;

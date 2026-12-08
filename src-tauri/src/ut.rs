@@ -39,6 +39,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(90);
 /// UT may generate from the Players folder on first track.
 const TRACK_TIMEOUT: Duration = Duration::from_secs(300);
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Explaining tries every progression item; the bridge stops after 20 s.
+const EXPLAIN_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +94,8 @@ pub struct SlotLogic {
     /// UT needs the slot's YAML in the Players folder.
     pub needs_yaml: bool,
     pub locations: Vec<UtLocation>,
+    /// Unchecked locations UT can't reach yet.
+    pub out_of_logic: Vec<UtLocation>,
     pub events: Vec<String>,
     pub regions: Vec<String>,
     /// (entrance, region) pairs leading somewhere not yet known.
@@ -114,6 +118,12 @@ enum Job {
     Stop,
     /// Re-read the install (after installing the bridge or a new folder).
     Refresh,
+    /// Why a location is or is not in logic, answered on `reply`.
+    Explain {
+        slot: SlotId,
+        location: i64,
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
 }
 
 pub struct UtManager {
@@ -464,12 +474,31 @@ impl Worker {
             detail: reply["detail"].as_str().map(str::to_owned),
             needs_yaml: false,
             locations: serde_json::from_value(reply["locations"].clone()).unwrap_or_default(),
+            out_of_logic: serde_json::from_value(reply["out_of_logic"].clone()).unwrap_or_default(),
             events: strings(&reply["events"]),
             regions: strings(&reply["regions"]),
             unconnected: serde_json::from_value(reply["unconnected"].clone()).unwrap_or_default(),
             messages: strings(&reply["messages"]),
         };
         self.store(logic);
+    }
+
+    fn explain(&mut self, slot: SlotId, location: i64) -> Result<Value, String> {
+        if !self.tracked.contains_key(&slot) {
+            return Err("Universal Tracker is not tracking this slot.".into());
+        }
+        let Some(bridge) = self.bridge.as_mut() else {
+            return Err("Universal Tracker is not running.".into());
+        };
+        let req = json!({"cmd": "explain", "key": slot.to_string(), "location": location});
+        match bridge.request(req, EXPLAIN_TIMEOUT) {
+            Ok(r) if r["ok"] == json!(true) => Ok(r),
+            Ok(r) => Err(r["error"].as_str().unwrap_or("Universal Tracker could not explain this location.").to_owned()),
+            Err(e) => {
+                self.fail_bridge(e.clone());
+                Err(e)
+            }
+        }
     }
 
     fn run(mut self, rx: mpsc::Receiver<Job>) {
@@ -481,6 +510,7 @@ impl Worker {
                 jobs.push(j);
             }
             let mut dirty = BTreeSet::new();
+            let mut explains = Vec::new();
             for job in jobs {
                 match job {
                     Job::Dirty(id) => {
@@ -507,10 +537,15 @@ impl Worker {
                     Job::Refresh => {
                         self.refresh();
                     }
+                    Job::Explain { slot, location, reply } => explains.push((slot, location, reply)),
                 }
             }
             for id in dirty {
                 self.update_slot(id);
+            }
+            // After the updates, so explanations use the latest state.
+            for (slot, location, reply) in explains {
+                let _ = reply.send(self.explain(slot, location));
             }
         }
         self.stop();
@@ -564,6 +599,18 @@ pub fn ut_start(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn ut_stop(state: State<'_, AppState>) {
     state.ut.send(Job::Stop);
+}
+
+/// Why a slot's location is or is not in logic, from Universal Tracker.
+#[tauri::command]
+pub async fn ut_explain(state: State<'_, AppState>, slot: SlotId, location: i64) -> Result<Value, CommandError> {
+    let (tx, rx) = mpsc::channel();
+    state.ut.send(Job::Explain { slot, location, reply: tx });
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(EXPLAIN_TIMEOUT + Duration::from_secs(30)))
+        .await
+        .map_err(|e| CommandError::msg(e.to_string()))?
+        .map_err(|_| CommandError::msg("Universal Tracker did not answer."))?
+        .map_err(CommandError::msg)
 }
 
 /// Re-reads the install, e.g. after the Archipelago folder setting changed.

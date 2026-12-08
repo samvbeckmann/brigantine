@@ -7,14 +7,13 @@
 
 use std::{sync::Arc, time::Duration};
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use serde::Serialize;
 use tokio::{
-    net::TcpStream,
     sync::{mpsc, watch},
     time::timeout,
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use yawc::{CompressionLevel, Frame, OpCode, Options, TcpWebSocket, WebSocket, close::CloseCode};
 
 use crate::{
     datapackage::DataPackageCache,
@@ -118,7 +117,7 @@ fn has_port(host: &str) -> bool {
     }
 }
 
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Ws = TcpWebSocket;
 /// Receives a connection's events, on the connection's task.
 pub type EventSink = Arc<dyn Fn(ConnEvent) + Send + Sync>;
 
@@ -185,8 +184,15 @@ pub fn spawn(params: ConnectParams, cache: Arc<DataPackageCache>, sink: EventSin
 async fn open(server: &str) -> Result<Ws, Failure> {
     let mut last = String::from("no address to connect to");
     for url in candidate_urls(server) {
-        match timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
-            Ok(Ok((ws, _))) => return Ok(ws),
+        let Ok(parsed) = url.parse::<url::Url>() else {
+            last = format!("{url}: not a valid address");
+            continue;
+        };
+        // permessage-deflate: Archipelago servers compress, and warn clients
+        // that cannot.
+        let options = Options::default().with_compression_level(CompressionLevel::default());
+        match timeout(CONNECT_TIMEOUT, WebSocket::connect(parsed).with_options(options)).await {
+            Ok(Ok(ws)) => return Ok(ws),
             Ok(Err(e)) => last = format!("{url}: {e}"),
             Err(_) => last = format!("{url}: timed out"),
         }
@@ -195,7 +201,7 @@ async fn open(server: &str) -> Result<Ws, Failure> {
 }
 
 async fn send(ws: &mut Ws, msgs: &[ClientMessage]) -> Result<(), Failure> {
-    ws.send(Message::text(encode_frame(msgs)))
+    ws.send(Frame::text(encode_frame(msgs)))
         .await
         .map_err(|e| Failure::Retry(format!("send failed: {e}")))
 }
@@ -203,13 +209,12 @@ async fn send(ws: &mut Ws, msgs: &[ClientMessage]) -> Result<(), Failure> {
 /// Reads the next frame's packets. Unparseable packets are logged and skipped.
 async fn recv(ws: &mut Ws) -> Result<Vec<ServerMessage>, Failure> {
     loop {
-        let frame = match ws.next().await {
-            Some(Ok(f)) => f,
-            Some(Err(e)) => return Err(Failure::Retry(format!("connection lost: {e}"))),
-            None => return Err(Failure::Retry("connection closed by server".into())),
+        let frame = match ws.next_frame().await {
+            Ok(f) => f,
+            Err(e) => return Err(Failure::Retry(format!("connection lost: {e}"))),
         };
-        match frame {
-            Message::Text(text) => match parse_frame(&text) {
+        match frame.opcode() {
+            OpCode::Text => match parse_frame(frame.as_str()) {
                 Ok(msgs) => {
                     return Ok(msgs
                         .into_iter()
@@ -218,13 +223,13 @@ async fn recv(ws: &mut Ws) -> Result<Vec<ServerMessage>, Failure> {
                 }
                 Err(e) => log::warn!("skipping bad frame: {e}"),
             },
-            Message::Close(f) => {
-                let why = f.map(|f| f.reason.to_string()).filter(|r| !r.is_empty());
+            OpCode::Close => {
+                let why = frame.close_reason().ok().flatten().filter(|r| !r.is_empty()).map(str::to_owned);
                 return Err(Failure::Retry(
                     why.unwrap_or_else(|| "connection closed by server".into()),
                 ));
             }
-            _ => {} // ping/pong handled by tungstenite
+            _ => {} // ping/pong handled by yawc
         }
     }
 }
@@ -267,7 +272,8 @@ async fn run_once(
             cmd = commands.recv() => match cmd {
                 Some(msg) => send(&mut ws, &[msg]).await?,
                 None => {
-                    let _ = ws.close(None).await;
+                    let _ = ws.send(Frame::close(CloseCode::Normal, b"")).await;
+                    let _ = ws.close().await;
                     return Ok(());
                 }
             }

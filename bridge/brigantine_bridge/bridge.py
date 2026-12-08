@@ -5,6 +5,7 @@ Brigantine → bridge, each with an "id" echoed in the reply:
   {"cmd": "track", "key": K, "game", "slot_name", "slot", "team", "slot_data"}
   {"cmd": "update", "key": K, "items": [[item, location, player, flags]...],
    "missing": [location ids], "hints": {location id: status}}
+  {"cmd": "explain", "key": K, "location": location id}
   {"cmd": "untrack", "key": K}
   {"cmd": "quit"}
 Bridge → Brigantine: first {"type": "hello", ...}, then one reply per request.
@@ -16,6 +17,7 @@ import argparse
 import json
 import logging
 import socket
+import time
 import traceback
 from typing import Any
 
@@ -27,6 +29,10 @@ logger = logging.getLogger("BrigantineBridge")
 class Bridge:
     def __init__(self) -> None:
         self.cores: dict[str, Any] = {}
+        # Each slot's last UT result, for explaining locations against it.
+        self.results: dict[str, Any] = {}
+        # Progression items per game, for finding what would unlock a location.
+        self.prog_items: dict[str, list] = {}
         # The multiworld UT builds from the Players folder, shared by every
         # slot that needs a YAML.
         self.launch_multiworld = None
@@ -124,10 +130,12 @@ class Bridge:
             return {"ok": False, "error": "Universal Tracker failed to compute logic.", "detail": traceback.format_exc()}
         if ret.state is None:
             return {"ok": False, "error": " ".join(self._messages(core)) or "Universal Tracker returned no state."}
+        self.results[key] = ret
         world = core.get_current_world()
         mw = core.multiworld
         player = core.player_id
         hinted = {loc.address for loc in ret.hinted_locations}
+        hinted |= {int(k) for k in (req.get("hints") or {})}
 
         def entry(address: int, glitched: bool) -> dict:
             name = world.location_id_to_name.get(address, str(address))
@@ -151,9 +159,16 @@ class Bridge:
 
         locations = [entry(a, False) for a in core.locations_available]
         locations += [entry(a, True) for a in core.glitched_locations]
+        reachable = set(core.locations_available) | set(core.glitched_locations)
+        out_of_logic = [
+            entry(a, False)
+            for a in sorted(set(req.get("missing", [])) - reachable)
+            if a in world.location_id_to_name
+        ]
         return {
             "ok": True,
             "locations": locations,
+            "out_of_logic": out_of_logic,
             "events": list(ret.events),
             "regions": list(ret.in_logic_regions),
             "unconnected": [[e.name, e.parent_region.name if e.parent_region else ""] for e in ret.unconnected_entrances],
@@ -162,7 +177,169 @@ class Bridge:
 
     def untrack(self, req: dict) -> dict:
         self.cores.pop(str(req["key"]), None)
+        self.results.pop(str(req["key"]), None)
         return {"ok": True}
+
+    # -- explain ----------------------------------------------------------
+
+    @staticmethod
+    def _messages_of(value) -> list:
+        """A world's explain output (one JSON message or a list of them) as
+        a list of messages, each a list of parts."""
+        if not value:
+            return []
+        if isinstance(value, list) and value and isinstance(value[0], list):
+            return value
+        return [value]
+
+    @staticmethod
+    def _rule_json(rule, state):
+        if hasattr(rule, "explain_json"):
+            try:
+                return rule.explain_json(state)
+            except Exception:
+                logger.error(traceback.format_exc())
+        return None
+
+    def _progression_items(self, world, player: int) -> list:
+        game = world.game
+        if game not in self.prog_items:
+            items = []
+            for name in world.item_name_to_id:
+                try:
+                    item = world.create_item(name)
+                except Exception:
+                    continue
+                if item.advancement:
+                    items.append(name)
+            self.prog_items[game] = items
+        return self.prog_items[game]
+
+    def _frontier(self, region, state, limit: int = 500) -> list[dict]:
+        """Walks back from an unreachable region to the entrances that block
+        it: those leaving a reachable region whose rule fails."""
+        seen = {region}
+        todo = [region]
+        blocked = []
+        while todo and len(seen) < limit:
+            r = todo.pop()
+            for e in r.entrances:
+                src = e.parent_region
+                if src is None:
+                    continue
+                if src.can_reach(state):
+                    blocked.append({"name": e.name, "from": src.name, "to": r.name,
+                                    "rule": self._rule_json(e.access_rule, state)})
+                elif src not in seen:
+                    seen.add(src)
+                    todo.append(src)
+        return blocked
+
+    def _unlocks(self, core, target, state, budget: float) -> tuple[list[str], bool, int]:
+        """Progression items that would each, alone, make `target` reachable.
+        Tries one more copy of every progression item of the world."""
+        mw, player = core.multiworld, core.player_id
+        world = core.get_current_world()
+        events = [loc for loc in mw.get_locations(player) if not loc.address]
+        found: list[str] = []
+        deadline = time.monotonic() + budget
+        candidates = self._progression_items(world, player)
+        for name in candidates:
+            if time.monotonic() > deadline:
+                return found, False, len(candidates)
+            try:
+                item = mw.create_item(name, player)
+                trial = state.copy()
+                trial.collect(item, True)
+                trial.sweep_for_advancements(locations=events)
+                if target.can_reach(trial):
+                    found.append(name)
+            except Exception:
+                self.trial_errors += 1
+                if self.trial_errors == 1:
+                    logger.error(traceback.format_exc())
+                continue
+        return found, True, len(candidates)
+
+    def explain(self, req: dict) -> dict:
+        key = str(req["key"])
+        core = self.cores.get(key)
+        ret = self.results.get(key)
+        if core is None or ret is None or ret.state is None:
+            return {"ok": False, "error": "Universal Tracker has no results for this slot yet."}
+        mw, player = core.multiworld, core.player_id
+        world = core.get_current_world()
+        address = int(req["location"])
+        name = world.location_id_to_name.get(address)
+        if name is None:
+            return {"ok": False, "error": f"Location {address} is not in this world."}
+        try:
+            loc = mw.get_location(name, player)
+        except Exception:
+            return {"ok": False, "error": f"{name} is not part of this slot's world."}
+        state, glitches = ret.state, ret.glitches_state
+        in_logic = loc.can_reach(state)
+        glitched = not in_logic and glitches is not None and loc.can_reach(glitches)
+        # Explain against the glitched state when only it reaches the location.
+        use = glitches if glitched else state
+
+        rule = []
+        if hasattr(world, "explain_rule"):
+            try:
+                rule = self._messages_of(world.explain_rule(name, use))
+            except Exception:
+                logger.error(traceback.format_exc())
+        if not rule:
+            j = self._rule_json(loc.access_rule, use)
+            if j:
+                rule = [j]
+
+        region = loc.parent_region
+        entrances = []
+        region_reachable = False
+        if region is not None:
+            region_reachable = region.can_reach(use)
+            for e in region.entrances:
+                src = e.parent_region
+                try:
+                    passes = bool(e.access_rule(use))
+                except Exception:
+                    passes = False
+                entrances.append({
+                    "name": e.name,
+                    "from": src.name if src else "",
+                    "from_reachable": bool(src and src.can_reach(use)),
+                    "passes": passes,
+                    "rule": self._rule_json(e.access_rule, use),
+                })
+        try:
+            location_rule_passes = bool(loc.access_rule(use))
+        except Exception:
+            location_rule_passes = False
+
+        self.trial_errors = 0
+        started = time.monotonic()
+        unlocks, complete, tried = [], True, 0
+        if not in_logic:
+            unlocks, complete, tried = self._unlocks(core, loc, state, budget=float(req.get("budget", 20)))
+        blocked = self._frontier(region, use) if region is not None and not region_reachable else []
+        return {
+            "ok": True,
+            "name": name,
+            "in_logic": in_logic,
+            "glitched": glitched,
+            "rule": rule,
+            "rule_passes": location_rule_passes,
+            "region": region.name if region else "",
+            "region_reachable": region_reachable,
+            "entrances": entrances,
+            "unlocks": unlocks,
+            "unlocks_complete": complete,
+            "items_tried": tried,
+            "trial_errors": self.trial_errors,
+            "seconds": round(time.monotonic() - started, 3),
+            "blocked": blocked,
+        }
 
     def handle(self, req: dict) -> dict:
         cmd = req.get("cmd")
@@ -172,6 +349,8 @@ class Bridge:
             return self.update(req)
         if cmd == "untrack":
             return self.untrack(req)
+        if cmd == "explain":
+            return self.explain(req)
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 
 
