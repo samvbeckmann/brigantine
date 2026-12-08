@@ -34,6 +34,11 @@ impl AppPaths {
         self.config_root.join("profiles")
     }
 
+    /// Brigantine's own pack folder, searched after PopTracker's.
+    pub fn packs_dir(&self) -> PathBuf {
+        self.config_root.join("packs")
+    }
+
     pub fn datapackage_dir(&self) -> PathBuf {
         self.cache_root.join("datapackage")
     }

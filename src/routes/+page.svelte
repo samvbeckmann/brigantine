@@ -6,6 +6,7 @@
   import { addPanel } from "$lib/panels";
   import { backend, type SessionInfo, type Settings } from "$lib/backend";
   import { ap } from "$lib/ap/store.svelte";
+  import { pack } from "$lib/pack/store.svelte";
   import "$lib/theme.css";
 
   let session: SessionInfo | null = $state(null);
@@ -28,6 +29,7 @@
     if (next) {
       session = next;
       await dock?.loadLayout();
+      await run(() => pack.show(next.settings.pack ?? null));
     }
   }
 
@@ -47,8 +49,22 @@
     await run(() => backend.saveSettings(settings));
   }
 
+  async function choosePack(choice: { path: string; variant: string } | null) {
+    if (!session) return;
+    if (choice) {
+      const saved = await pack.open(choice.path, choice.variant);
+      if (saved) await saveSettings({ ...session.settings, pack: saved });
+    } else {
+      await run(() => pack.close());
+      await saveSettings({ ...session.settings, pack: null });
+    }
+  }
+
   onMount(() => {
-    run(async () => (session = await backend.getSession()));
+    run(async () => {
+      session = await backend.getSession();
+      await pack.show(session.settings.pack ?? null);
+    });
     run(() => ap.start());
   });
 </script>
@@ -64,6 +80,7 @@
       oncreate={createProfile}
       ondelete={deleteProfile}
       onsettings={saveSettings}
+      onpack={choosePack}
     />
     <Dock bind:this={dock} onready={(a) => (api = a)} />
   {:else if error}

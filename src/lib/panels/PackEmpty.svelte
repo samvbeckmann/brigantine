@@ -1,0 +1,30 @@
+<script lang="ts">
+  // Shown by the map and item panels when no pack is loaded.
+  import { pack } from "../pack/store.svelte";
+</script>
+
+<div class="empty">
+  {#if pack.loading}
+    <p>Loading pack…</p>
+  {:else if pack.error}
+    <p class="error">{pack.error}</p>
+  {:else}
+    <p>No pack loaded. Choose a PopTracker pack from the <strong>Pack</strong> menu.</p>
+  {/if}
+</div>
+
+<style>
+  .empty {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    text-align: center;
+    color: var(--text-dim);
+    font-size: 0.85rem;
+  }
+  .error {
+    color: var(--danger);
+  }
+</style>

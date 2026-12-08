@@ -15,6 +15,8 @@ pub struct Settings {
     pub server: String,
     /// Slots to (re)connect to on that server.
     pub connections: Vec<SavedConnection>,
+    /// The PopTracker pack shown in the map and item panels.
+    pub pack: Option<PackChoice>,
 }
 
 impl Default for Settings {
@@ -24,6 +26,7 @@ impl Default for Settings {
             streamer_mode: false,
             server: String::new(),
             connections: Vec::new(),
+            pack: None,
         }
     }
 }
@@ -39,4 +42,12 @@ pub struct SavedConnection {
 
 fn default_true() -> bool {
     true
+}
+
+/// A pack by file or folder path, and the variant to load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackChoice {
+    pub path: String,
+    #[serde(default)]
+    pub variant: String,
 }

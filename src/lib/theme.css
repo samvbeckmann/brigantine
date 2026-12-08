@@ -10,6 +10,11 @@
   --text-dim: #7d8a9a;
   --accent: #4fb3c8;
   --danger: #e5686b;
+  /* Map pins. Without logic (milestone 2) they only show done or not. */
+  --pin-border: #000;
+  --pin-open: #e6e9ee;
+  --pin-partial: #8f9cab;
+  --pin-cleared: #3a4048;
 
   color-scheme: dark;
   font-family: "Segoe UI", system-ui, sans-serif;

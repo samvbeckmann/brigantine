@@ -1,5 +1,6 @@
 mod ap;
 mod commands;
+mod pack;
 
 use std::sync::Mutex;
 
@@ -12,6 +13,7 @@ pub struct AppState {
     pub store: ProfileStore,
     pub profile: Mutex<Profile>,
     pub ap: ap::ApManager,
+    pub packs: pack::PackManager,
 }
 
 /// `--profile=NAME` or `--profile NAME` from the command line.
@@ -47,6 +49,7 @@ pub fn run() {
         )
     });
     let ap = ap::ApManager::new(DataPackageCache::new(paths.datapackage_dir()), uuid);
+    let packs = pack::PackManager::new(paths.packs_dir());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -54,7 +57,9 @@ pub fn run() {
             store,
             profile: Mutex::new(profile),
             ap,
+            packs,
         })
+        .register_asynchronous_uri_scheme_protocol("pack", pack::protocol)
         .setup(move |app| {
             ap::start_pump(app.handle().clone(), &app.state::<AppState>());
             if let Some(window) = app.get_webview_window("main") {
@@ -78,6 +83,14 @@ pub fn run() {
             ap::ap_remove,
             ap::ap_say,
             ap::ap_update_hint,
+            pack::pack_library,
+            pack::pack_open,
+            pack::pack_current,
+            pack::pack_close,
+            pack::pack_click_item,
+            pack::pack_set_section,
+            pack::pack_toggle_hosted,
+            pack::pack_reset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

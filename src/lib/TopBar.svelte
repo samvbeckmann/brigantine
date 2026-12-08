@@ -3,6 +3,7 @@
   import type { SessionInfo, Settings } from "./backend";
   import { PANELS } from "./panels";
   import ConnectionBar from "./ap/ConnectionBar.svelte";
+  import { pack } from "./pack/store.svelte";
 
   let {
     session,
@@ -13,6 +14,7 @@
     oncreate,
     ondelete,
     onsettings,
+    onpack,
   }: {
     session: SessionInfo;
     error: string | null;
@@ -22,14 +24,23 @@
     oncreate: (name: string, forkFrom: string | undefined) => void;
     ondelete: (name: string) => void;
     onsettings: (s: Settings) => void;
+    /** Load a pack (path and variant), or close it with null. */
+    onpack: (choice: { path: string; variant: string } | null) => void;
   } = $props();
 
-  let openMenu: "panels" | "profiles" | null = $state(null);
+  type Menu = "panels" | "profiles" | "pack";
+  let openMenu: Menu | null = $state(null);
   let newName = $state("");
   let forkCurrent = $state(true);
 
-  function toggle(menu: "panels" | "profiles") {
+  function toggle(menu: Menu) {
     openMenu = openMenu === menu ? null : menu;
+    if (openMenu === "pack") pack.refreshLibrary();
+  }
+
+  function resetMarks() {
+    openMenu = null;
+    if (confirm("Clear every item and location you marked by hand for this pack in this profile?")) pack.resetMarks();
   }
 
   function create(e: Event) {
@@ -56,6 +67,48 @@
   {#if error}
     <div class="error" role="alert">{error}</div>
   {/if}
+
+  <div class="menu-root">
+    <button class="menu-button" onclick={() => toggle("pack")} aria-expanded={openMenu === "pack"}>
+      Pack: <strong>{pack.loading ? "loading…" : (pack.view?.info.name ?? "none")}</strong> ▾
+    </button>
+    {#if openMenu === "pack"}
+      <div class="menu packs" role="menu">
+        {#if !pack.library}
+          <p class="note">Looking for packs…</p>
+        {:else if pack.library.packs.length === 0}
+          <p class="note">No packs found. Put PopTracker packs (zip files or folders) in one of:</p>
+          <ul class="dirs">{#each pack.library.dirs as d (d)}<li>{d}</li>{/each}</ul>
+        {:else}
+          {#each pack.library.packs as p (p.path)}
+            <div class="pack-name" title={p.path}>{p.name} <span class="dim">{p.version}</span></div>
+            {#each p.variants as v (v.uid)}
+              <button
+                role="menuitem"
+                class="variant"
+                class:active={pack.view?.info.path === p.path && pack.view?.variant === v.uid}
+                onclick={() => { onpack({ path: p.path, variant: v.uid }); openMenu = null; }}
+              >{v.display_name}</button>
+            {/each}
+          {/each}
+        {/if}
+        {#each pack.library?.broken ?? [] as b (b.path)}
+          <p class="note bad" title={b.error}>Unreadable: {b.path}</p>
+        {/each}
+        {#if pack.view}
+          <hr />
+          {#if pack.view.warnings.length}
+            <details class="warnings">
+              <summary>{pack.view.warnings.length} load warning{pack.view.warnings.length === 1 ? "" : "s"}</summary>
+              <ul>{#each pack.view.warnings as w, i (i)}<li>{w}</li>{/each}</ul>
+            </details>
+          {/if}
+          <button role="menuitem" onclick={resetMarks}>Clear manual marks</button>
+          <button role="menuitem" onclick={() => { onpack(null); openMenu = null; }}>Close pack</button>
+        {/if}
+      </div>
+    {/if}
+  </div>
 
   <div class="menu-root">
     <button class="menu-button" onclick={() => toggle("panels")} aria-expanded={openMenu === "panels"}>Panels ▾</button>
@@ -169,6 +222,55 @@
   }
   .profiles {
     min-width: 16rem;
+  }
+  .packs {
+    min-width: 20rem;
+    max-width: 30rem;
+    max-height: 70vh;
+    overflow: auto;
+  }
+  .pack-name {
+    padding: 0.35rem 0.5rem 0.1rem;
+    font-weight: 600;
+  }
+  .pack-name .dim,
+  .note {
+    color: var(--text-dim);
+    font-weight: 400;
+  }
+  .note {
+    margin: 0.3rem 0.5rem;
+  }
+  .note.bad {
+    color: var(--danger);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dirs {
+    margin: 0 0.5rem 0.3rem 1.4rem;
+    padding: 0;
+    color: var(--text-dim);
+    word-break: break-all;
+  }
+  .variant {
+    padding-left: 1.2rem;
+  }
+  .variant.active {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .warnings {
+    padding: 0.2rem 0.5rem;
+    color: var(--text-dim);
+  }
+  .warnings ul {
+    margin: 0.3rem 0 0;
+    padding-left: 1rem;
+    max-height: 12rem;
+    overflow: auto;
+    font-size: 0.78rem;
+    word-break: break-word;
   }
   .profile-row {
     display: flex;

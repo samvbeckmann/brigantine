@@ -1,0 +1,16 @@
+[package]
+name = "brigantine-pack"
+description = "PopTracker pack loading and manual tracker state for Brigantine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror.workspace = true
+log = "0.4"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile.workspace = true

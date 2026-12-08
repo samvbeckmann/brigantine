@@ -11,11 +11,17 @@ export interface SavedConnection {
   auto_connect: boolean;
 }
 
+export interface PackChoice {
+  path: string;
+  variant: string;
+}
+
 export interface Settings {
   ui_scale: number;
   streamer_mode: boolean;
   server: string;
   connections: SavedConnection[];
+  pack: PackChoice | null;
 }
 
 export interface ProfileInfo {
@@ -59,6 +65,7 @@ export const defaultSettings = (): Settings => ({
   streamer_mode: false,
   server: "",
   connections: [],
+  pack: null,
 });
 
 /** Browser-only stand-in with the same behaviour, for UI development. */

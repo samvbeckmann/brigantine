@@ -327,6 +327,7 @@ mod tests {
                 slot: "Lemur".into(),
                 auto_connect: false,
             }],
+            pack: Some(crate::PackChoice { path: "C:/packs/x.zip".into(), variant: "map".into() }),
         };
         p.save_settings(&settings).unwrap();
         assert_eq!(p.load_settings().unwrap(), settings);

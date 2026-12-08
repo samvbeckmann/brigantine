@@ -147,7 +147,7 @@ Tauri's MSI or NSIS installer, auto-update through the Tauri updater with GitHub
 |---|---|---|
 | 0 | Skeleton ✅ (2026-12-08) | Tauri + workspace builds; dockable empty panels; settings and profile persist |
 | 1 | Text client ✅ (2026-12-08) | Connect 1..n slots; chat, feeds, hints, received items reach parity with Axolotl's core |
-| 2 | Pack viewer | Load a PopTracker pack; render maps, pins and item grid; manual clicking works (no logic) |
+| 2 | Pack viewer ✅ (2026-12-08) | Load a PopTracker pack; render maps, pins and item grid; manual clicking works (no logic) |
 | 3 | Pack logic | Lua runtime + rule evaluator; AP autotracking handlers; pin colours match PopTracker on 5+ real packs |
 | 4 | UT bridge | Bridge apworld; in-logic list from UT for a slot; pins coloured by UT; name mapping |
 | 5 | Polish | Auto-tab maps, player-position icon, hint-from-map, logic-source switching, overlays |
@@ -159,6 +159,13 @@ Known gaps after milestone 1:
 - No websocket compression: tokio-tungstenite lacks permessage-deflate, so the server logs a warning per connection. `yawc` supports it and is the likely swap.
 - Passwords are not saved between runs (the OS keyring is planned).
 - The overview panel is still a placeholder (milestone 5).
+
+Notes from milestone 2:
+- Packs are found in `%USERPROFILE%\PopTracker\packs`, `Documents\PopTracker\packs` and `%APPDATA%\Brigantine\packs`, as zips or folders. Variant folders override root files.
+- Until the Lua runtime exists, the data files a pack loads are found by following literal `Tracker:Add*`, `ScriptHost:LoadScript` and `require` calls from `scripts/init.lua` (`crates/brigantine-pack/src/scan.rs`). Computed paths are reported as load warnings. Milestone 3 replaces this with real execution.
+- Items created by pack Lua (e.g. TTYD's enemy items) are blank until milestone 3.
+- Pins have no logic yet: light = not checked, grey-blue = partly checked, dark = done. Manual marks are saved per profile and pack in `profiles/<name>/packs/<uid>.json`.
+- Checked against Clair Obscur 0.5.0 and TTYD 1.1.4. Their remaining load warnings are typos inside the packs (refs to misspelled locations, five missing map images in Clair Obscur).
 
 ---
 

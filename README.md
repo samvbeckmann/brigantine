@@ -8,7 +8,7 @@ A Windows desktop app for [Archipelago](https://archipelago.gg) multiworlds that
 
 See [docs/PLAN.md](docs/PLAN.md) for the design and milestones.
 
-**Status:** milestone 1, the text client. Brigantine connects one or more slots of a multiworld and shows chat, the full and personal item feeds, hints (with status changes) and received items. Maps, item grids and logic are still placeholders.
+**Status:** milestone 2, the pack viewer. Brigantine connects one or more slots of a multiworld and shows chat, the full and personal item feeds, hints (with status changes) and received items. It loads PopTracker packs (from PopTracker's pack folder) and shows their maps, pins and item grid, all clickable by hand. Logic and autotracking are not connected yet.
 
 ## Layout
 

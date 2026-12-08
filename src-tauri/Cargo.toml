@@ -19,6 +19,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 brigantine-core.workspace = true
 brigantine-ap = { path = "../crates/brigantine-ap" }
+brigantine-pack = { path = "../crates/brigantine-pack" }
+log = "0.4"
 tokio = { version = "1", features = ["sync"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"

@@ -4,8 +4,8 @@ pub mod paths;
 pub mod profile;
 pub mod settings;
 
-mod fsutil;
+pub mod fsutil;
 
 pub use paths::AppPaths;
 pub use profile::{Profile, ProfileError, ProfileInfo, ProfileStore};
-pub use settings::{SavedConnection, Settings};
+pub use settings::{PackChoice, SavedConnection, Settings};
