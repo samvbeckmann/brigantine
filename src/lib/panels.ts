@@ -1,0 +1,71 @@
+// The panels the dock can show. Each id doubles as the dockview component
+// name, so a saved layout refers to panels by these ids.
+
+import type { Component } from "svelte";
+import type { AddPanelOptions, DockviewApi } from "dockview-core";
+import Placeholder from "./panels/Placeholder.svelte";
+
+export interface PanelDef {
+  id: string;
+  title: string;
+  /** What the panel will show; displayed until it is implemented. */
+  blurb: string;
+  milestone: number;
+  component: Component<{ def: PanelDef }>;
+}
+
+export const PANELS: PanelDef[] = [
+  { id: "map", title: "Map", blurb: "PopTracker pack maps with pins coloured by logic.", milestone: 2, component: Placeholder },
+  { id: "items", title: "Items", blurb: "The pack's item grid, filled in from received items.", milestone: 2, component: Placeholder },
+  { id: "logic", title: "In Logic", blurb: "Unchecked locations grouped by region: in logic, sequence break, out of logic.", milestone: 4, component: Placeholder },
+  { id: "chat", title: "Chat", blurb: "Player chat and server messages, with a send box.", milestone: 1, component: Placeholder },
+  { id: "feed", title: "Full Feed", blurb: "Every item sent in the multiworld.", milestone: 1, component: Placeholder },
+  { id: "personal", title: "Personal Feed", blurb: "Only items and hints to or from your slots.", milestone: 1, component: Placeholder },
+  { id: "hints", title: "Hints", blurb: "Sortable table of hints for your slots, with hint status.", milestone: 1, component: Placeholder },
+  { id: "received", title: "Received Items", blurb: "Everything your slots have received, with counts.", milestone: 1, component: Placeholder },
+  { id: "overview", title: "Overview", blurb: "Multiworld progress from the web tracker.", milestone: 5, component: Placeholder },
+];
+
+export const panelById = new Map(PANELS.map((p) => [p.id, p]));
+
+/** Where each panel goes in the default layout, relative to earlier ones. */
+const DEFAULT_PLACEMENT: Record<string, AddPanelOptions["position"]> = {
+  map: undefined,
+  logic: { referencePanel: "map", direction: "right" },
+  chat: { referencePanel: "map", direction: "below" },
+  feed: { referencePanel: "chat", direction: "within" },
+  personal: { referencePanel: "chat", direction: "within" },
+  hints: { referencePanel: "logic", direction: "within" },
+  received: { referencePanel: "chat", direction: "within" },
+  items: { referencePanel: "map", direction: "below" },
+};
+
+export function addPanel(api: DockviewApi, id: string, position?: AddPanelOptions["position"]) {
+  const def = panelById.get(id);
+  if (!def) return;
+  const existing = api.getPanel(id);
+  if (existing) {
+    existing.api.setActive();
+    return;
+  }
+  api.addPanel({ id, component: id, title: def.title, position });
+}
+
+export function applyDefaultLayout(api: DockviewApi) {
+  api.clear();
+  for (const [id, position] of Object.entries(DEFAULT_PLACEMENT)) {
+    addPanel(api, id, position);
+  }
+  for (const id of ["logic", "chat", "map"]) api.getPanel(id)?.api.setActive();
+  // Size the splits once the grid has laid out: map area wide, logic list
+  // about a third of the width, feeds and item grid shorter than the map.
+  requestAnimationFrame(() => {
+    const { width, height } = api;
+    api.getPanel("logic")?.group.api.setSize({ width: Math.max(300, Math.round(width * 0.3)) });
+    // Resizing one group in a column takes space from its neighbour, so set
+    // the bottom two and then the map, which absorbs what is left.
+    api.getPanel("chat")?.group.api.setSize({ height: Math.round(height * 0.28) });
+    api.getPanel("items")?.group.api.setSize({ height: Math.round(height * 0.16) });
+    api.getPanel("map")?.group.api.setSize({ height: Math.round(height * 0.56) });
+  });
+}

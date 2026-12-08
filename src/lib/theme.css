@@ -1,0 +1,55 @@
+/* App-wide dark theme. Panels use these variables; dockview's own colours
+   come from its "abyss" theme, nudged below to match. */
+:root {
+  --bg: #0f141b;
+  --bg-bar: #141b24;
+  --bg-panel: #111821;
+  --bg-hover: #1d2733;
+  --border: #253141;
+  --text: #d6dde6;
+  --text-dim: #7d8a9a;
+  --accent: #4fb3c8;
+  --danger: #e5686b;
+
+  color-scheme: dark;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.2rem 0.5rem;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+button:not(:disabled):hover {
+  background: var(--bg-hover);
+}
+
+:disabled {
+  opacity: 0.5;
+}
+
+.dockview-theme-abyss {
+  --dv-group-view-background-color: var(--bg-panel);
+  --dv-tabs-and-actions-container-background-color: var(--bg-bar);
+  --dv-separator-border: var(--border);
+  --dv-paneview-header-border-color: var(--border);
+}

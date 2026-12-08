@@ -1,0 +1,65 @@
+mod commands;
+
+use std::sync::Mutex;
+
+use brigantine_core::{AppPaths, Profile, ProfileStore};
+use tauri::Manager;
+
+/// Process-wide state shared by all commands.
+pub struct AppState {
+    pub store: ProfileStore,
+    pub profile: Mutex<Profile>,
+}
+
+/// `--profile=NAME` or `--profile NAME` from the command line.
+fn requested_profile() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if let Some(name) = arg.strip_prefix("--profile=") {
+            return Some(name.to_owned());
+        }
+        if arg == "--profile" {
+            return args.next();
+        }
+    }
+    None
+}
+
+pub fn window_title(profile: &str) -> String {
+    format!("Brigantine — {profile}")
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let paths = AppPaths::from_system().expect("no per-user config directory on this system");
+    let store = ProfileStore::new(paths.profiles_dir());
+    let profile = store
+        .open_startup(requested_profile().as_deref())
+        .unwrap_or_else(|e| panic!("could not open profile in {}: {e}", store.root().display()));
+    let title = window_title(profile.name());
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState {
+            store,
+            profile: Mutex::new(profile),
+        })
+        .setup(move |app| {
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_title(&title)?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_session,
+            commands::save_settings,
+            commands::load_layout,
+            commands::save_layout,
+            commands::reset_layout,
+            commands::create_profile,
+            commands::switch_profile,
+            commands::delete_profile,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
