@@ -174,7 +174,8 @@ fn parse_atom(t: &str) -> Atom {
     Atom::Code { code: code.trim().to_owned(), count: count.unwrap_or(1) }
 }
 
-fn eval_atom(a: &Atom, r: &mut dyn Resolver) -> u8 {
+/// One term's own level, ignoring how it is wrapped.
+pub(crate) fn eval_atom(a: &Atom, r: &mut dyn Resolver) -> u8 {
     match a {
         Atom::Empty => NORMAL,
         Atom::Code { code, count } => {
@@ -202,17 +203,21 @@ fn eval_atom(a: &Atom, r: &mut dyn Resolver) -> u8 {
 fn eval_alt(alt: &[Term], r: &mut dyn Resolver) -> u8 {
     let mut lvl = NORMAL;
     for t in alt {
-        let l = eval_atom(&t.atom, r);
-        match t.wrap {
-            Wrap::Plain => lvl = lvl.min(l),
-            Wrap::Optional => lvl = lvl.min(l.max(SEQUENCE_BREAK)),
-            Wrap::Inspect => lvl = lvl.min(if l == NONE { NONE } else { INSPECT }),
-        }
+        lvl = fold_term(lvl, t.wrap, eval_atom(&t.atom, r));
         if lvl == NONE {
             break;
         }
     }
     lvl
+}
+
+/// An alternative's level so far, `lvl`, after one more term at level `l`.
+pub fn fold_term(lvl: u8, wrap: Wrap, l: u8) -> u8 {
+    match wrap {
+        Wrap::Plain => lvl.min(l),
+        Wrap::Optional => lvl.min(l.max(SEQUENCE_BREAK)),
+        Wrap::Inspect => lvl.min(if l == NONE { NONE } else { INSPECT }),
+    }
 }
 
 /// Combines the levels of several sections into one for a pin or a

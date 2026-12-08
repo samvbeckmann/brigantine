@@ -244,13 +244,16 @@ async fn run_once(
     let emit = |e: ConnEvent| sink(e);
     let mut ws = open(&params.server).await?;
 
-    let connected = timeout(HANDSHAKE_TIMEOUT, handshake(&mut ws, params, cache, &emit))
+    let (connected, rest) = timeout(HANDSHAKE_TIMEOUT, handshake(&mut ws, params, cache, &emit))
         .await
         .map_err(|_| Failure::Retry("server did not finish the handshake".into()))??;
     *ever_connected = true;
     let key = hints_key(connected.team, connected.slot);
     emit(ConnEvent::Connected(Box::new(connected)));
     emit(ConnEvent::Status(ConnStatus::Connected));
+    for m in rest {
+        emit(ConnEvent::Message(m));
+    }
     send(
         &mut ws,
         &[
@@ -286,7 +289,7 @@ async fn handshake(
     params: &ConnectParams,
     cache: &DataPackageCache,
     emit: &impl Fn(ConnEvent),
-) -> Result<Connected, Failure> {
+) -> Result<(Connected, Vec<ServerMessage>), Failure> {
     // 1. RoomInfo
     let room = loop {
         if let Some(r) = recv(ws).await?.into_iter().find_map(|m| match m {
@@ -332,10 +335,13 @@ async fn handshake(
     emit(ConnEvent::Status(ConnStatus::Authenticating));
 
     // 4. Connected or refused. Anything else arriving meanwhile is passed on.
+    // The server sends the received items in the same frame as Connected, so
+    // what follows Connected there is returned to be applied after it.
     loop {
-        for m in recv(ws).await? {
+        let mut msgs = recv(ws).await?.into_iter();
+        while let Some(m) = msgs.next() {
             match m {
-                ServerMessage::Connected(c) => return Ok(c),
+                ServerMessage::Connected(c) => return Ok((c, msgs.collect())),
                 ServerMessage::ConnectionRefused { errors } => {
                     return Err(Failure::Fatal(refusal_text(&errors, &params.slot)));
                 }

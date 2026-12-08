@@ -221,3 +221,41 @@ export interface SectionLocations {
   /** Section index → its locations. */
   sections: Record<string, SectionLocation[]>;
 }
+
+/** An item a rule counts: how many the player has, and how many the rule
+ *  wants when that could be worked out. */
+export interface ItemCount {
+  code: string;
+  name: string;
+  have: number;
+  need: number | null;
+}
+
+/** One term of a pack rule. */
+export interface TermExplain {
+  text: string;
+  /** "optional" terms only make the check a sequence break when missing. */
+  wrap: "plain" | "optional" | "inspect";
+  /** The term's own level (see Level). */
+  level: number;
+  items: ItemCount[];
+}
+
+export interface AltExplain {
+  level: number;
+  terms: TermExplain[];
+}
+
+/** The rules of one location (or the section itself) that apply. */
+export interface ScopeExplain {
+  name: string;
+  kind: "location" | "section";
+  level: number;
+  alts: AltExplain[];
+}
+
+/** Why a section has its level under the pack's own rules. */
+export interface RuleExplain {
+  level: number;
+  scopes: ScopeExplain[];
+}

@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { DynState, Library, LogicSource, PackView, SectionLocations } from "./types";
+import type { DynState, Library, LogicSource, PackView, RuleExplain, SectionLocations } from "./types";
 
 export interface UiHint {
   name: string;
@@ -24,6 +24,8 @@ export interface PackClient {
   log(): Promise<string[]>;
   /** The tracked slot's locations behind these sections. */
   sectionLocations(sections: number[]): Promise<SectionLocations>;
+  /** Why a section has its level under the pack's own rules. */
+  explain(section: number): Promise<RuleExplain>;
   onState(f: (s: DynState) => void): Promise<() => void>;
   onHint(f: (h: UiHint) => void): Promise<() => void>;
   /** URL of a pack image for the load with this generation. */
@@ -44,6 +46,7 @@ const tauriClient: PackClient = {
   setLogic: (source) => invoke("pack_set_logic", { source }),
   log: () => invoke("pack_log"),
   sectionLocations: (sections) => invoke("pack_section_locations", { sections }),
+  explain: (section) => invoke("pack_explain", { section }),
   onState: (f) => listen<DynState>("pack-state", (e) => f(e.payload)),
   onHint: (f) => listen<UiHint>("pack-hint", (e) => f(e.payload)),
   imageUrl: (generation, path) => `${base}/${generation}/${path.split("/").map(encodeURIComponent).join("/")}`,
@@ -59,6 +62,7 @@ const browserClient: PackClient = {
   setLogic: unsupported,
   log: async () => [],
   sectionLocations: async () => ({ slot: null, sections: {} }),
+  explain: unsupported,
   onState: async () => () => {},
   onHint: async () => () => {},
   imageUrl: () => "",

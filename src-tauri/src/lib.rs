@@ -99,6 +99,7 @@ pub fn run() {
             pack::pack_log,
             pack::pack_set_logic,
             pack::pack_section_locations,
+            pack::pack_explain,
             webtracker::web_tracker,
             ut::ut_explain,
             ut::ut_snapshot,

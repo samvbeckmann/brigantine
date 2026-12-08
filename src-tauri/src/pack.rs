@@ -17,7 +17,7 @@ use std::sync::{Mutex, mpsc};
 
 use brigantine_ap::{SlotId, TrackerEvent, protocol::ClientMessage};
 use brigantine_pack::{
-    ApInfo, ApPlayer, ItemDef, Library, LocationDef, MapDef, Outgoing, PackFiles, PackInfo, Pin, Runtime,
+    ApInfo, ApPlayer, ItemDef, Library, LocationDef, MapDef, Outgoing, PackFiles, PackInfo, Pin, RuleExplain, Runtime,
     SectionDef, library,
 };
 use serde::Serialize;
@@ -404,7 +404,19 @@ pub async fn pack_set_logic(state: State<'_, AppState>, source: LogicSource) -> 
         .await?
 }
 
-/// What the pack's scripts printed, and their errors.
+/// Why a section has its level under the pack's own rules (its location's
+/// and its own, each term with what it needs).
+#[tauri::command]
+pub async fn pack_explain(state: State<'_, AppState>, section: usize) -> CmdResult<RuleExplain> {
+    state
+        .packs
+        .run(move |h| -> CmdResult<RuleExplain> {
+            let l = h.loaded.as_ref().ok_or_else(|| CommandError::msg("no pack is loaded"))?;
+            l.rt.explain_section(section).ok_or_else(|| CommandError::msg("no such section"))
+        })
+        .await?
+}
+
 /// An Archipelago location behind a pack section.
 #[derive(Debug, Serialize)]
 pub struct SectionLocation {

@@ -10,6 +10,7 @@
   import { Highlight, Level, type Pin, type SectionLocations } from "./types";
   import { ut } from "../ut/store.svelte";
   import Explain from "../ut/Explain.svelte";
+  import PackExplain from "./PackExplain.svelte";
 
   let { maps }: { maps: string[] } = $props();
 
@@ -70,6 +71,8 @@
   }
 
   function wheel(e: WheelEvent) {
+    // Over the popup the wheel scrolls the popup, not the map.
+    if ((e.target as Element).closest(".popup")) return;
     e.preventDefault();
     if (!box) return;
     const r = box.getBoundingClientRect();
@@ -264,10 +267,11 @@
         onclick={() => hint(l.name)}
       >Hint{hintCost ? ` (${hintCost} points)` : ""}</button>
     {/if}
-    {#if hintSlot && utTracking}
+    <!-- Explain with whatever colours the pins: UT, or the pack's rules. -->
+    {#if pack.logic?.active === "ut" && hintSlot && utTracking}
       <Explain slot={hintSlot.id} location={l.id} />
     {:else}
-      <p class="note">Universal Tracker is not tracking this slot, so there is no logic explanation.</p>
+      <PackExplain section={s} />
     {/if}
   </div>
 {/snippet}

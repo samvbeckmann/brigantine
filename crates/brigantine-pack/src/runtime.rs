@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::model::ItemKind;
 use crate::pack::Pack;
-use crate::rules::{CallResult, Resolver, Rules, combine, level};
+use crate::rules::{Atom, CallResult, Resolver, Rules, Wrap, combine, eval_atom, fold_term, level};
 use crate::scan::LoadKind;
 use crate::tracker::{Button, SavedState, TrackerState};
 use crate::{PackError, scan};
@@ -135,7 +135,17 @@ pub struct Core {
     changed_sections: Vec<usize>,
     firing: bool,
     memo: Option<Memo>,
+    /// Set while a rule is being explained: see [`Probe`].
+    probe: Option<Probe>,
     reported: HashSet<String>,
+}
+
+/// While explaining a rule: the item codes a script looked up, and counts
+/// to pretend for some codes (to find how many it wants).
+#[derive(Default)]
+struct Probe {
+    seen: Vec<String>,
+    overrides: HashMap<String, i64>,
 }
 
 type Shared = Rc<RefCell<Core>>;
@@ -569,6 +579,14 @@ fn lookup_function(lua: &Lua, name: &str) -> Option<Function> {
 /// `Tracker:ProviderCountForCode`: JSON items plus Lua items.
 fn provider_count(lua: &Lua, code: &str) -> i64 {
     let core = shared(lua);
+    if let Some(p) = core.borrow_mut().probe.as_mut() {
+        if !p.seen.iter().any(|s| s == code) {
+            p.seen.push(code.to_owned());
+        }
+        if let Some(&n) = p.overrides.get(code) {
+            return n;
+        }
+    }
     if let Some(n) = core.borrow().memo.as_ref().and_then(|m| m.counts.get(code).copied()) {
         return n;
     }
@@ -1223,6 +1241,160 @@ fn install_archipelago(lua: &Lua) -> mlua::Result<()> {
 
 // ------------------------------------------------------------ runtime
 
+// ------------------------------------------------------------ explain
+
+/// Why a section has its level under the pack's rules: every rule list
+/// that applies to it (its location's ancestors', its location's, its own),
+/// each alternative, and each term with what it needs.
+#[derive(Debug, Clone, Serialize)]
+pub struct RuleExplain {
+    pub level: u8,
+    /// Only the scopes that have rules, outermost first.
+    pub scopes: Vec<ScopeExplain>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScopeExplain {
+    pub name: String,
+    /// "location" or "section".
+    pub kind: &'static str,
+    pub level: u8,
+    pub alts: Vec<AltExplain>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AltExplain {
+    pub level: u8,
+    pub terms: Vec<TermExplain>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TermExplain {
+    /// Readable form: an item name, a function call, a reference.
+    pub text: String,
+    /// "plain", "optional" (sequence break when missing) or "inspect".
+    pub wrap: &'static str,
+    /// The term's own level, before its wrapping is applied.
+    pub level: u8,
+    /// Items the term counts: an item code's own, or those a script
+    /// looked up, with how many it needs when that could be worked out.
+    pub items: Vec<ItemCount>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemCount {
+    pub code: String,
+    pub name: String,
+    pub have: i64,
+    pub need: Option<i64>,
+}
+
+/// The largest count tried when working out how many of an item a script
+/// wants.
+const PROBE_LIMIT: i64 = 1 << 16;
+
+/// Evaluates one atom from scratch, noting item lookups and pretending the
+/// given counts. Returns its level and the codes looked up.
+fn probe_atom(lua: &Lua, atom: &Atom, overrides: &HashMap<String, i64>) -> (u8, Vec<String>) {
+    let core = shared(lua);
+    {
+        let mut c = core.borrow_mut();
+        c.memo = Some(Memo::default());
+        c.probe = Some(Probe { seen: Vec::new(), overrides: overrides.clone() });
+    }
+    let l = eval_atom(atom, &mut LuaResolver { lua });
+    let seen = {
+        let mut c = core.borrow_mut();
+        c.memo = None;
+        c.probe.take().map(|p| p.seen).unwrap_or_default()
+    };
+    (l, seen)
+}
+
+/// The smallest count of `code` that makes `atom` pass, other things equal,
+/// or `None` when no count up to [`PROBE_LIMIT`] does.
+fn needed_count(lua: &Lua, atom: &Atom, code: &str, have: i64) -> Option<i64> {
+    let passes = |n: i64| probe_atom(lua, atom, &HashMap::from([(code.to_owned(), n)])).0 > level::NONE;
+    let mut lo = have.max(0); // known to fail
+    let mut hi = (have + 1).max(1);
+    while !passes(hi) {
+        if hi >= PROBE_LIMIT {
+            return None;
+        }
+        lo = hi;
+        hi = (hi * 2).min(PROBE_LIMIT);
+    }
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if passes(mid) { hi = mid } else { lo = mid }
+    }
+    Some(hi)
+}
+
+fn item_name(c: &Core, code: &str) -> String {
+    c.pack.find_item(code).map_or_else(|| code.to_owned(), |i| c.pack.items[i].name.clone())
+}
+
+fn current_count(lua: &Lua, code: &str) -> i64 {
+    with_memo(lua, |lua| provider_count(lua, code))
+}
+
+fn explain_term(lua: &Lua, atom: &Atom, wrap: Wrap) -> TermExplain {
+    let core = shared(lua);
+    let wrap_name = match wrap {
+        Wrap::Plain => "plain",
+        Wrap::Optional => "optional",
+        Wrap::Inspect => "inspect",
+    };
+    let (level, seen) = probe_atom(lua, atom, &HashMap::new());
+    let (text, items) = match atom {
+        Atom::Empty => (String::new(), Vec::new()),
+        Atom::Code { code, count } => {
+            let name = item_name(&core.borrow(), code);
+            let have = current_count(lua, code);
+            (name.clone(), vec![ItemCount { code: code.clone(), name, have, need: Some(*count) }])
+        }
+        Atom::Ref(path) => (path.clone(), Vec::new()),
+        Atom::Func { name, args, count, .. } => {
+            let mut text = name.replace('_', " ");
+            if !args.is_empty() {
+                text.push(' ');
+                text.push_str(&args.join(", "));
+            }
+            if *count > 1 {
+                text.push_str(&format!(" ≥ {count}"));
+            }
+            let mut items = Vec::new();
+            for code in &seen {
+                let have = current_count(lua, code);
+                // A failing script is tried with more of each item it looked
+                // at, one item at a time, the others as they are.
+                let need = if level == level::NONE { needed_count(lua, atom, code, have) } else { None };
+                items.push(ItemCount { code: code.clone(), name: item_name(&core.borrow(), code), have, need });
+            }
+            (text, items)
+        }
+    };
+    TermExplain { text, wrap: wrap_name, level, items }
+}
+
+fn explain_scope(lua: &Lua, name: String, kind: &'static str, rules: &Rules) -> ScopeExplain {
+    let mut level = level::NONE;
+    let mut alts = Vec::new();
+    for alt in &rules.alts {
+        let mut lvl = level::NORMAL;
+        let mut terms = Vec::new();
+        for t in alt {
+            let e = explain_term(lua, &t.atom, t.wrap);
+            lvl = fold_term(lvl, t.wrap, e.level);
+            terms.push(e);
+        }
+        level = level.max(lvl);
+        alts.push(AltExplain { level: lvl, terms });
+    }
+    ScopeExplain { name, kind, level, alts }
+}
+
 /// A loaded pack with its scripts running.
 pub struct Runtime {
     lua: Lua,
@@ -1256,6 +1428,7 @@ impl Runtime {
             changed_sections: Vec::new(),
             firing: false,
             memo: None,
+            probe: None,
             reported: HashSet::new(),
         }));
         let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default())
@@ -1318,6 +1491,46 @@ impl Runtime {
             }
         }
         self.core.borrow_mut().lua_codes = map;
+    }
+
+    /// Why a section (following a reference to the one it tracks) has its
+    /// level under the pack's rules. `None` for an unknown section.
+    pub fn explain_section(&self, section: usize) -> Option<RuleExplain> {
+        let lua = &self.lua;
+        let (target, chain) = {
+            let mut c = self.core.borrow_mut();
+            c.sync();
+            let l = &c.pack.locations;
+            l.sections.get(section)?;
+            let target = l.target(section)?;
+            let mut chain = Vec::new();
+            let mut cur = Some(l.sections[target].location);
+            while let Some(li) = cur {
+                chain.push(li);
+                cur = l.locations[li].parent;
+            }
+            chain.reverse();
+            (target, chain)
+        };
+        let mut scopes = Vec::new();
+        for li in chain {
+            let (name, rules) = {
+                let c = self.core.borrow();
+                (c.pack.locations.locations[li].name.clone(), c.pack.location_access.get(li).cloned())
+            };
+            if let Some(r) = rules.filter(|r| !r.is_empty()) {
+                scopes.push(explain_scope(lua, name, "location", &r));
+            }
+        }
+        let (name, rules) = {
+            let c = self.core.borrow();
+            (c.pack.locations.sections[target].name.clone(), c.pack.section_access.get(target).cloned())
+        };
+        if let Some(r) = rules.filter(|r| !r.is_empty()) {
+            scopes.push(explain_scope(lua, name, "section", &r));
+        }
+        let level = with_memo(lua, |lua| section_level(lua, target));
+        Some(RuleExplain { level, scopes })
     }
 
     /// Reruns the logic pass and stores the result.
@@ -1758,6 +1971,49 @@ mod tests {
 
     fn global<T: mlua::FromLua>(rt: &Runtime, name: &str) -> T {
         rt.lua.globals().get(name).unwrap()
+    }
+
+    #[test]
+    fn explains_rules() {
+        let (_d, rt) = pack(INIT);
+        // Cave/Deep: the location needs the bow, the section two keys.
+        let e = rt.explain_section(1).unwrap();
+        assert_eq!(e.level, level::NONE);
+        assert_eq!(e.scopes.len(), 2);
+        let cave = &e.scopes[0];
+        assert_eq!((cave.name.as_str(), cave.kind, cave.level), ("Cave", "location", level::NONE));
+        let bow = &cave.alts[0].terms[0];
+        assert_eq!(bow.text, "Bow");
+        assert_eq!((bow.items[0].have, bow.items[0].need), (0, Some(1)));
+        // The script's item lookup is seen, and how many keys it wants is
+        // found by trying counts.
+        let keys = &e.scopes[1].alts[0].terms[0];
+        assert_eq!(keys.text, "keys 2");
+        assert_eq!(keys.items.len(), 1);
+        assert_eq!((keys.items[0].code.as_str(), keys.items[0].have, keys.items[0].need), ("key", 0, Some(2)));
+
+        // Hidden/Thing: a missing optional item is a sequence break.
+        let e = rt.explain_section(2).unwrap();
+        assert_eq!(e.level, level::SEQUENCE_BREAK);
+        let t = &e.scopes[0].alts[0].terms[0];
+        assert_eq!((t.wrap, t.level, t.text.as_str()), ("optional", level::NONE, "Sword"));
+        assert!(rt.explain_section(99).is_none());
+        // A script reading two items, like a level check that one item
+        // lowers: each is tried alone, the other as it is.
+        rt.lua
+            .load(r#"function lvl(n) local c = tonumber(n)
+                if Tracker:ProviderCountForCode("bow") > 0 then c = c - 1 end
+                return Tracker:ProviderCountForCode("key") >= c end"#)
+            .exec()
+            .unwrap();
+        let atom = Atom::Func { name: "lvl".into(), args: vec!["4".into()], count: 1, as_level: false };
+        assert_eq!(needed_count(&rt.lua, &atom, "key", 0), Some(4));
+        assert_eq!(needed_count(&rt.lua, &atom, "bow", 0), None);
+        // Explaining leaves no probe behind: counts are real again.
+        rt.click_item(2, Button::Left);
+        rt.click_item(2, Button::Left);
+        let keys = &rt.explain_section(1).unwrap().scopes[1].alts[0].terms[0];
+        assert_eq!((keys.level, keys.items[0].have, keys.items[0].need), (level::NORMAL, 2, None));
     }
 
     #[test]

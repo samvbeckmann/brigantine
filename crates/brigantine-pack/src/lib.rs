@@ -18,7 +18,7 @@ use std::path::PathBuf;
 pub use library::{Library, scan as scan_library};
 pub use model::{ItemDef, ItemKind, LocationDef, MapDef, Pin, SectionDef};
 pub use pack::{Pack, PackFiles, PackInfo, VariantInfo};
-pub use runtime::{ApInfo, ApPlayer, Levels, LuaItemLook, Outgoing, Runtime};
+pub use runtime::{AltExplain, ApInfo, ApPlayer, ItemCount, Levels, LuaItemLook, Outgoing, RuleExplain, Runtime, ScopeExplain, TermExplain};
 pub use tracker::{Button, Changes, ItemState, SavedState, TrackerState};
 
 #[derive(Debug, thiserror::Error)]
