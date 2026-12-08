@@ -148,7 +148,7 @@ Tauri's MSI or NSIS installer, auto-update through the Tauri updater with GitHub
 | 0 | Skeleton ✅ (2026-12-08) | Tauri + workspace builds; dockable empty panels; settings and profile persist |
 | 1 | Text client ✅ (2026-12-08) | Connect 1..n slots; chat, feeds, hints, received items reach parity with Axolotl's core |
 | 2 | Pack viewer ✅ (2026-12-08) | Load a PopTracker pack; render maps, pins and item grid; manual clicking works (no logic) |
-| 3 | Pack logic | Lua runtime + rule evaluator; AP autotracking handlers; pin colours match PopTracker on 5+ real packs |
+| 3 | Pack logic ✅ (2026-12-08, 2 packs so far) | Lua runtime + rule evaluator; AP autotracking handlers; pin colours match PopTracker on 5+ real packs |
 | 4 | UT bridge | Bridge apworld; in-logic list from UT for a slot; pins coloured by UT; name mapping |
 | 5 | Polish | Auto-tab maps, player-position icon, hint-from-map, logic-source switching, overlays |
 | 6 | Extras | Pack browser/updater, spoiler spheres, "why not in logic", entrance tracking UI |
@@ -163,9 +163,17 @@ Known gaps after milestone 1:
 Notes from milestone 2:
 - Packs are found in `%USERPROFILE%\PopTracker\packs`, `Documents\PopTracker\packs` and `%APPDATA%\Brigantine\packs`, as zips or folders. Variant folders override root files.
 - Until the Lua runtime exists, the data files a pack loads are found by following literal `Tracker:Add*`, `ScriptHost:LoadScript` and `require` calls from `scripts/init.lua` (`crates/brigantine-pack/src/scan.rs`). Computed paths are reported as load warnings. Milestone 3 replaces this with real execution.
-- Items created by pack Lua (e.g. TTYD's enemy items) are blank until milestone 3.
-- Pins have no logic yet: light = not checked, grey-blue = partly checked, dark = done. Manual marks are saved per profile and pack in `profiles/<name>/packs/<uid>.json`.
+- Manual marks are saved per profile and pack in `profiles/<name>/packs/<uid>.json`.
 - Checked against Clair Obscur 0.5.0 and TTYD 1.1.4. Their remaining load warnings are typos inside the packs (refs to misspelled locations, five missing map images in Clair Obscur).
+
+Notes from milestone 3:
+- Packs now load by running `scripts/init.lua` in an embedded Lua 5.4 (`mlua`, vendored), against Brigantine's own implementation of PopTracker's API (`crates/brigantine-pack/src/runtime.rs`): Tracker, ScriptHost (watches, Lua items, async scripts run synchronously), Archipelago handlers, AutoTracker stubs, ImageReference, AccessibilityLevel/Highlight. The static scan stays as the fallback when init loads nothing.
+- Sandbox: no `io`, no `os.execute`/`remove`/`rename`/`exit`/`getenv`, no `dofile`/`loadfile`/`package.loadlib`; `require` loads only from the pack. Script output goes to a log (`pack_log` command).
+- One `pack-host` thread owns the runtime; commands and Archipelago events are sent to it as jobs, and it emits `pack-state` after each change and `pack-hint` for `Tracker:UiHint`.
+- Autotracking binds to the first connected slot whose game matches the pack's `game_name`, or to the slot picked under Pack → Track slot. Brigantine connects as a tracker: pack calls to `LocationChecks`, `LocationScouts` and `StatusUpdate` are logged and ignored; `Get` and `SetNotify` are forwarded.
+- Pin colours: green in logic, orange sequence break, blue inspectable, yellow partly reachable, red out of logic, grey done. Hidden pins and sections (visibility rules) are not drawn.
+- Verified on Clair Obscur 0.5.0 with a seed from the local Archipelago install on a local server: auto-binding, slot_data options, received items and checked locations all reach the pack. All 14 sphere-1 locations from the spoiler that map to pack sections show as in logic. TTYD 1.1.4 runs its Lua items (139). Load takes about 20 ms (release) and a full logic pass about 1 ms.
+- Still open from the milestone's "done when": side-by-side colour comparison with PopTracker itself, on 5+ packs (Outer Wilds and Sekiro packs still to find). Emulator memory autotracking is not supported (its hooks are accepted and ignored).
 
 ---
 

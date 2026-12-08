@@ -58,7 +58,21 @@ impl ApManager {
         }
     }
 
-    fn send_to(&self, id: SlotId, msg: ClientMessage) -> Result<(), CommandError> {
+    /// Connected slots and their games, for pack autotracking.
+    pub(crate) fn tracker_slots(&self) -> Vec<(SlotId, String)> {
+        let s = self.session.lock().unwrap();
+        s.slot_ids()
+            .into_iter()
+            .filter(|id| s.is_connected(*id))
+            .filter_map(|id| s.slot_game(id).map(|g| (id, g)))
+            .collect()
+    }
+
+    pub(crate) fn tracker_replay(&self, id: SlotId) -> Vec<brigantine_ap::TrackerEvent> {
+        self.session.lock().unwrap().tracker_replay(id)
+    }
+
+    pub(crate) fn send_to(&self, id: SlotId, msg: ClientMessage) -> Result<(), CommandError> {
         let conns = self.conns.lock().unwrap();
         match conns.get(&id).and_then(|c| c.handle.as_ref()) {
             Some(h) => {
@@ -116,6 +130,7 @@ pub fn start_pump(app: AppHandle, state: &AppState) {
             for ui in &applied.ui {
                 let _ = app.emit(EVENT, ui);
             }
+            state.packs.tracker_events(applied.tracker);
         }
     });
 }

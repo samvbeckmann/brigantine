@@ -2,11 +2,13 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::model::{ItemDef, Locations, MapDef};
+use crate::rules::Rules;
 use crate::scan::{self, LoadKind};
 use crate::source::{PackSource, normalize};
 use crate::{PackError, jsonc};
@@ -73,7 +75,7 @@ impl PackInfo {
 }
 
 pub struct Pack {
-    pub source: PackSource,
+    pub source: Arc<PackSource>,
     pub info: PackInfo,
     pub variant: String,
     pub items: Vec<ItemDef>,
@@ -84,13 +86,43 @@ pub struct Pack {
     pub settings: Value,
     /// Problems found while loading. The pack is still usable.
     pub warnings: Vec<String>,
+    location_warnings: Vec<String>,
     item_by_code: HashMap<String, usize>,
+    locations_dirty: bool,
+    /// Parsed rules, by section, location and pin (same order as
+    /// [`Locations::pins`]).
+    pub section_access: Vec<Arc<Rules>>,
+    pub section_visibility: Vec<Arc<Rules>>,
+    pub location_access: Vec<Arc<Rules>>,
+    pub location_visibility: Vec<Arc<Rules>>,
+    pub pin_restrict: Vec<Arc<Rules>>,
+    pub pin_force_hide: Vec<Arc<Rules>>,
+}
+
+/// Reads pack files with variant overrides, from any thread.
+#[derive(Clone)]
+pub struct PackFiles {
+    source: Arc<PackSource>,
+    variant: String,
+}
+
+impl PackFiles {
+    pub fn read(&self, path: &str) -> Option<Vec<u8>> {
+        let path = normalize(path)?;
+        if !self.variant.is_empty() {
+            let v = format!("{}/{path}", self.variant);
+            if self.source.exists(&v) {
+                return self.source.read(&v);
+            }
+        }
+        self.source.read(&path)
+    }
 }
 
 impl Pack {
-    /// Opens a pack and loads `variant` (the first variant when empty or
-    /// unknown).
-    pub fn open(path: &Path, variant: &str) -> Result<Self, PackError> {
+    /// Opens a pack's manifest and picks `variant` (the first variant when
+    /// empty or unknown) without loading any data files.
+    pub fn open_empty(path: &Path, variant: &str) -> Result<Self, PackError> {
         let source = PackSource::open(path)?;
         let info = PackInfo::read(&source)?;
         let variant = info
@@ -101,7 +133,7 @@ impl Pack {
             .uid
             .clone();
         let mut pack = Pack {
-            source,
+            source: Arc::new(source),
             info,
             variant,
             items: Vec::new(),
@@ -111,10 +143,59 @@ impl Pack {
             classes: Map::new(),
             settings: Value::Null,
             warnings: Vec::new(),
+            location_warnings: Vec::new(),
             item_by_code: HashMap::new(),
+            locations_dirty: false,
+            section_access: Vec::new(),
+            section_visibility: Vec::new(),
+            location_access: Vec::new(),
+            location_visibility: Vec::new(),
+            pin_restrict: Vec::new(),
+            pin_force_hide: Vec::new(),
         };
-        pack.load();
+        if pack.resolve("settings.json").is_some() {
+            pack.settings = pack.json("settings.json").unwrap_or(Value::Null);
+        }
         Ok(pack)
+    }
+
+    /// Opens a pack and loads its data files found by reading (not running)
+    /// its scripts. The Lua runtime loads packs by running them instead.
+    pub fn open(path: &Path, variant: &str) -> Result<Self, PackError> {
+        let mut pack = Self::open_empty(path, variant)?;
+        let plan = scan::plan(&|p| pack.read(p).map(|b| String::from_utf8_lossy(&b).into_owned()));
+        pack.warnings.extend(plan.warnings);
+        let mut calls = plan.calls;
+        if !calls.iter().any(|c| matches!(c.kind, LoadKind::Items | LoadKind::Locations | LoadKind::Layouts)) {
+            pack.load_conventional(&mut calls);
+        }
+        for call in calls {
+            pack.add_file(call.kind, &call.path);
+        }
+        pack.finish();
+        Ok(pack)
+    }
+
+    /// When nothing says what to load: every JSON file in the usual folders.
+    pub fn load_conventional(&mut self, calls: &mut Vec<scan::LoadCall>) {
+        self.warnings.push("no data files found from scripts/init.lua; loading the conventional folders".into());
+        for (dir, kind) in [
+            ("items", LoadKind::Items),
+            ("maps", LoadKind::Maps),
+            ("locations", LoadKind::Locations),
+            ("layouts", LoadKind::Layouts),
+        ] {
+            for path in self.source.list(dir) {
+                if path.ends_with(".json") {
+                    calls.push(scan::LoadCall { kind, path });
+                }
+            }
+        }
+    }
+
+    /// A reader for the pack's files that can be sent to other threads.
+    pub fn files(&self) -> PackFiles {
+        PackFiles { source: self.source.clone(), variant: self.variant.clone() }
     }
 
     /// The file actually used for a pack path: the variant's copy when it
@@ -149,77 +230,65 @@ impl Pack {
         }
     }
 
-    fn load(&mut self) {
-        let plan = scan::plan(&|p| self.read(p).map(|b| String::from_utf8_lossy(&b).into_owned()));
-        self.warnings.extend(plan.warnings);
-        let mut calls = plan.calls;
-        if !calls.iter().any(|c| matches!(c.kind, LoadKind::Items | LoadKind::Locations | LoadKind::Layouts)) {
-            // Nothing found statically: fall back to the conventional folders.
-            self.warnings.push("no data files found from scripts/init.lua; loading the conventional folders".into());
-            for (dir, kind) in [
-                ("items", LoadKind::Items),
-                ("maps", LoadKind::Maps),
-                ("locations", LoadKind::Locations),
-                ("layouts", LoadKind::Layouts),
-            ] {
-                for path in self.source.list(dir) {
-                    if path.ends_with(".json") {
-                        calls.push(scan::LoadCall { kind, path });
-                    }
-                }
-            }
-        }
-
-        for call in calls {
-            let Some(v) = self.json(&call.path) else { continue };
-            match call.kind {
-                LoadKind::Items => match v {
-                    Value::Array(list) => {
-                        for (n, item) in list.iter().enumerate() {
-                            match ItemDef::parse(item) {
-                                Ok(it) => self.items.push(it),
-                                Err(e) => self.warnings.push(format!("{}: item {n}: {e}", call.path)),
-                            }
+    /// Loads one data file (what `Tracker:AddItems` and friends do).
+    /// Returns false if the file is missing or unreadable.
+    pub fn add_file(&mut self, kind: LoadKind, path: &str) -> bool {
+        let Some(v) = self.json(path) else { return false };
+        match kind {
+            LoadKind::Items => match v {
+                Value::Array(list) => {
+                    for (n, item) in list.iter().enumerate() {
+                        match ItemDef::parse(item) {
+                            Ok(it) => self.items.push(it),
+                            Err(e) => self.warnings.push(format!("{path}: item {n}: {e}")),
                         }
                     }
-                    _ => self.warnings.push(format!("{}: expected an array of items", call.path)),
-                },
-                LoadKind::Maps => match v {
-                    Value::Array(list) => {
-                        for (n, m) in list.iter().enumerate() {
-                            match MapDef::parse(m) {
-                                Ok(m) => {
-                                    self.maps.retain(|x| x.name != m.name);
-                                    self.maps.push(m);
-                                }
-                                Err(e) => self.warnings.push(format!("{}: map {n}: {e}", call.path)),
+                    self.index_items();
+                }
+                _ => {
+                    self.warnings.push(format!("{path}: expected an array of items"));
+                    return false;
+                }
+            },
+            LoadKind::Maps => match v {
+                Value::Array(list) => {
+                    for (n, m) in list.iter().enumerate() {
+                        match MapDef::parse(m) {
+                            Ok(m) => {
+                                self.maps.retain(|x| x.name != m.name);
+                                self.maps.push(m);
                             }
+                            Err(e) => self.warnings.push(format!("{path}: map {n}: {e}")),
                         }
                     }
-                    _ => self.warnings.push(format!("{}: expected an array of maps", call.path)),
-                },
-                LoadKind::Locations => {
-                    let mut w = Vec::new();
-                    self.locations.add_file(&v, &call.path, &mut w);
-                    self.warnings.extend(w);
                 }
-                LoadKind::Layouts | LoadKind::Classes => match v {
-                    Value::Object(m) => {
-                        let target = if call.kind == LoadKind::Layouts { &mut self.layouts } else { &mut self.classes };
-                        target.extend(m);
-                    }
-                    _ => self.warnings.push(format!("{}: expected an object", call.path)),
-                },
+                _ => {
+                    self.warnings.push(format!("{path}: expected an array of maps"));
+                    return false;
+                }
+            },
+            LoadKind::Locations => {
+                let mut w = Vec::new();
+                self.locations.add_file(&v, path, &mut w);
+                self.warnings.extend(w);
+                self.locations_dirty = true;
             }
+            LoadKind::Layouts | LoadKind::Classes => match v {
+                Value::Object(m) => {
+                    let target = if kind == LoadKind::Layouts { &mut self.layouts } else { &mut self.classes };
+                    target.extend(m);
+                }
+                _ => {
+                    self.warnings.push(format!("{path}: expected an object"));
+                    return false;
+                }
+            },
         }
-        let mut w = Vec::new();
-        self.locations.finish(&mut w);
-        self.warnings.extend(w);
+        true
+    }
 
-        if self.resolve("settings.json").is_some() {
-            self.settings = self.json("settings.json").unwrap_or(Value::Null);
-        }
-
+    fn index_items(&mut self) {
+        self.item_by_code.clear();
         for (i, it) in self.items.iter().enumerate() {
             for c in &it.codes {
                 self.item_by_code.entry(c.clone()).or_insert(i);
@@ -233,6 +302,43 @@ impl Pack {
         for (i, it) in self.items.iter().enumerate() {
             self.item_by_code.entry(it.name.clone()).or_insert(i);
         }
+    }
+
+    /// Resolves ids, refs and rules for locations added since the last
+    /// call. Cheap when nothing changed.
+    pub fn finish(&mut self) {
+        if !self.locations_dirty {
+            return;
+        }
+        self.locations_dirty = false;
+        let mut w = Vec::new();
+        self.locations.finish(&mut w);
+        self.location_warnings = w;
+        let parse = |v: &[Value]| Arc::new(Rules::parse(v));
+        self.section_access = self.locations.sections.iter().map(|s| parse(&s.access_rules)).collect();
+        self.section_visibility = self.locations.sections.iter().map(|s| parse(&s.visibility_rules)).collect();
+        self.location_access = self.locations.locations.iter().map(|l| parse(&l.access_rules)).collect();
+        self.location_visibility = self.locations.locations.iter().map(|l| parse(&l.visibility_rules)).collect();
+        let pins: Vec<(usize, usize)> = self
+            .locations
+            .locations
+            .iter()
+            .enumerate()
+            .flat_map(|(li, l)| (0..l.map_locations.len()).map(move |mi| (li, mi)))
+            .collect();
+        self.pin_restrict = pins
+            .iter()
+            .map(|&(li, mi)| parse(&self.locations.locations[li].map_locations[mi].restrict_visibility_rules))
+            .collect();
+        self.pin_force_hide = pins
+            .iter()
+            .map(|&(li, mi)| parse(&self.locations.locations[li].map_locations[mi].force_invisibility_rules))
+            .collect();
+    }
+
+    /// Load warnings, including unresolved references.
+    pub fn all_warnings(&self) -> Vec<String> {
+        self.warnings.iter().chain(&self.location_warnings).cloned().collect()
     }
 
     /// The item with this code (or, failing that, this name).
@@ -278,7 +384,7 @@ mod tests {
         assert_eq!(full.maps.len(), 1);
         assert_eq!(full.locations.pins().len(), 1);
         assert_eq!(full.layouts["tracker_default"]["type"], "itemgrid");
-        assert_eq!(full.warnings.len(), 2, "{:?}", full.warnings); // broken item, missing layout file
+        assert_eq!(full.all_warnings().len(), 2, "{:?}", full.all_warnings()); // broken item, missing layout file
 
         let mini = Pack::open(root, "mini").unwrap();
         assert_eq!(mini.layouts["tracker_default"]["type"], "item");

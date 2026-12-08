@@ -265,6 +265,8 @@ pub enum ServerMessage {
     SetReply {
         key: String,
         value: serde_json::Value,
+        #[serde(default)]
+        original_value: serde_json::Value,
     },
     #[serde(other)]
     Unknown,

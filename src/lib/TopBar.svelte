@@ -4,6 +4,7 @@
   import { PANELS } from "./panels";
   import ConnectionBar from "./ap/ConnectionBar.svelte";
   import { pack } from "./pack/store.svelte";
+  import { ap } from "./ap/store.svelte";
 
   let {
     session,
@@ -103,6 +104,28 @@
               <ul>{#each pack.view.warnings as w, i (i)}<li>{w}</li>{/each}</ul>
             </details>
           {/if}
+          <label class="tracking">
+            Track slot
+            <select
+              value={pack.choice === null ? "" : String(pack.choice)}
+              onchange={(e) => {
+                const v = (e.currentTarget as HTMLSelectElement).value;
+                pack.bind(v === "" ? null : Number(v));
+              }}
+            >
+              <option value="">Automatic ({pack.view.info.game_name || "no game set"})</option>
+              {#each ap.slots as s (s.id)}
+                <option value={String(s.id)}>{s.name}{s.game ? ` — ${s.game}` : ""}</option>
+              {/each}
+            </select>
+          </label>
+          <p class="note">
+            {#if pack.bound !== null}
+              Tracking {ap.slots.find((s) => s.id === pack.bound)?.name ?? `slot #${pack.bound}`}
+            {:else}
+              Not tracking a slot: marks are manual
+            {/if}
+          </p>
           <button role="menuitem" onclick={resetMarks}>Clear manual marks</button>
           <button role="menuitem" onclick={() => { onpack(null); openMenu = null; }}>Close pack</button>
         {/if}
@@ -259,6 +282,21 @@
   .variant.active {
     color: var(--accent);
     font-weight: 700;
+  }
+  .tracking {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.8rem;
+    color: var(--text-dim);
+  }
+  .tracking select {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg-bar);
+    border: 1px solid var(--border);
+    border-radius: 3px;
   }
   .warnings {
     padding: 0.2rem 0.5rem;

@@ -1,23 +1,36 @@
 <script lang="ts">
   // One pack item: left click and right click change it, like PopTracker.
+  // Codes no JSON item provides may belong to an item made by pack Lua.
   import { pack } from "./store.svelte";
-  import { itemLook } from "./images";
+  import { applyMods, itemLook, type ItemLook } from "./images";
 
   let { code, width = 32, height = 32 }: { code: string; width?: number; height?: number } = $props();
 
   const index = $derived(pack.findItem(code));
-  const look = $derived.by(() => {
+  const luaIndex = $derived(index === undefined ? pack.findLuaItem(code) : undefined);
+  const look = $derived.by((): ItemLook | null => {
     const v = pack.view;
-    if (index === undefined || !v) return null;
-    return itemLook(v.items[index], pack.items[index], (p) => pack.url(p), (c) => {
-      const i = pack.findItem(c);
-      return i === undefined ? undefined : { def: v.items[i], st: pack.items[i] };
-    });
+    if (!v) return null;
+    if (index !== undefined) {
+      const l = itemLook(v.items[index], pack.items[index], (p) => pack.url(p), (c) => {
+        const i = pack.findItem(c);
+        return i === undefined ? undefined : { def: v.items[i], st: pack.items[i] };
+      });
+      const overlay = pack.badges[index];
+      return overlay ? { ...l, badge: overlay } : l;
+    }
+    if (luaIndex !== undefined) {
+      const li = pack.luaItems[luaIndex];
+      if (!li) return null;
+      return { layers: applyMods(li.img, li.img_mods, (p) => pack.url(p)), badge: li.badge, title: li.name };
+    }
+    return null;
   });
 
   function click(e: MouseEvent, button: "left" | "right") {
     e.preventDefault();
     if (index !== undefined) pack.clickItem(index, button);
+    else if (luaIndex !== undefined) pack.clickLuaItem(luaIndex, button);
   }
 </script>
 
@@ -74,8 +87,7 @@
     background: rgba(0, 0, 0, 0.7);
     border-radius: 2px;
   }
-  /* Unknown codes are left blank: packs use them as spacers, and items
-     made by pack Lua arrive with milestone 3. */
+  /* Unknown codes are left blank: packs use them as spacers. */
   .missing {
     cursor: default;
   }

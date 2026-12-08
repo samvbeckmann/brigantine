@@ -165,12 +165,52 @@ pub struct Snapshot {
     pub received: BTreeMap<SlotId, Vec<ReceivedView>>,
 }
 
+/// What a pack's autotracking needs to know about one slot. Names are
+/// already resolved; everything is for the slot's own game.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackerEvent {
+    Connected {
+        slot_id: SlotId,
+        game: String,
+        team: i64,
+        slot: i64,
+        slot_data: serde_json::Value,
+        checked: Vec<i64>,
+        missing: Vec<i64>,
+        /// (slot, alias, game) for everyone on the team.
+        players: Vec<(i64, String, String)>,
+        item_names: HashMap<i64, String>,
+        location_names: HashMap<i64, String>,
+    },
+    /// Items received, the first at index `start` of the slot's list. A
+    /// `start` of 0 replaces everything received before.
+    Items {
+        slot_id: SlotId,
+        start: usize,
+        /// (item id, item name, sending player)
+        items: Vec<(i64, String, i64)>,
+    },
+    /// Locations newly checked.
+    Locations { slot_id: SlotId, ids: Vec<i64> },
+    Retrieved { slot_id: SlotId, keys: Vec<(String, serde_json::Value)> },
+    SetReply {
+        slot_id: SlotId,
+        key: String,
+        value: serde_json::Value,
+        original: serde_json::Value,
+    },
+    Bounced { slot_id: SlotId, data: serde_json::Value },
+    Disconnected { slot_id: SlotId },
+}
+
 /// Result of applying one connection event.
 #[derive(Debug, Default)]
 pub struct Applied {
     pub ui: Vec<UiEvent>,
     /// Packets the session wants sent (e.g. Sync after a desync).
     pub outgoing: Vec<(SlotId, ClientMessage)>,
+    /// For pack autotracking.
+    pub tracker: Vec<TrackerEvent>,
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +227,7 @@ struct SlotState {
     missing: HashSet<i64>,
     hints: Vec<Hint>,
     hint_points: i64,
+    slot_data: serde_json::Value,
 }
 
 /// Counts how often each message was seen per connection, so a message
@@ -274,6 +315,7 @@ impl Session {
                 missing: HashSet::new(),
                 hints: Vec::new(),
                 hint_points: 0,
+                slot_data: serde_json::Value::Null,
             },
         );
         UiEvent::Slot(self.slot_view(id).expect("just inserted"))
@@ -458,6 +500,69 @@ impl Session {
         }
     }
 
+    // -- pack autotracking --------------------------------------------------
+
+    fn tracker_connected(&self, id: SlotId) -> Option<TrackerEvent> {
+        let s = self.slots.get(&id)?;
+        let (team, slot) = (s.team?, s.slot?);
+        let game = self.game_of(slot).to_owned();
+        let names = self.cache.get(&game);
+        let mut players: Vec<(i64, String, String)> = self
+            .players
+            .values()
+            .filter(|p| p.team == team)
+            .map(|p| (p.slot, p.alias.clone(), self.game_of(p.slot).to_owned()))
+            .collect();
+        players.sort();
+        let mut checked: Vec<i64> = s.checked.iter().copied().collect();
+        let mut missing: Vec<i64> = s.missing.iter().copied().collect();
+        checked.sort_unstable();
+        missing.sort_unstable();
+        Some(TrackerEvent::Connected {
+            slot_id: id,
+            game,
+            team,
+            slot,
+            slot_data: s.slot_data.clone(),
+            checked,
+            missing,
+            players,
+            item_names: names.as_ref().map(|n| n.items.clone()).unwrap_or_default(),
+            location_names: names.as_ref().map(|n| n.locations.clone()).unwrap_or_default(),
+        })
+    }
+
+    fn tracker_items(&self, id: SlotId, from: usize) -> Option<TrackerEvent> {
+        let s = self.slots.get(&id)?;
+        let me = s.slot?;
+        let items = s
+            .received
+            .iter()
+            .skip(from)
+            .map(|it| (it.item, self.item_name(it.item, me), it.player))
+            .collect();
+        Some(TrackerEvent::Items { slot_id: id, start: from, items })
+    }
+
+    /// Everything a pack binding to an already-connected slot needs: its
+    /// connection, then every item received so far.
+    pub fn tracker_replay(&self, id: SlotId) -> Vec<TrackerEvent> {
+        if !self.is_connected(id) {
+            return Vec::new();
+        }
+        self.tracker_connected(id).into_iter().chain(self.tracker_items(id, 0)).collect()
+    }
+
+    pub fn is_connected(&self, id: SlotId) -> bool {
+        self.slots.get(&id).is_some_and(|s| matches!(s.status, ConnStatus::Connected) && s.slot.is_some())
+    }
+
+    /// The slot's game, once connected.
+    pub fn slot_game(&self, id: SlotId) -> Option<String> {
+        let s = self.slots.get(&id)?;
+        s.slot.map(|n| self.game_of(n).to_owned())
+    }
+
     // -- log --------------------------------------------------------------
 
     fn push_log(
@@ -520,7 +625,11 @@ impl Session {
             ConnStatus::Disconnected { error: None } => Some(format!("{name}: disconnected.")),
             _ => None,
         };
+        let lost = !matches!(status, ConnStatus::Connected) && matches!(self.slots[&id].status, ConnStatus::Connected);
         self.slots.get_mut(&id).unwrap().status = status;
+        if lost {
+            out.tracker.push(TrackerEvent::Disconnected { slot_id: id });
+        }
         if let Some(text) = note {
             out.ui.push(self.local(id, text));
         }
@@ -545,7 +654,9 @@ impl Session {
             s.checked = c.checked_locations.into_iter().collect();
             s.missing = c.missing_locations.into_iter().collect();
             s.hint_points = c.hint_points;
+            s.slot_data = c.slot_data.unwrap_or(serde_json::Value::Null);
         }
+        out.tracker.extend(self.tracker_connected(id));
         let game = self.game_of(c.slot).to_owned();
         let who = self.player_name(c.team, c.slot);
         out.ui
@@ -562,11 +673,22 @@ impl Session {
             ServerMessage::RoomUpdate(u) => self.on_room_update(id, u, out),
             ServerMessage::PrintJson(p) => self.on_print(id, p, out),
             ServerMessage::Retrieved { keys } => {
+                let keys: Vec<_> = keys.into_iter().collect();
+                out.tracker.push(TrackerEvent::Retrieved { slot_id: id, keys: keys.clone() });
                 for (key, value) in keys {
                     self.on_hints_value(id, &key, value, out);
                 }
             }
-            ServerMessage::SetReply { key, value } => self.on_hints_value(id, &key, value, out),
+            ServerMessage::SetReply { key, value, original_value } => {
+                out.tracker.push(TrackerEvent::SetReply {
+                    slot_id: id,
+                    key: key.clone(),
+                    value: value.clone(),
+                    original: original_value,
+                });
+                self.on_hints_value(id, &key, value, out)
+            }
+            ServerMessage::Bounced { data, .. } => out.tracker.push(TrackerEvent::Bounced { slot_id: id, data }),
             ServerMessage::InvalidPacket {
                 problem,
                 original_cmd,
@@ -593,6 +715,7 @@ impl Session {
         }
         s.received.truncate(index);
         s.received.extend(items);
+        out.tracker.extend(self.tracker_items(id, index));
         let items = self.received_views(id, index);
         out.ui.push(UiEvent::Received {
             slot: id,
@@ -608,9 +731,15 @@ impl Session {
         }
         let s = self.slots.get_mut(&id).unwrap();
         if let Some(checked) = u.checked_locations {
+            let mut new = Vec::new();
             for loc in checked {
                 s.missing.remove(&loc);
-                s.checked.insert(loc);
+                if s.checked.insert(loc) {
+                    new.push(loc);
+                }
+            }
+            if !new.is_empty() {
+                out.tracker.push(TrackerEvent::Locations { slot_id: id, ids: new });
             }
         }
         if let Some(points) = u.hint_points {
@@ -717,12 +846,17 @@ impl Session {
 }
 
 #[cfg(test)]
+mod tests_support {
+    pub(super) use super::tests::{cache, connected};
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::protocol::{GameData, HintStatus};
     use serde_json::json;
 
-    fn cache() -> Arc<DataPackageCache> {
+    pub(super) fn cache() -> Arc<DataPackageCache> {
         let c = DataPackageCache::in_memory();
         c.insert(
             "Outer Wilds",
@@ -743,7 +877,7 @@ mod tests {
         Arc::new(c)
     }
 
-    fn connected(slot: i64) -> ConnEvent {
+    pub(super) fn connected(slot: i64) -> ConnEvent {
         let c: Connected = serde_json::from_value(json!({
             "team": 0, "slot": slot,
             "players": [
@@ -755,7 +889,8 @@ mod tests {
                 "1": {"name": "Cassian", "game": "Monster Hunter World", "type": 1, "group_members": []},
                 "3": {"name": "Mal", "game": "Outer Wilds", "type": 1, "group_members": []}
             },
-            "hint_points": 4
+            "hint_points": 4,
+            "slot_data": {"goal": 1}
         }))
         .unwrap();
         ConnEvent::Connected(Box::new(c))
@@ -920,6 +1055,7 @@ mod tests {
             ConnEvent::Message(ServerMessage::SetReply {
                 key: "other".into(),
                 value: json!([]),
+                original_value: json!(null),
             }),
         );
         assert!(a.ui.is_empty());
@@ -951,6 +1087,51 @@ mod tests {
         assert_eq!(removed, vec![UiEvent::SlotRemoved { id: 1 }]);
         assert!(s.apply(1, item_send(7, 3, 1, 500)).ui.is_empty());
         assert!(s.snapshot().room.is_none());
+    }
+}
+
+#[cfg(test)]
+mod tracker_tests {
+    use super::tests_support::*;
+    use super::*;
+
+    #[test]
+    fn tracker_events_for_connect_items_and_checks() {
+        let mut s = Session::new(cache());
+        s.add_slot(1, "Mal");
+        s.apply(1, ConnEvent::Status(ConnStatus::Connected));
+        let a = s.apply(1, connected(3));
+        let Some(TrackerEvent::Connected { slot, game, checked, missing, location_names, players, slot_data, .. }) = a.tracker.first() else {
+            panic!("{:?}", a.tracker)
+        };
+        assert_eq!((*slot, game.as_str()), (3, "Outer Wilds"));
+        assert_eq!((checked.clone(), missing.clone()), (vec![502], vec![500, 501]));
+        assert_eq!(location_names[&500], "Ember Twin: Lakebed Cave");
+        assert_eq!(players[1], (3, "Mal".into(), "Outer Wilds".into()));
+        assert_eq!(slot_data, &serde_json::json!({"goal": 1}));
+
+        let a = s.apply(
+            1,
+            ConnEvent::Message(ServerMessage::ReceivedItems {
+                index: 0,
+                items: vec![NetworkItem { item: 100, location: 70, player: 1, flags: 0 }],
+            }),
+        );
+        assert_eq!(a.tracker, vec![TrackerEvent::Items { slot_id: 1, start: 0, items: vec![(100, "Translator".into(), 1)] }]);
+
+        let a = s.apply(
+            1,
+            ConnEvent::Message(ServerMessage::RoomUpdate(RoomUpdate { checked_locations: Some(vec![500, 502]), ..Default::default() })),
+        );
+        assert_eq!(a.tracker, vec![TrackerEvent::Locations { slot_id: 1, ids: vec![500] }]);
+
+        let replay = s.tracker_replay(1);
+        assert_eq!(replay.len(), 2);
+        assert!(matches!(&replay[1], TrackerEvent::Items { start: 0, items, .. } if items.len() == 1));
+
+        let a = s.apply(1, ConnEvent::Status(ConnStatus::Disconnected { error: None }));
+        assert_eq!(a.tracker, vec![TrackerEvent::Disconnected { slot_id: 1 }]);
+        assert!(s.tracker_replay(1).is_empty());
     }
 }
 

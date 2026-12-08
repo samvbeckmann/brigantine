@@ -1,19 +1,32 @@
 // Pack commands (src-tauri/src/pack.rs). Packs are read by the Rust side, so
 // in a plain browser there is no pack support; the stand-in reports that.
+// Changes come back as `pack-state` events rather than command results.
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { Changes, Library, MouseButton, PackView, TrackerState } from "./types";
+import type { DynState, Library, MouseButton, PackView } from "./types";
+
+export interface UiHint {
+  name: string;
+  value: string;
+}
 
 export interface PackClient {
   library(): Promise<Library>;
   open(path: string, variant: string): Promise<PackView>;
   current(): Promise<PackView | null>;
   close(): Promise<void>;
-  clickItem(index: number, button: MouseButton): Promise<Changes>;
-  setSection(index: number, available: number): Promise<Changes>;
-  toggleHosted(index: number): Promise<Changes>;
-  reset(): Promise<TrackerState>;
+  clickItem(index: number, button: MouseButton): Promise<void>;
+  clickLuaItem(index: number, button: MouseButton): Promise<void>;
+  setSection(index: number, available: number): Promise<void>;
+  toggleHosted(index: number): Promise<void>;
+  reset(): Promise<void>;
+  /** Picks the Archipelago slot to track; null follows the pack's game. */
+  bind(slot: number | null): Promise<void>;
+  log(): Promise<string[]>;
+  onState(f: (s: DynState) => void): Promise<() => void>;
+  onHint(f: (h: UiHint) => void): Promise<() => void>;
   /** URL of a pack image for the load with this generation. */
   imageUrl(generation: number, path: string): string;
 }
@@ -29,9 +42,14 @@ const tauriClient: PackClient = {
   current: () => invoke("pack_current"),
   close: () => invoke("pack_close"),
   clickItem: (index, button) => invoke("pack_click_item", { index, button }),
+  clickLuaItem: (index, button) => invoke("pack_click_lua_item", { index, button }),
   setSection: (index, available) => invoke("pack_set_section", { index, available }),
   toggleHosted: (index) => invoke("pack_toggle_hosted", { index }),
   reset: () => invoke("pack_reset"),
+  bind: (slot) => invoke("pack_bind", { slot }),
+  log: () => invoke("pack_log"),
+  onState: (f) => listen<DynState>("pack-state", (e) => f(e.payload)),
+  onHint: (f) => listen<UiHint>("pack-hint", (e) => f(e.payload)),
   imageUrl: (generation, path) => `${base}/${generation}/${path.split("/").map(encodeURIComponent).join("/")}`,
 };
 
@@ -42,9 +60,14 @@ const browserClient: PackClient = {
   current: async () => null,
   close: async () => {},
   clickItem: unsupported,
+  clickLuaItem: unsupported,
   setSection: unsupported,
   toggleHosted: unsupported,
   reset: unsupported,
+  bind: unsupported,
+  log: async () => [],
+  onState: async () => () => {},
+  onHint: async () => () => {},
   imageUrl: () => "",
 };
 

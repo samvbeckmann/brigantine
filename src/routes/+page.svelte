@@ -63,6 +63,7 @@
   onMount(() => {
     run(async () => {
       session = await backend.getSession();
+      await pack.listen();
       await pack.show(session.settings.pack ?? null);
     });
     run(() => ap.start());

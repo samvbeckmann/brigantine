@@ -37,6 +37,25 @@
   let active = $state(0);
   const current = $derived(tabs[Math.min(active, tabs.length - 1)]);
 
+  /** Whether a layout subtree has a tab with this title. */
+  function hasTab(v: unknown, name: string): boolean {
+    if (Array.isArray(v)) return v.some((x) => hasTab(x, name));
+    if (!v || typeof v !== "object") return false;
+    const o = v as Record<string, unknown>;
+    if (Array.isArray(o.tabs) && o.tabs.some((t) => (t as { title?: unknown })?.title === name)) return true;
+    return Object.values(o).some((x) => hasTab(x, name));
+  }
+
+  // A pack script asked to show a tab (Tracker:UiHint "ActivateTab"):
+  // select it here, or the tab leading to it.
+  $effect(() => {
+    const h = pack.tabHint;
+    if (!h || !tabs.length) return;
+    const i = tabs.findIndex((t) => t.title === h.name);
+    const j = i >= 0 ? i : tabs.findIndex((t) => hasTab(t.content, h.name));
+    if (j >= 0) active = j;
+  });
+
   const dockSide = (c: unknown): string => {
     const d = resolve(c, classes)?.dock;
     return typeof d === "string" && ["left", "right", "top", "bottom"].includes(d) ? d : "top";

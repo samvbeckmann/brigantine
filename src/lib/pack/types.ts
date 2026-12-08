@@ -115,6 +115,9 @@ export interface Pin {
   size: number | null;
   border_thickness: number | null;
   shape: string | null;
+  /** The location's own sections (whose refs resolve)… */
+  own: number[];
+  /** …and, for each, the section holding its state. */
   sections: number[];
 }
 
@@ -145,12 +148,46 @@ export interface PackView {
   classes: Record<string, LayoutNode>;
   settings: Record<string, unknown> | null;
   warnings: string[];
-  state: TrackerState;
+  dynamic: DynState;
 }
 
-export interface Changes {
-  items: [number, ItemState][];
-  sections: [number, number][];
+/** PopTracker's accessibility levels. */
+export const Level = { None: 0, Partial: 1, Inspect: 3, SequenceBreak: 5, Normal: 6, Cleared: 7 } as const;
+
+export interface Levels {
+  /** Per section: how reachable it is, not counting whether it is done. */
+  sections: number[];
+  section_visible: boolean[];
+  /** Per pin (in `PackView.pins` order). */
+  pins: number[];
+  pin_visible: boolean[];
+}
+
+/** An item made by pack Lua, as it looks now. */
+export interface LuaItemLook {
+  name: string;
+  img: string | null;
+  img_mods: string | null;
+  badge: string | null;
+}
+
+/** Everything that changes while tracking (the `pack-state` event). */
+export interface DynState {
+  generation: number;
+  items: ItemState[];
+  /** Overlay text set by scripts, per item. */
+  badges: (string | null)[];
+  sections: number[];
+  /** Hint highlight per section (PopTracker's Highlight values). */
+  highlights: number[];
+  levels: Levels;
+  lua_items: LuaItemLook[];
+  /** Layout code → Lua item index. */
+  lua_codes: Record<string, number>;
+  /** The slot the user picked to track; null follows the pack's game. */
+  choice: number | null;
+  /** The slot being tracked now. */
+  bound: number | null;
 }
 
 export type MouseButton = "left" | "right";

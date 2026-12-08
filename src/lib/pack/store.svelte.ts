@@ -2,19 +2,38 @@
 
 import type { PackChoice } from "../backend";
 import { packClient } from "./client";
-import type { Changes, ItemState, Library, LayoutNode, MouseButton, PackView, Pin } from "./types";
+import { Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LuaItemLook, type MouseButton, type PackView, type Pin } from "./types";
 
 /** How a pin looks without logic: done, partly done or not started. */
 export type PinStatus = "open" | "partial" | "cleared";
+
+export interface IndexedPin {
+  pin: Pin;
+  /** Index in `PackView.pins`, for its logic level. */
+  index: number;
+}
+
+const noLevels: Levels = { sections: [], section_visible: [], pins: [], pin_visible: [] };
 
 class PackStore {
   library: Library | null = $state(null);
   /** The loaded pack's static data. Not deeply reactive: it never changes. */
   view: PackView | null = $state.raw(null);
-  items: ItemState[] = $state([]);
-  sections: number[] = $state([]);
+  // What changes while tracking, replaced whole by each `pack-state`.
+  items: ItemState[] = $state.raw([]);
+  sections: number[] = $state.raw([]);
+  badges: (string | null)[] = $state.raw([]);
+  highlights: number[] = $state.raw([]);
+  levels: Levels = $state.raw(noLevels);
+  luaItems: LuaItemLook[] = $state.raw([]);
+  luaCodes: Record<string, number> = $state.raw({});
+  choice: number | null = $state(null);
+  bound: number | null = $state(null);
+  /** The last `Tracker:UiHint("ActivateTab", …)`; seq makes repeats count. */
+  tabHint: { name: string; seq: number } | null = $state(null);
   loading = $state(false);
   error: string | null = $state(null);
+  private listening = false;
 
   /** Item index by code, then by name. */
   private byCode = $derived.by(() => {
@@ -32,12 +51,12 @@ class PackStore {
   });
 
   pinsByMap = $derived.by(() => {
-    const m = new Map<string, Pin[]>();
-    for (const p of this.view?.pins ?? []) {
-      const list = m.get(p.map);
-      if (list) list.push(p);
-      else m.set(p.map, [p]);
-    }
+    const m = new Map<string, IndexedPin[]>();
+    (this.view?.pins ?? []).forEach((pin, index) => {
+      const list = m.get(pin.map);
+      if (list) list.push({ pin, index });
+      else m.set(pin.map, [{ pin, index }]);
+    });
     return m;
   });
 
@@ -65,10 +84,39 @@ class PackStore {
     }
   }
 
+  /** Lua item index for a layout code no JSON item provides. */
+  findLuaItem(code: string): number | undefined {
+    return this.luaCodes[code];
+  }
+
+  /** Subscribes to backend pack events; safe to call more than once. */
+  async listen() {
+    if (this.listening) return;
+    this.listening = true;
+    await packClient.onState((d) => {
+      if (d.generation === this.view?.generation) this.setDynamic(d);
+    });
+    let seq = 0;
+    await packClient.onHint((h) => {
+      if (h.name === "ActivateTab") this.tabHint = { name: h.value, seq: ++seq };
+    });
+  }
+
+  private setDynamic(d: DynState | null) {
+    this.items = d?.items ?? [];
+    this.sections = d?.sections ?? [];
+    this.badges = d?.badges ?? [];
+    this.highlights = d?.highlights ?? [];
+    this.levels = d?.levels ?? noLevels;
+    this.luaItems = d?.lua_items ?? [];
+    this.luaCodes = d?.lua_codes ?? {};
+    this.choice = d?.choice ?? null;
+    this.bound = d?.bound ?? null;
+  }
+
   private setView(v: PackView | null) {
     this.view = v;
-    this.items = v ? v.state.items : [];
-    this.sections = v ? v.state.sections : [];
+    this.setDynamic(v?.dynamic ?? null);
   }
 
   /** Shows the profile's pack: reuses the one the backend already has
@@ -109,14 +157,9 @@ class PackStore {
     this.setView(null);
   }
 
-  private apply(ch: Changes) {
-    for (const [i, st] of ch.items) this.items[i] = st;
-    for (const [i, n] of ch.sections) this.sections[i] = n;
-  }
-
-  private async act(f: () => Promise<Changes>) {
+  private async act(f: () => Promise<void>) {
     try {
-      this.apply(await f());
+      await f();
     } catch (e) {
       this.error = String(e);
     }
@@ -124,6 +167,14 @@ class PackStore {
 
   clickItem(index: number, button: MouseButton) {
     return this.act(() => packClient.clickItem(index, button));
+  }
+
+  clickLuaItem(index: number, button: MouseButton) {
+    return this.act(() => packClient.clickLuaItem(index, button));
+  }
+
+  bind(slot: number | null) {
+    return this.act(() => packClient.bind(slot));
   }
 
   setSection(index: number, available: number) {
@@ -134,14 +185,25 @@ class PackStore {
     return this.act(() => packClient.toggleHosted(index));
   }
 
-  async resetMarks() {
-    try {
-      const st = await packClient.reset();
-      this.items = st.items;
-      this.sections = st.sections;
-    } catch (e) {
-      this.error = String(e);
-    }
+  resetMarks() {
+    return this.act(() => packClient.reset());
+  }
+
+  /** A pin's colour level; Cleared when nothing is left. */
+  pinLevel(index: number): number {
+    return this.levels.pins[index] ?? Level.Normal;
+  }
+
+  pinVisible(index: number): boolean {
+    return this.levels.pin_visible[index] ?? true;
+  }
+
+  /** The sections a pin shows: (own section, the one it tracks) pairs, the
+   *  hidden ones left out. */
+  pinSections(pin: Pin): { own: number; target: number }[] {
+    const out = pin.own.map((o, i) => ({ own: o, target: pin.sections[i] }));
+    const shown = out.filter((p) => this.levels.section_visible[p.own] ?? true);
+    return shown.length ? shown : out;
   }
 
   /** Whether a section is done: no checks left, or its hosted item collected. */

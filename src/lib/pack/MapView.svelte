@@ -1,17 +1,26 @@
 <script lang="ts">
-  // A pack map with its pins. Wheel zooms around the cursor, dragging pans,
-  // double-click refits. Clicking a pin opens its sections; right-clicking
-  // marks the whole pin done (or not done again).
+  // A pack map with its pins, coloured by the pack's logic like PopTracker.
+  // Wheel zooms around the cursor, dragging pans, double-click refits.
+  // Clicking a pin opens its sections; right-clicking marks the whole pin
+  // done (or not done again).
   import ItemIcon from "./ItemIcon.svelte";
-  import { pack } from "./store.svelte";
-  import type { Pin } from "./types";
+  import { pack, type IndexedPin } from "./store.svelte";
+  import { Level, type Pin } from "./types";
 
   let { maps }: { maps: string[] } = $props();
 
   let chosen = $state(0);
   const mapName = $derived(maps[Math.min(chosen, maps.length - 1)]);
   const map = $derived(pack.view?.maps.find((m) => m.name === mapName));
-  const pins = $derived(pack.pinsByMap.get(mapName) ?? []);
+  const pins = $derived((pack.pinsByMap.get(mapName) ?? []).filter((p) => pack.pinVisible(p.index)));
+
+  // A pack script asked to show a tab: switch if it names one of our maps.
+  $effect(() => {
+    const h = pack.tabHint;
+    if (!h) return;
+    const i = maps.indexOf(h.name);
+    if (i >= 0) chosen = i;
+  });
   const src = $derived(pack.url(map?.img));
   const smooth = $derived(pack.view?.settings?.smooth_map_scaling !== false);
 
@@ -107,7 +116,7 @@
   }
 
   // The open pin popup, placed in panel coordinates next to the pin.
-  let popup: { pin: Pin } | null = $state(null);
+  let popup: IndexedPin | null = $state(null);
   const popupPos = $derived.by(() => {
     if (!popup || !box) return null;
     const { outer } = pinBox(popup.pin);
@@ -125,6 +134,24 @@
     const left = pack.sections[section];
     if (def.clear_as_group) pack.setSection(section, opened ? def.item_count : 0);
     else pack.setSection(section, opened ? left + 1 : left - 1);
+  }
+
+  /** CSS class for an accessibility level. */
+  function levelClass(l: number): string {
+    switch (l) {
+      case Level.None:
+        return "lvl-none";
+      case Level.Partial:
+        return "lvl-partial";
+      case Level.Inspect:
+        return "lvl-inspect";
+      case Level.SequenceBreak:
+        return "lvl-sequence";
+      case Level.Cleared:
+        return "lvl-cleared";
+      default:
+        return "lvl-normal";
+    }
   }
 
   function keydown(e: KeyboardEvent) {
@@ -162,12 +189,12 @@
       <div class="layer" style:transform="translate({tx}px, {ty}px) scale({k})" class:pixelated={!smooth}>
         <img {src} alt={mapName} onload={loaded} onerror={() => (natW = natH = -1)} draggable="false" />
         {#if natW > 0}
-          {#each pins as p, i (i)}
+          {#each pins as ip (ip.index)}
+            {@const p = ip.pin}
             {@const g = pinBox(p)}
-            {@const status = pack.pinStatus(p)}
             <button
-              class="pin shape-{shapeOf(p)} {status}"
-              class:selected={popup?.pin === p}
+              class="pin shape-{shapeOf(p)} {levelClass(pack.pinLevel(ip.index))}"
+              class:selected={popup?.index === ip.index}
               style:left="{p.x - g.outer / 2}px"
               style:top="{p.y - g.outer / 2}px"
               style:width="{g.outer}px"
@@ -175,7 +202,7 @@
               style:--border="{g.border}px"
               title="{pack.view?.locations[p.location].name} ({pack.pinRemaining(p)} left)"
               aria-label={pack.view?.locations[p.location].name}
-              onclick={() => (popup = popup?.pin === p ? null : { pin: p })}
+              onclick={() => (popup = popup?.index === ip.index ? null : ip)}
               oncontextmenu={(e) => { e.preventDefault(); pack.togglePin(p); }}
             ><span class="fill"></span></button>
           {/each}
@@ -191,11 +218,17 @@
           <strong>{loc.name}</strong>
           <button class="x" onclick={() => (popup = null)} aria-label="Close">✕</button>
         </div>
-        {#each popup.pin.sections as s (s)}
+        {#each pack.pinSections(popup.pin) as { own, target: s } (own)}
           {@const def = pack.view.sections[s]}
           {@const left = pack.sections[s]}
-          <div class="section" class:done={pack.sectionDone(s)}>
-            {#if def.name}<div class="sname">{def.name}</div>{/if}
+          {@const shownName = pack.view.sections[own].name || def.name}
+          <div class="section {levelClass(pack.levels.sections[own] ?? Level.Normal)}" class:done={pack.sectionDone(s)}>
+            {#if shownName}
+              <div class="sname">
+                <span class="dot"></span>{shownName}
+                {#if (pack.highlights[s] ?? 0) > 0}<span class="hint" title="Hinted">★</span>{/if}
+              </div>
+            {/if}
             <div class="chests">
               {#if def.item_count === 0}
                 {#each def.hosted_item as code (code)}
@@ -292,13 +325,22 @@
     inset: var(--border);
     background: var(--pin-color);
   }
-  .pin.open {
-    --pin-color: var(--pin-open);
+  .lvl-normal {
+    --pin-color: var(--pin-normal);
   }
-  .pin.partial {
+  .lvl-none {
+    --pin-color: var(--pin-none);
+  }
+  .lvl-partial {
     --pin-color: var(--pin-partial);
   }
-  .pin.cleared {
+  .lvl-inspect {
+    --pin-color: var(--pin-inspect);
+  }
+  .lvl-sequence {
+    --pin-color: var(--pin-sequence);
+  }
+  .lvl-cleared {
     --pin-color: var(--pin-cleared);
   }
   .pin:hover,
@@ -359,9 +401,27 @@
     padding: 0.2rem 0;
     border-top: 1px solid var(--border);
   }
+  .sname {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--pin-color);
+  }
+  .hint {
+    color: var(--pin-partial);
+  }
   .section.done .sname {
     color: var(--text-dim);
     text-decoration: line-through;
+  }
+  .section.done .dot {
+    background: var(--pin-cleared);
   }
   .chests {
     display: flex;
@@ -384,7 +444,7 @@
     object-fit: contain;
   }
   .chest .glyph {
-    color: var(--pin-open);
+    color: var(--text);
   }
   .chest.opened .glyph {
     color: var(--text-dim);

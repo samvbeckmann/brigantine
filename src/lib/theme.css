@@ -12,8 +12,12 @@
   --danger: #e5686b;
   /* Map pins. Without logic (milestone 2) they only show done or not. */
   --pin-border: #000;
-  --pin-open: #e6e9ee;
-  --pin-partial: #8f9cab;
+  /* Pin colours by accessibility level, as PopTracker draws them. */
+  --pin-normal: #22d44a;
+  --pin-none: #e33a3a;
+  --pin-partial: #f2c230;
+  --pin-inspect: #3b82f6;
+  --pin-sequence: #f08a24;
   --pin-cleared: #3a4048;
 
   color-scheme: dark;

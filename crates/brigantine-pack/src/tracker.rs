@@ -65,6 +65,53 @@ impl TrackerState {
         }
     }
 
+    /// Adds initial state for items and sections loaded since the last call
+    /// (pack scripts can load data at any time).
+    pub fn grow(&mut self, pack: &Pack) {
+        for def in &pack.items[self.items.len().min(pack.items.len())..] {
+            self.items.push(initial(def));
+        }
+        for def in &pack.locations.sections[self.sections.len().min(pack.locations.sections.len())..] {
+            self.sections.push(def.item_count);
+        }
+    }
+
+    /// `item.Active = v` from Lua. Returns whether anything changed.
+    pub fn set_active(&mut self, pack: &Pack, i: usize, on: bool) -> bool {
+        let def = &pack.items[i];
+        let st = &mut self.items[i];
+        let before = *st;
+        match def.kind {
+            ItemKind::Progressive if !def.allow_disabled => {}
+            ItemKind::Static | ItemKind::CompositeToggle | ItemKind::Unknown | ItemKind::Consumable => {}
+            _ => st.active = on,
+        }
+        *st != before
+    }
+
+    /// `item.CurrentStage = n` from Lua.
+    pub fn set_stage(&mut self, pack: &Pack, i: usize, n: i64) -> bool {
+        let def = &pack.items[i];
+        let st = &mut self.items[i];
+        let before = *st;
+        if matches!(def.kind, ItemKind::Progressive | ItemKind::ProgressiveToggle) && !def.stages.is_empty() {
+            st.stage = n.clamp(0, def.stages.len() as i64 - 1);
+        }
+        *st != before
+    }
+
+    /// `item.AcquiredCount = n` from Lua.
+    pub fn set_count(&mut self, pack: &Pack, i: usize, n: i64) -> bool {
+        let def = &pack.items[i];
+        let st = &mut self.items[i];
+        let before = *st;
+        if def.kind == ItemKind::Consumable {
+            st.count = clamp_count(def, n);
+            st.active = st.count > 0;
+        }
+        *st != before
+    }
+
     pub fn saved(&self, pack: &Pack) -> SavedState {
         let mut out = SavedState::default();
         for (def, st) in pack.items.iter().zip(&self.items) {
@@ -239,7 +286,7 @@ impl TrackerState {
     }
 }
 
-fn initial(def: &ItemDef) -> ItemState {
+pub(crate) fn initial(def: &ItemDef) -> ItemState {
     let n = def.stages.len() as i64;
     match def.kind {
         ItemKind::Static => ItemState { active: true, ..Default::default() },

@@ -318,8 +318,10 @@ pub struct Pin {
     pub size: Option<f64>,
     pub border_thickness: Option<f64>,
     pub shape: Option<String>,
-    /// The sections shown when the pin is opened, with refs resolved to the
-    /// section that holds the state.
+    /// The location's own sections, those whose refs resolve.
+    pub own: Vec<usize>,
+    /// The same sections with refs resolved to the section that holds the
+    /// state.
     pub sections: Vec<usize>,
 }
 
@@ -327,6 +329,9 @@ pub struct Pin {
 pub struct Locations {
     pub locations: Vec<LocationDef>,
     pub sections: Vec<SectionDef>,
+    /// Path suffix → indexes, for `@Location/Section` lookups.
+    location_index: HashMap<String, Vec<usize>>,
+    section_index: HashMap<String, Vec<usize>>,
 }
 
 impl Locations {
@@ -459,8 +464,11 @@ impl Locations {
             }
         }
 
+        self.location_index = suffix_index(self.locations.iter().map(|l| l.id.as_str()));
+        self.section_index = suffix_index(self.sections.iter().map(|s| s.id.as_str()));
+
         // Refs, following chains of refs to the section holding the state.
-        let lookup = suffix_index(self.sections.iter().map(|s| s.id.as_str()));
+        let lookup = &self.section_index;
         let direct: Vec<Option<usize>> = self
             .sections
             .iter()
@@ -522,6 +530,30 @@ impl Locations {
         }
     }
 
+    /// A section by full id or a `/`-boundary suffix of it (a leading `@`
+    /// is ignored).
+    pub fn find_section(&self, path: &str) -> Option<usize> {
+        self.section_index.get(path.trim_start_matches('@')).and_then(|v| v.first().copied())
+    }
+
+    pub fn find_location(&self, path: &str) -> Option<usize> {
+        self.location_index.get(path.trim_start_matches('@')).and_then(|v| v.first().copied())
+    }
+
+    /// The location and its ancestors, nearest first.
+    pub fn chain(&self, location: usize) -> Vec<usize> {
+        let mut out = vec![location];
+        let mut p = self.locations[location].parent;
+        while let Some(x) = p {
+            if out.contains(&x) || out.len() > 256 {
+                break;
+            }
+            out.push(x);
+            p = self.locations[x].parent;
+        }
+        out
+    }
+
     /// The section that holds `section`'s state (itself unless it is a ref).
     pub fn target(&self, section: usize) -> Option<usize> {
         let s = &self.sections[section];
@@ -534,7 +566,8 @@ impl Locations {
             if l.map_locations.is_empty() {
                 continue;
             }
-            let sections: Vec<usize> = l.sections.iter().filter_map(|&s| self.target(s)).collect();
+            let (own, sections): (Vec<usize>, Vec<usize>) =
+                l.sections.iter().filter_map(|&s| self.target(s).map(|t| (s, t))).unzip();
             for m in &l.map_locations {
                 out.push(Pin {
                     location: li,
@@ -544,6 +577,7 @@ impl Locations {
                     size: m.size,
                     border_thickness: m.border_thickness,
                     shape: m.shape.clone(),
+                    own: own.clone(),
                     sections: sections.clone(),
                 });
             }

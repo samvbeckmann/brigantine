@@ -62,6 +62,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("pack", pack::protocol)
         .setup(move |app| {
             ap::start_pump(app.handle().clone(), &app.state::<AppState>());
+            pack::start_host(app.handle().clone(), &app.state::<AppState>());
             if let Some(window) = app.get_webview_window("main") {
                 window.set_title(&title)?;
             }
@@ -90,6 +91,9 @@ pub fn run() {
             pack::pack_click_item,
             pack::pack_set_section,
             pack::pack_toggle_hosted,
+            pack::pack_click_lua_item,
+            pack::pack_bind,
+            pack::pack_log,
             pack::pack_reset,
         ])
         .run(tauri::generate_context!())
