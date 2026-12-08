@@ -154,6 +154,9 @@ export interface PackView {
 /** PopTracker's accessibility levels. */
 export const Level = { None: 0, Partial: 1, Inspect: 3, SequenceBreak: 5, Normal: 6, Cleared: 7 } as const;
 
+/** PopTracker's section highlight, set by pack scripts from AP hint status. */
+export const Highlight = { Avoid: -1, None: 0, NoPriority: 1, Unspecified: 2, Priority: 3 } as const;
+
 export interface Levels {
   /** Per section: how reachable it is, not counting whether it is done. */
   sections: number[];

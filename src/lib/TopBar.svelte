@@ -153,6 +153,10 @@
             <input type="checkbox" checked={pack.showCounts} onchange={(e) => pack.setShowCounts((e.target as HTMLInputElement).checked)} />
             Check counts on pins
           </label>
+          <label class="toggle" title="Draw pins with mixed checks as coloured triangles, like PopTracker (off: one blended colour)">
+            <input type="checkbox" checked={pack.splitPins} onchange={(e) => pack.setSplitPins((e.target as HTMLInputElement).checked)} />
+            Split pin colours
+          </label>
           <button role="menuitem" onclick={() => { onpack(null); openMenu = null; }}>Close pack</button>
         {/if}
       </div>

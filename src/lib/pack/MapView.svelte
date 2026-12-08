@@ -8,7 +8,7 @@
   import { packClient } from "./client";
   import { ap } from "../ap/store.svelte";
   import { apClient } from "../ap/client";
-  import { Level, type Pin, type SectionLocations } from "./types";
+  import { Highlight, Level, type Pin, type SectionLocations } from "./types";
   import { ut } from "../ut/store.svelte";
   import Explain from "../ut/Explain.svelte";
 
@@ -196,6 +196,38 @@
     }
   }
 
+  // PopTracker's default map colours (src/ui/mapwidget.cpp), indexed by the
+  // pin state mask from pack.pinState: 1 reachable, 2 unreachable,
+  // 4 glitched, 8 inspectable.
+  const STATE_COLORS = [
+    "#3f3f3f", "#20ff20", "#cf1010", "#ff9f20", "#ffff20", "#aff920", "#ef5500", "#ff9f20",
+    "#3040ff", "#20ffff", "#c010ff", "#ff9f20", "#20d0d0", "#ff9f20", "#20d0d0", "#ff9f20",
+  ];
+  // Split squares: which state colour each triangle takes (top, left,
+  // bottom, right), as PopTracker's triangleValues.
+  const TRIANGLES: [number, number, number, number][] = [
+    [0, 0, 0, 0], [1, 1, 1, 1], [2, 2, 2, 2], [2, 2, 1, 1],
+    [4, 4, 4, 4], [4, 4, 1, 1], [2, 2, 4, 4], [4, 2, 1, 1],
+    [8, 8, 8, 8], [8, 8, 1, 1], [2, 2, 8, 8], [8, 2, 1, 1],
+    [4, 4, 8, 8], [4, 8, 1, 1], [4, 2, 8, 8], [4, 2, 1, 8],
+  ];
+
+  /** The pin's fill: one colour, or four triangles when split. */
+  function pinFill(state: number): string {
+    if (!pack.splitPins) return STATE_COLORS[state] ?? "#000";
+    const [t, l, b, r] = TRIANGLES[state].map((v) => STATE_COLORS[v]);
+    if (t === l && l === b && b === r) return t;
+    return `conic-gradient(from -45deg, ${t} 0 25%, ${r} 0 50%, ${b} 0 75%, ${l} 0)`;
+  }
+
+  // PopTracker's hint glow colours (MapWidget::HighlightColors).
+  const HIGHLIGHT: Record<number, { color: string; label: string }> = {
+    [Highlight.Avoid]: { color: "rgba(255, 0, 0, 0.8)", label: "Hinted: avoid" },
+    [Highlight.NoPriority]: { color: "rgba(106, 127, 248, 0.8)", label: "Hinted: no priority" },
+    [Highlight.Unspecified]: { color: "rgba(255, 255, 255, 0.73)", label: "Hinted" },
+    [Highlight.Priority]: { color: "rgba(255, 215, 0, 0.8)", label: "Hinted: priority" },
+  };
+
   function keydown(e: KeyboardEvent) {
     if (e.key === "Escape") popup = null;
   }
@@ -235,17 +267,20 @@
             {@const p = ip.pin}
             {@const g = pinBox(p)}
             <button
-              class="pin shape-{shapeOf(p)} {levelClass(pack.pinLevel(ip.index))}"
+              class="pin shape-{shapeOf(p)}"
               class:selected={popup?.index === ip.index}
               style:left="{p.x - g.outer / 2}px"
               style:top="{p.y - g.outer / 2}px"
               style:width="{g.outer}px"
               style:height="{g.outer}px"
               style:--border="{g.border}px"
+              style:--fill={pinFill(pack.pinState(p))}
+              style:--glow={HIGHLIGHT[pack.pinHighlight(p)]?.color ?? null}
+              class:glow={!!HIGHLIGHT[pack.pinHighlight(p)]}
               title="{pack.view?.locations[p.location].name} ({pack.pinRemaining(p)} left)"
               aria-label={pack.view?.locations[p.location].name}
               onclick={() => (popup = popup?.index === ip.index ? null : ip)}
-            ><span class="fill"></span></button>
+            ><span class="shape"><span class="fill"></span></span></button>
           {/each}
         {/if}
       </div>
@@ -254,13 +289,11 @@
         <div class="overlay" aria-hidden="true">
           {#each pins as ip (ip.index)}
             {@const p = ip.pin}
-            {@const hinted = pack.pinHinted(p)}
             {@const n = pack.showCounts ? pack.pinRemaining(p) : 0}
-            {#if hinted || n > 1}
+            {#if n > 1}
               {@const g = pinBox(p)}
               <div class="badges" style:left="{tx + (p.x + g.outer / 2) * k}px" style:top="{ty + (p.y - g.outer / 2) * k}px">
-                {#if hinted}<span class="star">★</span>{/if}
-                {#if n > 1}<span class="count">{n}</span>{/if}
+                <span class="count">{n}</span>
               </div>
             {/if}
           {/each}
@@ -284,12 +317,15 @@
             {#if shownName}
               <div class="sname">
                 <span class="dot"></span>{shownName}
-                {#if (pack.highlights[s] ?? 0) > 0}<span class="hint" title="Hinted">★</span>{/if}
+                {#if HIGHLIGHT[pack.highlights[s] ?? 0]}
+                  {@const hl = HIGHLIGHT[pack.highlights[s]]}
+                  <span class="hint" style:color={hl.color} title={hl.label}>★</span>
+                {/if}
               </div>
             {/if}
             {#if hintSlot && !pack.sectionDone(s)}
               {#each unchecked(s) as l (l.id)}
-                {@const hinted = (pack.highlights[s] ?? 0) > 0}
+                {@const hinted = (pack.highlights[s] ?? 0) !== Highlight.None}
                 {@const many = unchecked(s).length > 1}
                 <div class="asks">
                 {#if many}<span class="lname">{l.name}</span>{/if}
@@ -393,10 +429,6 @@
     line-height: 1;
     font-weight: 700;
   }
-  .badges .star {
-    color: var(--pin-partial);
-    text-shadow: 0 0 2px #000, 0 0 2px #000;
-  }
   .badges .count {
     color: #fff;
     background: rgba(0, 0, 0, 0.75);
@@ -416,56 +448,67 @@
   .pixelated > img {
     image-rendering: pixelated;
   }
+  /* Pins: the button stays unclipped so the hint glow can show around
+     the shape; .shape draws the border, .fill the state colours. */
   .pin {
     position: absolute;
     padding: 0;
     border: none;
+    background: none;
     cursor: pointer;
+    --pin-border: #000;
+  }
+  .pin.glow {
+    filter: drop-shadow(0 0 calc(var(--border) * 3) var(--glow)) drop-shadow(0 0 calc(var(--border) * 2) var(--glow))
+      drop-shadow(0 0 var(--border) var(--glow));
+  }
+  .pin .shape {
+    position: absolute;
+    inset: 0;
     background: var(--pin-border);
   }
   .pin .fill {
     position: absolute;
     inset: var(--border);
-    background: var(--pin-color);
-  }
-  .lvl-normal {
-    --pin-color: var(--pin-normal);
-  }
-  .lvl-none {
-    --pin-color: var(--pin-none);
-  }
-  .lvl-partial {
-    --pin-color: var(--pin-partial);
-  }
-  .lvl-inspect {
-    --pin-color: var(--pin-inspect);
-  }
-  .lvl-sequence {
-    --pin-color: var(--pin-sequence);
-  }
-  .lvl-cleared {
-    --pin-color: var(--pin-cleared);
+    background: var(--fill);
   }
   .pin:hover,
   .pin.selected {
     --pin-border: #fff;
     z-index: 1;
   }
-  .shape-diamond,
+  .shape-diamond .shape,
   .shape-diamond .fill {
     clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
   }
-  .shape-trapezoid,
+  .shape-trapezoid .shape,
   .shape-trapezoid .fill {
     clip-path: polygon(25% 0, 75% 0, 100% 100%, 0 100%);
   }
-  .shape-triangle,
+  .shape-triangle .shape,
   .shape-triangle .fill {
     clip-path: polygon(50% 0, 100% 100%, 0 100%);
   }
-  .shape-concave_kite,
+  .shape-concave_kite .shape,
   .shape-concave_kite .fill {
     clip-path: polygon(50% 0, 100% 100%, 50% 70%, 0 100%);
+  }
+  /* Section dots in the popup, in the same colours as PopTracker's map. */
+  .lvl-normal {
+    --pin-color: #20ff20;
+  }
+  .lvl-none {
+    --pin-color: #cf1010;
+  }
+  .lvl-partial,
+  .lvl-sequence {
+    --pin-color: #ffff20;
+  }
+  .lvl-inspect {
+    --pin-color: #3040ff;
+  }
+  .lvl-cleared {
+    --pin-color: #3f3f3f;
   }
   .empty {
     position: absolute;
@@ -517,14 +560,14 @@
     background: var(--pin-color);
   }
   .hint {
-    color: var(--pin-partial);
+    text-shadow: 0 0 2px #000;
   }
   .section.done .sname {
     color: var(--text-dim);
     text-decoration: line-through;
   }
   .section.done .dot {
-    background: var(--pin-cleared);
+    background: #3f3f3f;
   }
   .chests {
     display: flex;

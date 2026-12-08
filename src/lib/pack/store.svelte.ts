@@ -2,10 +2,9 @@
 
 import type { PackChoice } from "../backend";
 import { packClient } from "./client";
-import { Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin } from "./types";
+import { Highlight, Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin } from "./types";
 
 /** How a pin looks without logic: done, partly done or not started. */
-export type PinStatus = "open" | "partial" | "cleared";
 
 export interface IndexedPin {
   pin: Pin;
@@ -36,6 +35,9 @@ class PackStore {
   autoTab = $state(localStorage.getItem("brigantine.autoTab") !== "false");
   /** Whether pins show how many checks are left on them. */
   showCounts = $state(localStorage.getItem("brigantine.pinCounts") === "true");
+  /** Whether mixed pins are drawn as four triangles, like PopTracker's
+   *  default, instead of one blended colour. */
+  splitPins = $state(localStorage.getItem("brigantine.splitPins") !== "false");
   loading = $state(false);
   error: string | null = $state(null);
   private listening = false;
@@ -180,6 +182,11 @@ class PackStore {
     localStorage.setItem("brigantine.pinCounts", String(on));
   }
 
+  setSplitPins(on: boolean) {
+    this.splitPins = on;
+    localStorage.setItem("brigantine.splitPins", String(on));
+  }
+
   setAutoTab(on: boolean) {
     this.autoTab = on;
     localStorage.setItem("brigantine.autoTab", String(on));
@@ -187,11 +194,6 @@ class PackStore {
 
   setLogic(source: LogicSource) {
     return this.act(() => packClient.setLogic(source));
-  }
-
-  /** A pin's colour level; Cleared when nothing is left. */
-  pinLevel(index: number): number {
-    return this.levels.pins[index] ?? Level.Normal;
   }
 
   pinVisible(index: number): boolean {
@@ -218,27 +220,49 @@ class PackStore {
     return (this.sections[i] ?? 0) === 0;
   }
 
-  pinStatus(pin: Pin): PinStatus {
-    if (pin.sections.length === 0) return "cleared";
-    let done = 0;
-    let partial = false;
-    for (const s of pin.sections) {
-      if (this.sectionDone(s)) done++;
-      else {
-        const def = this.view!.sections[s];
-        if (def.item_count > 1 && this.sections[s] < def.item_count) partial = true;
+  /** A pin's PopTracker state mask: 1 reachable, 2 unreachable, 4
+   *  glitched (sequence break or partly reachable), 8 inspectable; 0 when
+   *  everything is done. Same rules as PopTracker's
+   *  TrackerView::CalculateLocationState. */
+  pinState(pin: Pin): number {
+    let mask = 0;
+    for (const { own, target } of this.pinSections(pin)) {
+      if (!(this.levels.section_visible[own] ?? true)) continue;
+      const def = this.view!.sections[target];
+      if (def.item_count === 0 && def.hosted_item.length === 0) continue;
+      if (this.sectionDone(target)) continue;
+      switch (this.levels.sections[own] ?? Level.Normal) {
+        case Level.Normal:
+          mask |= 1;
+          break;
+        case Level.None:
+          mask |= 2;
+          break;
+        case Level.Inspect:
+          mask |= 8;
+          break;
+        default:
+          mask |= 4;
       }
     }
-    if (done === pin.sections.length) return "cleared";
-    return done > 0 || partial ? "partial" : "open";
+    return mask;
+  }
+
+  /** A pin's hint highlight: the highest of its open sections (PopTracker's
+   *  CalculateLocationHighlight), so Avoid shows only when every hinted
+   *  open section is Avoid. */
+  pinHighlight(pin: Pin): number {
+    let h: number | null = null;
+    for (const { own, target } of this.pinSections(pin)) {
+      if (!(this.levels.section_visible[own] ?? true)) continue;
+      if (this.sectionDone(target)) continue;
+      const v = this.highlights[target] ?? Highlight.None;
+      if (h === null || v > h) h = v;
+    }
+    return h ?? Highlight.None;
   }
 
   /** Checks left under a pin. */
-  /** Whether a section of the pin that is not done yet has been hinted. */
-  pinHinted(pin: Pin): boolean {
-    return pin.sections.some((s) => (this.highlights[s] ?? 0) > 0 && !this.sectionDone(s));
-  }
-
   pinRemaining(pin: Pin): number {
     let n = 0;
     for (const s of pin.sections) {

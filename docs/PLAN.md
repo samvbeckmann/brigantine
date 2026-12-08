@@ -63,7 +63,7 @@ A dockable, tabbed workspace like Axolotl's, where panels can be dragged, split 
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Pin colours** follow PopTracker's convention: green means in logic, yellow means partly in logic, red means not in logic, blue means checkable but not collectible, orange means a sequence break or glitch, grey means done. A badge shows remaining checks, and a marker shows hinted locations.
+**Pin colours** match PopTracker's defaults and rules (TrackerView::CalculateLocationState): each open section adds green (in logic), red (not in logic), yellow (sequence break or other partial level) or blue (inspectable) to the pin. By default a mixed pin is split into four coloured triangles, as in PopTracker; with "Split pin colours" off it takes PopTracker's blended colour (orange for some in logic, some not). Grey means done. A badge can show remaining checks. A hinted location glows behind its pin in the hint status colour (gold priority, white unspecified, slate blue no priority, red avoid), taking the highest status of its open sections.
 
 **Panels:**
 | Panel | Source | Notes |
@@ -225,3 +225,4 @@ Notes from milestone 6 (so far):
 ## Changes from walkthrough feedback (2026-12-08)
 
 - Manual marking removed. Brigantine always has an AP connection, so pack items, sections and pins are display-only and change only from the connected slot. Pack clicks, "Mark all checked", "Clear manual marks" and the saved per-pack marks file are gone. The pack's own clickable settings items (such as Clair Obscur's auto-tab toggle) stay at their defaults; Brigantine's "Follow the game" toggle covers auto-tab.
+- Pin colours fixed to match PopTracker: partial and sequence break were swapped. Pins can split into triangles (on by default), and hints glow in their status colour instead of a ★ badge on the map.
