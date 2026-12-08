@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The item half of the pack's layout. Click to collect, right-click to undo.
+  // The item half of the pack's layout. Filled in from the AP connection.
   import LayoutNode from "../pack/LayoutNode.svelte";
   import { pack } from "../pack/store.svelte";
   import PackEmpty from "./PackEmpty.svelte";

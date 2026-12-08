@@ -69,7 +69,7 @@ A dockable, tabbed workspace like Axolotl's, where panels can be dragged, split 
 | Panel | Source | Notes |
 |---|---|---|
 | Map | Pack `maps.json`/`locations.json` | Pan, zoom and fit; auto-switch tab via a pack's or UT's data-storage key; player-position icon |
-| Item grid | Pack `layouts.json` + `items.json` | Read-only when autotracked; manual toggle if you want it |
+| Item grid | Pack `layouts.json` + `items.json` | Read-only: filled from the AP connection |
 | Logic list | UT or pack logic | Grouped by region, filterable; categories are in logic, sequence break, hinted, excluded, out of logic |
 | Chat / Full Feed / Personal Feed | AP `PrintJSON` | Like Axolotl: identity selector, colouring, filters, copy |
 | Hints | Data storage hints | Sortable; set hint status; "hint for this location" from the map's context menu |
@@ -129,7 +129,7 @@ Logic updates are debounced: they run off the UI thread, and a burst of items, s
 - Later: browse and update packs from PopTracker's pack-list JSON (the format the PopTracker pack manager uses).
 
 ### Persistence
-`%APPDATA%\Brigantine\profiles\<name>\` holds config.toml, layout, saved connections (passwords in Windows Credential Manager via the `keyring` crate), manual marks and name-mapping overrides. Caches (DataPackages, packs, images) go in `%LOCALAPPDATA%\Brigantine\cache\`.
+`%APPDATA%\Brigantine\profiles\<name>\` holds config.toml, layout, saved connections (passwords in Windows Credential Manager via the `keyring` crate) and name-mapping overrides. Caches (DataPackages, packs, images) go in `%LOCALAPPDATA%\Brigantine\cache\`.
 
 ### Testing
 - A protocol replay harness: record a real session's websocket traffic, then replay it into `session` and `logic`.
@@ -163,7 +163,7 @@ Known gaps after milestone 1:
 Notes from milestone 2:
 - Packs are found in `%USERPROFILE%\PopTracker\packs`, `Documents\PopTracker\packs` and `%APPDATA%\Brigantine\packs`, as zips or folders. Variant folders override root files.
 - Until the Lua runtime exists, the data files a pack loads are found by following literal `Tracker:Add*`, `ScriptHost:LoadScript` and `require` calls from `scripts/init.lua` (`crates/brigantine-pack/src/scan.rs`). Computed paths are reported as load warnings. Milestone 3 replaces this with real execution.
-- Manual marks are saved per profile and pack in `profiles/<name>/packs/<uid>.json`.
+- Manual marks were saved per profile and pack; removed after milestone 5 (see below).
 - Checked against Clair Obscur 0.5.0 and TTYD 1.1.4. Their remaining load warnings are typos inside the packs (refs to misspelled locations, five missing map images in Clair Obscur).
 
 Notes from milestone 3:
@@ -221,3 +221,7 @@ Notes from milestone 6 (so far):
    - A **TTYD pack** (`TTYD-poptracker.zip`) is also installed, and PopTracker 0.36.0 is at `Desktop\poptracker` for side-by-side comparison of pin colours.
 5. **Platforms:** Windows only, or keep Linux/macOS possible? Tauri and egui both allow it cheaply.
 6. **Repo:** should I create it on your GitHub? I'd need `gh` installed and authenticated, or you create the empty repo.
+
+## Changes from walkthrough feedback (2026-12-08)
+
+- Manual marking removed. Brigantine always has an AP connection, so pack items, sections and pins are display-only and change only from the connected slot. Pack clicks, "Mark all checked", "Clear manual marks" and the saved per-pack marks file are gone. The pack's own clickable settings items (such as Clair Obscur's auto-tab toggle) stay at their defaults; Brigantine's "Follow the game" toggle covers auto-tab.

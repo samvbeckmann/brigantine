@@ -41,11 +41,6 @@
     if (openMenu === "pack") pack.refreshLibrary();
   }
 
-  function resetMarks() {
-    openMenu = null;
-    if (confirm("Clear every item and location you marked by hand for this pack in this profile?")) pack.resetMarks();
-  }
-
   function create(e: Event) {
     e.preventDefault();
     const name = newName.trim();
@@ -125,7 +120,7 @@
             {#if pack.bound !== null}
               Tracking {ap.slots.find((s) => s.id === pack.bound)?.name ?? `slot #${pack.bound}`}
             {:else}
-              Not tracking a slot: marks are manual
+              Not tracking a slot yet: connect to Archipelago to fill the tracker
             {/if}
           </p>
           <label class="tracking">
@@ -158,7 +153,6 @@
             <input type="checkbox" checked={pack.showCounts} onchange={(e) => pack.setShowCounts((e.target as HTMLInputElement).checked)} />
             Check counts on pins
           </label>
-          <button role="menuitem" onclick={resetMarks}>Clear manual marks</button>
           <button role="menuitem" onclick={() => { onpack(null); openMenu = null; }}>Close pack</button>
         {/if}
       </div>

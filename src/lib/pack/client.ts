@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { DynState, Library, LogicSource, MouseButton, PackView, SectionLocations } from "./types";
+import type { DynState, Library, LogicSource, PackView, SectionLocations } from "./types";
 
 export interface UiHint {
   name: string;
@@ -17,11 +17,6 @@ export interface PackClient {
   open(path: string, variant: string): Promise<PackView>;
   current(): Promise<PackView | null>;
   close(): Promise<void>;
-  clickItem(index: number, button: MouseButton): Promise<void>;
-  clickLuaItem(index: number, button: MouseButton): Promise<void>;
-  setSection(index: number, available: number): Promise<void>;
-  toggleHosted(index: number): Promise<void>;
-  reset(): Promise<void>;
   /** Picks the Archipelago slot to track; null follows the pack's game. */
   bind(slot: number | null): Promise<void>;
   /** Picks where pin colours come from. */
@@ -45,11 +40,6 @@ const tauriClient: PackClient = {
   open: (path, variant) => invoke("pack_open", { path, variant }),
   current: () => invoke("pack_current"),
   close: () => invoke("pack_close"),
-  clickItem: (index, button) => invoke("pack_click_item", { index, button }),
-  clickLuaItem: (index, button) => invoke("pack_click_lua_item", { index, button }),
-  setSection: (index, available) => invoke("pack_set_section", { index, available }),
-  toggleHosted: (index) => invoke("pack_toggle_hosted", { index }),
-  reset: () => invoke("pack_reset"),
   bind: (slot) => invoke("pack_bind", { slot }),
   setLogic: (source) => invoke("pack_set_logic", { source }),
   log: () => invoke("pack_log"),
@@ -65,11 +55,6 @@ const browserClient: PackClient = {
   open: unsupported,
   current: async () => null,
   close: async () => {},
-  clickItem: unsupported,
-  clickLuaItem: unsupported,
-  setSection: unsupported,
-  toggleHosted: unsupported,
-  reset: unsupported,
   bind: unsupported,
   setLogic: unsupported,
   log: async () => [],

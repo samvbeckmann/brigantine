@@ -205,8 +205,6 @@ export interface LogicInfo {
   mapped_locations: number;
 }
 
-export type MouseButton = "left" | "right";
-
 /** An Archipelago location behind a pack section. */
 export interface SectionLocation {
   id: number;

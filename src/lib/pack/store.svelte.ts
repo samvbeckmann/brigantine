@@ -2,7 +2,7 @@
 
 import type { PackChoice } from "../backend";
 import { packClient } from "./client";
-import { Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type MouseButton, type PackView, type Pin } from "./types";
+import { Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin } from "./types";
 
 /** How a pin looks without logic: done, partly done or not started. */
 export type PinStatus = "open" | "partial" | "cleared";
@@ -171,14 +171,6 @@ class PackStore {
     }
   }
 
-  clickItem(index: number, button: MouseButton) {
-    return this.act(() => packClient.clickItem(index, button));
-  }
-
-  clickLuaItem(index: number, button: MouseButton) {
-    return this.act(() => packClient.clickLuaItem(index, button));
-  }
-
   bind(slot: number | null) {
     return this.act(() => packClient.bind(slot));
   }
@@ -195,18 +187,6 @@ class PackStore {
 
   setLogic(source: LogicSource) {
     return this.act(() => packClient.setLogic(source));
-  }
-
-  setSection(index: number, available: number) {
-    return this.act(() => packClient.setSection(index, available));
-  }
-
-  toggleHosted(index: number) {
-    return this.act(() => packClient.toggleHosted(index));
-  }
-
-  resetMarks() {
-    return this.act(() => packClient.reset());
   }
 
   /** A pin's colour level; Cleared when nothing is left. */
@@ -266,21 +246,6 @@ class PackStore {
       n += def.item_count === 0 ? (this.sectionDone(s) ? 0 : 1) : this.sections[s];
     }
     return n;
-  }
-
-  /** Marks every section of a pin done, or undoes all of them when it
-   *  already is. */
-  async togglePin(pin: Pin) {
-    const clear = this.pinStatus(pin) !== "cleared";
-    for (const s of pin.sections) {
-      const def = this.view!.sections[s];
-      if (def.item_count === 0) {
-        if (this.sectionDone(s) === clear) continue;
-        await this.toggleHosted(s);
-      } else {
-        await this.setSection(s, clear ? 0 : def.item_count);
-      }
-    }
   }
 }
 

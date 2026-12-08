@@ -1,5 +1,6 @@
 <script lang="ts">
-  // One pack item: left click and right click change it, like PopTracker.
+  // One pack item, shown as the AP connection has set it. Items are not
+  // clickable: everything they show comes from the multiworld.
   // Codes no JSON item provides may belong to an item made by pack Lua.
   import { pack } from "./store.svelte";
   import { applyMods, itemLook, type ItemLook } from "./images";
@@ -26,45 +27,31 @@
     }
     return null;
   });
-
-  function click(e: MouseEvent, button: "left" | "right") {
-    e.preventDefault();
-    if (index !== undefined) pack.clickItem(index, button);
-    else if (luaIndex !== undefined) pack.clickLuaItem(luaIndex, button);
-  }
 </script>
 
 {#if look}
-  <button
+  <span
     class="item"
+    role="img"
     style:width="{width}px"
     style:height="{height}px"
     title={look.title}
     aria-label={look.title}
-    onclick={(e) => click(e, "left")}
-    oncontextmenu={(e) => click(e, "right")}
   >
     {#each look.layers as layer, i (i)}
       <img src={layer.src} alt="" style:filter={layer.filter || null} draggable="false" />
     {/each}
     {#if look.badge}<span class="badge">{look.badge}</span>{/if}
-  </button>
+  </span>
 {:else}
-  <span class="item missing" style:width="{width}px" style:height="{height}px"></span>
+  <span class="item" style:width="{width}px" style:height="{height}px"></span>
 {/if}
 
 <style>
   .item {
     position: relative;
     display: inline-block;
-    padding: 0;
-    border: none;
-    background: none;
-    cursor: pointer;
     flex: none;
-  }
-  .item:hover {
-    outline: 1px solid var(--accent);
   }
   img {
     position: absolute;
@@ -86,9 +73,5 @@
     color: #fff;
     background: rgba(0, 0, 0, 0.7);
     border-radius: 2px;
-  }
-  /* Unknown codes are left blank: packs use them as spacers. */
-  .missing {
-    cursor: default;
   }
 </style>

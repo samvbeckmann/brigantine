@@ -95,10 +95,6 @@ pub fn run() {
             pack::pack_open,
             pack::pack_current,
             pack::pack_close,
-            pack::pack_click_item,
-            pack::pack_set_section,
-            pack::pack_toggle_hosted,
-            pack::pack_click_lua_item,
             pack::pack_bind,
             pack::pack_log,
             pack::pack_set_logic,
@@ -110,7 +106,6 @@ pub fn run() {
             ut::ut_start,
             ut::ut_stop,
             ut::ut_refresh,
-            pack::pack_reset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,8 +1,8 @@
 <script lang="ts">
   // A pack map with its pins, coloured by the pack's logic like PopTracker.
   // Wheel zooms around the cursor, dragging pans, double-click refits.
-  // Clicking a pin opens its sections; right-clicking marks the whole pin
-  // done (or not done again).
+  // Clicking a pin opens its sections. What is checked comes from the AP
+  // connection only; nothing here marks locations by hand.
   import ItemIcon from "./ItemIcon.svelte";
   import { pack, type IndexedPin } from "./store.svelte";
   import { packClient } from "./client";
@@ -178,14 +178,6 @@
     }
   }
 
-  function chest(section: number, opened: boolean, e: MouseEvent) {
-    e.preventDefault();
-    const def = pack.view!.sections[section];
-    const left = pack.sections[section];
-    if (def.clear_as_group) pack.setSection(section, opened ? def.item_count : 0);
-    else pack.setSection(section, opened ? left + 1 : left - 1);
-  }
-
   /** CSS class for an accessibility level. */
   function levelClass(l: number): string {
     switch (l) {
@@ -253,7 +245,6 @@
               title="{pack.view?.locations[p.location].name} ({pack.pinRemaining(p)} left)"
               aria-label={pack.view?.locations[p.location].name}
               onclick={() => (popup = popup?.index === ip.index ? null : ip)}
-              oncontextmenu={(e) => { e.preventDefault(); pack.togglePin(p); }}
             ><span class="fill"></span></button>
           {/each}
         {/if}
@@ -333,24 +324,15 @@
                 {#each Array(def.item_count) as _, c (c)}
                   {@const opened = c >= left}
                   {@const img = pack.url(opened ? def.chest_opened_img : def.chest_unopened_img)}
-                  <button
-                    class="chest"
-                    class:opened
-                    title={opened ? "Checked (click to undo)" : "Not checked (click to check)"}
-                    onclick={(e) => chest(s, opened, e)}
-                    oncontextmenu={(e) => { e.preventDefault(); if (left < def.item_count) pack.setSection(s, left + 1); }}
-                  >
+                  <span class="chest" class:opened title={opened ? "Checked" : "Not checked"}>
                     {#if img}<img src={img} alt="" />{:else}<span class="glyph">{opened ? "✓" : "■"}</span>{/if}
-                  </button>
+                  </span>
                 {/each}
               {/if}
             </div>
           </div>
         {/each}
         {#if hintNote}<p class="note">{hintNote}</p>{/if}
-        <button class="all" onclick={() => pack.togglePin(popup!.pin)}>
-          {pack.pinStatus(popup.pin) === "cleared" ? "Mark all unchecked" : "Mark all checked"}
-        </button>
       </div>
     {/if}
   </div>
@@ -551,13 +533,15 @@
     margin-top: 2px;
   }
   .chest {
+    display: inline-block;
+    box-sizing: border-box;
     width: 24px;
     height: 24px;
-    padding: 0;
+    text-align: center;
+    line-height: 22px;
     border: 1px solid var(--border);
     border-radius: 3px;
     background: var(--bg-bar);
-    cursor: pointer;
   }
   .chest img {
     width: 100%;
@@ -605,15 +589,5 @@
     margin: 0.4rem 0 0;
     font-size: 0.75rem;
     color: var(--text-dim);
-  }
-  .all {
-    margin-top: 0.4rem;
-    width: 100%;
-    font: inherit;
-    color: var(--text);
-    background: var(--bg-bar);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    cursor: pointer;
   }
 </style>

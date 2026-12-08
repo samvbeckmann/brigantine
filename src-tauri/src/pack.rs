@@ -16,10 +16,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
 
 use brigantine_ap::{SlotId, TrackerEvent, protocol::ClientMessage};
-use brigantine_core::fsutil;
 use brigantine_pack::{
-    ApInfo, ApPlayer, Button, ItemDef, Library, LocationDef, MapDef, Outgoing, PackFiles, PackInfo, Pin, Runtime,
-    SavedState, SectionDef, library,
+    ApInfo, ApPlayer, ItemDef, Library, LocationDef, MapDef, Outgoing, PackFiles, PackInfo, Pin, Runtime,
+    SectionDef, library,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -88,7 +87,7 @@ impl PackManager {
                 }
             }
             if h.loaded.as_ref().is_some_and(|l| l.bound == Some(slot)) {
-                h.after_change(false);
+                h.after_change();
             }
         }));
     }
@@ -100,7 +99,7 @@ impl PackManager {
                 for e in events {
                     h.on_event(e);
                 }
-                h.after_change(false);
+                h.after_change();
             }));
         }
     }
@@ -127,8 +126,6 @@ pub fn start_host(app: AppHandle, state: &AppState) {
 struct Loaded {
     rt: Runtime,
     generation: u32,
-    /// Where this profile keeps the manual state for this pack.
-    save_path: PathBuf,
     /// The slot the user picked to track, or `None` to follow the first
     /// slot playing the pack's game.
     choice: Option<SlotId>,
@@ -224,18 +221,6 @@ impl Loaded {
         });
         d
     }
-
-    fn save(&self) {
-        let saved = self.rt.saved();
-        match serde_json::to_vec_pretty(&saved) {
-            Ok(bytes) => {
-                if let Err(e) = fsutil::write_atomic(&self.save_path, &bytes) {
-                    log::warn!("could not save tracker state to {}: {e}", self.save_path.display());
-                }
-            }
-            Err(e) => log::warn!("could not serialize tracker state: {e}"),
-        }
-    }
 }
 
 fn apply(rt: &Runtime, e: TrackerEvent) {
@@ -328,11 +313,8 @@ impl Host {
 
     /// Sends script requests to the server, UI hints and the new state to
     /// the frontend.
-    fn after_change(&mut self, save: bool) {
+    fn after_change(&mut self) {
         let Some(l) = self.loaded.as_ref() else { return };
-        if save {
-            l.save();
-        }
         if let Some(id) = l.bound {
             let state = self.app.state::<AppState>();
             for out in l.rt.take_outgoing() {
@@ -352,22 +334,6 @@ impl Host {
         }
         let _ = self.app.emit(STATE_EVENT, l.dynamic(&self.ut));
     }
-
-    fn with_loaded<T>(&mut self, save: bool, f: impl FnOnce(&Runtime) -> T) -> CmdResult<T> {
-        let l = self.loaded.as_ref().ok_or_else(|| CommandError::msg("no pack is loaded"))?;
-        let out = f(&l.rt);
-        self.after_change(save);
-        Ok(out)
-    }
-}
-
-/// File name for a pack's saved state: its uid with anything unsafe replaced.
-fn state_file(dir: &std::path::Path, uid: &str) -> PathBuf {
-    let safe: String = uid
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' })
-        .collect();
-    dir.join("packs").join(format!("{safe}.json"))
 }
 
 #[tauri::command]
@@ -380,24 +346,16 @@ pub async fn pack_library(state: State<'_, AppState>) -> CmdResult<Library> {
 
 #[tauri::command]
 pub async fn pack_open(state: State<'_, AppState>, path: String, variant: String) -> CmdResult<Value> {
-    let profile_dir = state.profile.lock().unwrap().dir().to_owned();
     let generation = state.packs.generation.fetch_add(1, Ordering::Relaxed) + 1;
     let result = state
         .packs
         .run(move |h| -> CmdResult<(Value, PackFiles)> {
             h.loaded = None;
             let rt = Runtime::open(path.as_ref(), &variant).map_err(|e| CommandError::msg(e.to_string()))?;
-            let save_path = state_file(&profile_dir, &rt.core().pack.info.uid);
-            if let Ok(Some(text)) = fsutil::read_optional(&save_path) {
-                match serde_json::from_str::<SavedState>(&text) {
-                    Ok(saved) => rt.restore(&saved),
-                    Err(e) => log::warn!("ignoring unreadable {}: {e}", save_path.display()),
-                }
-            }
             let files = rt.core().pack.files();
-            h.loaded = Some(Loaded { rt, generation, save_path, choice: None, bound: None, logic: LogicSource::Auto });
+            h.loaded = Some(Loaded { rt, generation, choice: None, bound: None, logic: LogicSource::Auto });
             h.rebind();
-            h.after_change(false);
+            h.after_change();
             let l = h.loaded.as_ref().expect("just loaded");
             Ok((l.view(&h.ut), files))
         })
@@ -417,44 +375,6 @@ pub async fn pack_close(state: State<'_, AppState>) -> CmdResult<()> {
     state.packs.run(|h| h.loaded = None).await
 }
 
-#[tauri::command]
-pub async fn pack_click_item(state: State<'_, AppState>, index: usize, button: Button) -> CmdResult<()> {
-    state.packs.run(move |h| h.with_loaded(true, |rt| rt.click_item(index, button))).await?
-}
-
-#[tauri::command]
-pub async fn pack_click_lua_item(state: State<'_, AppState>, index: usize, button: Button) -> CmdResult<()> {
-    state.packs.run(move |h| h.with_loaded(true, |rt| rt.click_lua_item(index, button))).await?
-}
-
-#[tauri::command]
-pub async fn pack_set_section(state: State<'_, AppState>, index: usize, available: i64) -> CmdResult<()> {
-    state.packs.run(move |h| h.with_loaded(true, |rt| rt.set_section(index, available))).await?
-}
-
-#[tauri::command]
-pub async fn pack_toggle_hosted(state: State<'_, AppState>, index: usize) -> CmdResult<()> {
-    state.packs.run(move |h| h.with_loaded(true, |rt| rt.toggle_hosted(index))).await?
-}
-
-/// Forgets every manual mark for the loaded pack in this profile, then
-/// replays the tracked slot, if any.
-#[tauri::command]
-pub async fn pack_reset(state: State<'_, AppState>) -> CmdResult<()> {
-    state
-        .packs
-        .run(|h| -> CmdResult<()> {
-            let l = h.loaded.as_mut().ok_or_else(|| CommandError::msg("no pack is loaded"))?;
-            l.rt.reset();
-            l.save();
-            l.bound = None;
-            h.rebind();
-            h.after_change(false);
-            Ok(())
-        })
-        .await?
-}
-
 /// Picks the slot to track: `None` follows the slot playing the pack's game.
 #[tauri::command]
 pub async fn pack_bind(state: State<'_, AppState>, slot: Option<SlotId>) -> CmdResult<()> {
@@ -464,7 +384,7 @@ pub async fn pack_bind(state: State<'_, AppState>, slot: Option<SlotId>) -> CmdR
             let l = h.loaded.as_mut().ok_or_else(|| CommandError::msg("no pack is loaded"))?;
             l.choice = slot;
             h.rebind();
-            h.after_change(false);
+            h.after_change();
             Ok(())
         })
         .await?
@@ -478,7 +398,7 @@ pub async fn pack_set_logic(state: State<'_, AppState>, source: LogicSource) -> 
         .run(move |h| -> CmdResult<()> {
             let l = h.loaded.as_mut().ok_or_else(|| CommandError::msg("no pack is loaded"))?;
             l.logic = source;
-            h.after_change(false);
+            h.after_change();
             Ok(())
         })
         .await?
@@ -614,12 +534,6 @@ mod tests {
         assert_eq!(percent_decode("/3/images/a%20b.png"), "/3/images/a b.png");
         assert_eq!(percent_decode("/caf%C3%A9.png"), "/café.png");
         assert_eq!(percent_decode("/bad%2"), "/bad%2");
-    }
-
-    #[test]
-    fn state_files_are_safe() {
-        let p = state_file(std::path::Path::new("x"), "a/b:c");
-        assert_eq!(p, std::path::Path::new("x").join("packs").join("a_b_c.json"));
     }
 
     #[test]
