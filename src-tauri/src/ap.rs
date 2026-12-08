@@ -72,6 +72,10 @@ impl ApManager {
         self.session.lock().unwrap().ut_input(id)
     }
 
+    pub(crate) fn own_locations(&self, id: SlotId, ids: &[i64]) -> Vec<(i64, String, bool)> {
+        self.session.lock().unwrap().own_locations(id, ids)
+    }
+
     pub(crate) fn connected_slot_ids(&self) -> Vec<SlotId> {
         let s = self.session.lock().unwrap();
         s.slot_ids().into_iter().filter(|id| s.is_connected(*id)).collect()

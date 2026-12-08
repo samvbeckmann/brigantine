@@ -59,7 +59,7 @@ export function createDemoClient(): ApClient {
       seed: "demo",
       server_version: "0.6.8",
       hint_cost: 5,
-      players: PLAYERS.map((p) => ({ team: 0, slot: p.slot, name: p.name, game: p.game, me: mySlots().has(p.slot) })),
+      players: PLAYERS.map((p) => ({ team: 0, slot: p.slot, name: p.name, game: p.game, me: mySlots().has(p.slot), status: mySlots().has(p.slot) ? 20 : p.slot % 3 === 0 ? 30 : 0 })),
     });
   }
 

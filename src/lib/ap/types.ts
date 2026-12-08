@@ -48,7 +48,18 @@ export interface PlayerView {
   name: string;
   game: string;
   me: boolean;
+  /** Client status (CLIENT_STATUS), once the server has said. */
+  status: number | null;
 }
+
+/** Archipelago's ClientStatus values. */
+export const CLIENT_STATUS_LABEL: Record<number, string> = {
+  0: "Not connected",
+  5: "Connected",
+  10: "Ready",
+  20: "Playing",
+  30: "Goal reached",
+};
 
 export interface RoomView {
   seed: string;

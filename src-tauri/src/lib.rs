@@ -2,6 +2,7 @@ mod ap;
 mod commands;
 mod pack;
 mod ut;
+mod webtracker;
 
 use std::sync::Mutex;
 
@@ -16,6 +17,7 @@ pub struct AppState {
     pub ap: ap::ApManager,
     pub packs: pack::PackManager,
     pub ut: ut::UtManager,
+    pub web: std::sync::Arc<webtracker::WebTrackerCache>,
 }
 
 /// `--profile=NAME` or `--profile NAME` from the command line.
@@ -61,6 +63,7 @@ pub fn run() {
             ap,
             packs,
             ut: ut::UtManager::new(),
+            web: Default::default(),
         })
         .register_asynchronous_uri_scheme_protocol("pack", pack::protocol)
         .setup(move |app| {
@@ -99,6 +102,8 @@ pub fn run() {
             pack::pack_bind,
             pack::pack_log,
             pack::pack_set_logic,
+            pack::pack_section_locations,
+            webtracker::web_tracker,
             ut::ut_snapshot,
             ut::ut_install_bridge,
             ut::ut_start,

@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { DynState, Library, LogicSource, MouseButton, PackView } from "./types";
+import type { DynState, Library, LogicSource, MouseButton, PackView, SectionLocations } from "./types";
 
 export interface UiHint {
   name: string;
@@ -27,6 +27,8 @@ export interface PackClient {
   /** Picks where pin colours come from. */
   setLogic(source: LogicSource): Promise<void>;
   log(): Promise<string[]>;
+  /** The tracked slot's locations behind these sections. */
+  sectionLocations(sections: number[]): Promise<SectionLocations>;
   onState(f: (s: DynState) => void): Promise<() => void>;
   onHint(f: (h: UiHint) => void): Promise<() => void>;
   /** URL of a pack image for the load with this generation. */
@@ -51,6 +53,7 @@ const tauriClient: PackClient = {
   bind: (slot) => invoke("pack_bind", { slot }),
   setLogic: (source) => invoke("pack_set_logic", { source }),
   log: () => invoke("pack_log"),
+  sectionLocations: (sections) => invoke("pack_section_locations", { sections }),
   onState: (f) => listen<DynState>("pack-state", (e) => f(e.payload)),
   onHint: (f) => listen<UiHint>("pack-hint", (e) => f(e.payload)),
   imageUrl: (generation, path) => `${base}/${generation}/${path.split("/").map(encodeURIComponent).join("/")}`,
@@ -70,6 +73,7 @@ const browserClient: PackClient = {
   bind: unsupported,
   setLogic: unsupported,
   log: async () => [],
+  sectionLocations: async () => ({ slot: null, sections: {} }),
   onState: async () => () => {},
   onHint: async () => () => {},
   imageUrl: () => "",

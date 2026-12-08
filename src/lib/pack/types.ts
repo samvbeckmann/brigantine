@@ -206,3 +206,17 @@ export interface LogicInfo {
 }
 
 export type MouseButton = "left" | "right";
+
+/** An Archipelago location behind a pack section. */
+export interface SectionLocation {
+  id: number;
+  name: string;
+  checked: boolean;
+}
+
+export interface SectionLocations {
+  /** The tracked slot the locations belong to. */
+  slot: number | null;
+  /** Section index → its locations. */
+  sections: Record<string, SectionLocation[]>;
+}

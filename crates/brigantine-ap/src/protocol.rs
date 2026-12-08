@@ -318,6 +318,10 @@ pub fn hints_key(team: i64, slot: i64) -> String {
     format!("_read_hints_{team}_{slot}")
 }
 
+pub fn client_status_key(team: i64, slot: i64) -> String {
+    format!("_read_client_status_{team}_{slot}")
+}
+
 /// Parses one websocket text frame. Commands that fail to parse are
 /// reported individually so one bad packet does not drop its siblings.
 pub fn parse_frame(

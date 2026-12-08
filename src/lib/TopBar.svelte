@@ -150,6 +150,14 @@
               Pins coloured by the pack's rules
             {/if}
           </p>
+          <label class="toggle" title="Let the pack's scripts switch map tabs as you move around in the game">
+            <input type="checkbox" checked={pack.autoTab} onchange={(e) => pack.setAutoTab((e.target as HTMLInputElement).checked)} />
+            Follow the game (auto-switch tabs)
+          </label>
+          <label class="toggle" title="Show how many checks are left on each pin">
+            <input type="checkbox" checked={pack.showCounts} onchange={(e) => pack.setShowCounts((e.target as HTMLInputElement).checked)} />
+            Check counts on pins
+          </label>
           <button role="menuitem" onclick={resetMarks}>Clear manual marks</button>
           <button role="menuitem" onclick={() => { onpack(null); openMenu = null; }}>Close pack</button>
         {/if}

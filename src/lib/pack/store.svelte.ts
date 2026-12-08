@@ -32,6 +32,10 @@ class PackStore {
   logic: LogicInfo | null = $state.raw(null);
   /** The last `Tracker:UiHint("ActivateTab", …)`; seq makes repeats count. */
   tabHint: { name: string; seq: number } | null = $state(null);
+  /** Whether pack scripts may switch tabs (PopTracker's auto-tab). */
+  autoTab = $state(localStorage.getItem("brigantine.autoTab") !== "false");
+  /** Whether pins show how many checks are left on them. */
+  showCounts = $state(localStorage.getItem("brigantine.pinCounts") === "true");
   loading = $state(false);
   error: string | null = $state(null);
   private listening = false;
@@ -99,7 +103,7 @@ class PackStore {
     });
     let seq = 0;
     await packClient.onHint((h) => {
-      if (h.name === "ActivateTab") this.tabHint = { name: h.value, seq: ++seq };
+      if (h.name === "ActivateTab" && this.autoTab) this.tabHint = { name: h.value, seq: ++seq };
     });
   }
 
@@ -179,6 +183,16 @@ class PackStore {
     return this.act(() => packClient.bind(slot));
   }
 
+  setShowCounts(on: boolean) {
+    this.showCounts = on;
+    localStorage.setItem("brigantine.pinCounts", String(on));
+  }
+
+  setAutoTab(on: boolean) {
+    this.autoTab = on;
+    localStorage.setItem("brigantine.autoTab", String(on));
+  }
+
   setLogic(source: LogicSource) {
     return this.act(() => packClient.setLogic(source));
   }
@@ -240,6 +254,11 @@ class PackStore {
   }
 
   /** Checks left under a pin. */
+  /** Whether a section of the pin that is not done yet has been hinted. */
+  pinHinted(pin: Pin): boolean {
+    return pin.sections.some((s) => (this.highlights[s] ?? 0) > 0 && !this.sectionDone(s));
+  }
+
   pinRemaining(pin: Pin): number {
     let n = 0;
     for (const s of pin.sections) {

@@ -150,7 +150,7 @@ Tauri's MSI or NSIS installer, auto-update through the Tauri updater with GitHub
 | 2 | Pack viewer ✅ (2026-12-08) | Load a PopTracker pack; render maps, pins and item grid; manual clicking works (no logic) |
 | 3 | Pack logic ✅ (2026-12-08, 2 packs so far) | Lua runtime + rule evaluator; AP autotracking handlers; pin colours match PopTracker on 5+ real packs |
 | 4 | UT bridge ✅ (2026-12-08) | Bridge apworld; in-logic list from UT for a slot; pins coloured by UT; name mapping |
-| 5 | Polish | Auto-tab maps, player-position icon, hint-from-map, logic-source switching, overlays |
+| 5 | Polish ✅ (2026-12-08) | Auto-tab maps, player-position icon, hint-from-map, logic-source switching, overlays |
 | 6 | Extras | Pack browser/updater, spoiler spheres, "why not in logic", entrance tracking UI |
 
 Milestones 1 and 2 can be built in parallel. Milestone 3 is the biggest piece of work, because PopTracker's Lua API surface is large and real packs use it in creative ways.
@@ -183,6 +183,14 @@ Notes from milestone 4:
 - Pin colours come from UT when the pack defines a `LOCATION_MAPPING` table (AP location id → `@section` codes, the usual AP pack convention) and UT has results; mapped sections take UT's level, unmapped ones keep the pack's. Pack → Logic switches between Automatic, Pack rules and Universal Tracker.
 - Verified on the Clair Obscur seed: install from the panel, bridge start (about 4 s), track (under 0.3 s), 29 locations in logic grouped by region. UT and the pack's rules agree on pins (66 vs 68 in-logic sections; the pack also marks 2 sequence breaks). Checking 5 in-logic locations from another client took the list from 29 to 26 live.
 - Not done: `tracker_world["poptracker_name_mapping"]`, fuzzy name matching and hand-fixed mappings (only `LOCATION_MAPPING` is read); per-entrance and event display beyond counts.
+
+Notes from milestone 5:
+- Hint from the map: a pin's popup lists a Hint button for each unchecked AP location behind its sections (through `LOCATION_MAPPING`), which sends `!hint_location <name>` as the tracked slot. The button shows the cost (`hint_cost`% of the slot's locations, at least 1), is disabled when the slot can't afford it, and goes away once the section is hinted.
+- Auto-tab: packs switch tabs with `Tracker:UiHint("ActivateTab")` from their data-storage handlers (Clair Obscur watches `<slot>-coe33-currentLocation`). Pack → "Follow the game" turns it off. Verified by writing the key from a second client.
+- Pin overlays, drawn in screen space so they stay readable when zoomed out: ★ on pins with an unchecked hinted section, and (Pack → "Check counts on pins") the number of checks left when more than one.
+- Overview panel: every player with game and client status (Brigantine subscribes to `_read_client_status_<team>_<slot>`; those keys are not passed to pack handlers), your own slots' progress, and, when you paste the room's address, everyone's checks and last activity from the web host's tracker API (`/api/room_status`, `/api/tracker`, `/api/static_tracker`; any web host, refreshed every minute, address remembered per seed).
+- Panels opened from the menu go next to a related panel (Overview beside Chat, and so on) instead of on top of the active one.
+- Not done: the player-position icon. It needs a world to publish the player's position (UT's `tracker_world` map keys), and none of the installed worlds do; nothing in PopTracker packs provides it either.
 
 ---
 

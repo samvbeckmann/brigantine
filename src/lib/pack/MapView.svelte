@@ -5,7 +5,10 @@
   // done (or not done again).
   import ItemIcon from "./ItemIcon.svelte";
   import { pack, type IndexedPin } from "./store.svelte";
-  import { Level, type Pin } from "./types";
+  import { packClient } from "./client";
+  import { ap } from "../ap/store.svelte";
+  import { apClient } from "../ap/client";
+  import { Level, type Pin, type SectionLocations } from "./types";
 
   let { maps }: { maps: string[] } = $props();
 
@@ -128,6 +131,46 @@
     return { left: Math.max(4, Math.min(x, w - pw - 4)), top: Math.max(4, Math.min(y, h - 120)), maxHeight: h - 8 };
   });
 
+  // The tracked slot's AP locations behind the open popup's sections, for
+  // hinting them.
+  let popupLocs: SectionLocations | null = $state(null);
+  let hintNote: string | null = $state(null);
+  $effect(() => {
+    const p = popup;
+    popupLocs = null;
+    hintNote = null;
+    if (!p || !pack.bound) return;
+    let stale = false;
+    packClient.sectionLocations([...new Set(p.pin.sections)]).then(
+      (r) => {
+        if (!stale) popupLocs = r;
+      },
+      () => {},
+    );
+    return () => (stale = true);
+  });
+  const hintSlot = $derived.by(() => {
+    const id = (popupLocs as SectionLocations | null)?.slot;
+    return id == null ? null : (ap.connected.find((s) => s.id === id) ?? null);
+  });
+  /** What a hint costs the tracked slot, as the server works it out. */
+  const hintCost = $derived.by(() => {
+    const pct = ap.room?.hint_cost ?? 0;
+    if (!hintSlot || pct <= 0) return 0;
+    return Math.max(1, Math.floor((pct * hintSlot.total) / 100));
+  });
+  const unchecked = (section: number) => ((popupLocs as SectionLocations | null)?.sections[String(section)] ?? []).filter((l) => !l.checked);
+
+  async function hint(name: string) {
+    if (!hintSlot) return;
+    try {
+      await apClient.say(hintSlot.id, `!hint_location ${name}`);
+      hintNote = `Asked for a hint on ${name}. It appears in the Hints panel.`;
+    } catch (e) {
+      hintNote = String(e);
+    }
+  }
+
   function chest(section: number, opened: boolean, e: MouseEvent) {
     e.preventDefault();
     const def = pack.view!.sections[section];
@@ -208,6 +251,23 @@
           {/each}
         {/if}
       </div>
+      {#if natW > 0}
+        <!-- Badges in screen space, so they stay readable at any zoom. -->
+        <div class="overlay" aria-hidden="true">
+          {#each pins as ip (ip.index)}
+            {@const p = ip.pin}
+            {@const hinted = pack.pinHinted(p)}
+            {@const n = pack.showCounts ? pack.pinRemaining(p) : 0}
+            {#if hinted || n > 1}
+              {@const g = pinBox(p)}
+              <div class="badges" style:left="{tx + (p.x + g.outer / 2) * k}px" style:top="{ty + (p.y - g.outer / 2) * k}px">
+                {#if hinted}<span class="star">★</span>{/if}
+                {#if n > 1}<span class="count">{n}</span>{/if}
+              </div>
+            {/if}
+          {/each}
+        </div>
+      {/if}
       {#if natW < 0}<p class="empty">The image {map.img} is missing from the pack.</p>{/if}
     {/if}
 
@@ -228,6 +288,18 @@
                 <span class="dot"></span>{shownName}
                 {#if (pack.highlights[s] ?? 0) > 0}<span class="hint" title="Hinted">★</span>{/if}
               </div>
+            {/if}
+            {#if hintSlot && !pack.sectionDone(s) && !((pack.highlights[s] ?? 0) > 0)}
+              {#each unchecked(s) as l (l.id)}
+                <button
+                  class="ask"
+                  title={hintCost > hintSlot.hint_points
+                    ? `A hint costs ${hintCost} points; ${hintSlot.name} has ${hintSlot.hint_points}.`
+                    : `Send !hint_location ${l.name} as ${hintSlot.name}. ${hintCost ? `Costs ${hintCost} of your ${hintSlot.hint_points} hint points.` : "Hints are free on this server."}`}
+                  disabled={hintCost > hintSlot.hint_points}
+                  onclick={() => hint(l.name)}
+                >Hint{unchecked(s).length > 1 ? ` ${l.name}` : ""}{hintCost ? ` (${hintCost})` : ""}</button>
+              {/each}
             {/if}
             <div class="chests">
               {#if def.item_count === 0}
@@ -252,6 +324,7 @@
             </div>
           </div>
         {/each}
+        {#if hintNote}<p class="note">{hintNote}</p>{/if}
         <button class="all" onclick={() => pack.togglePin(popup!.pin)}>
           {pack.pinStatus(popup.pin) === "cleared" ? "Mark all unchecked" : "Mark all checked"}
         </button>
@@ -299,6 +372,31 @@
   }
   .viewport:active {
     cursor: grabbing;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .badges {
+    position: absolute;
+    display: flex;
+    gap: 1px;
+    transform: translate(-40%, -60%);
+    font-size: 10px;
+    line-height: 1;
+    font-weight: 700;
+  }
+  .badges .star {
+    color: var(--pin-partial);
+    text-shadow: 0 0 2px #000, 0 0 2px #000;
+  }
+  .badges .count {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.75);
+    border-radius: 6px;
+    padding: 1px 3px;
   }
   .layer {
     position: absolute;
@@ -447,6 +545,32 @@
     color: var(--text);
   }
   .chest.opened .glyph {
+    color: var(--text-dim);
+  }
+  .ask {
+    display: block;
+    margin: 0.15rem 0 0.15rem 0.9rem;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0 0.4rem;
+    cursor: pointer;
+    text-align: left;
+  }
+  .ask:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  .ask:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .note {
+    margin: 0.4rem 0 0;
+    font-size: 0.75rem;
     color: var(--text-dim);
   }
   .all {

@@ -485,6 +485,56 @@ pub async fn pack_set_logic(state: State<'_, AppState>, source: LogicSource) -> 
 }
 
 /// What the pack's scripts printed, and their errors.
+/// An Archipelago location behind a pack section.
+#[derive(Debug, Serialize)]
+pub struct SectionLocation {
+    id: i64,
+    name: String,
+    checked: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SectionLocations {
+    /// The tracked slot the locations belong to.
+    slot: Option<SlotId>,
+    /// Section index → its locations, through the pack's LOCATION_MAPPING.
+    sections: HashMap<usize, Vec<SectionLocation>>,
+}
+
+/// The tracked slot's locations behind some sections, for hinting them.
+#[tauri::command]
+pub async fn pack_section_locations(state: State<'_, AppState>, sections: Vec<usize>) -> CmdResult<SectionLocations> {
+    let (slot, ids) = state
+        .packs
+        .run(move |h| {
+            let Some(l) = h.loaded.as_ref() else { return (None, HashMap::new()) };
+            let want: HashSet<usize> = sections.into_iter().collect();
+            let mut ids: HashMap<usize, Vec<i64>> = HashMap::new();
+            for (id, secs) in l.rt.location_mapping().iter() {
+                for s in secs.iter().filter(|s| want.contains(s)) {
+                    ids.entry(*s).or_default().push(*id);
+                }
+            }
+            (l.bound, ids)
+        })
+        .await?;
+    let mut out = SectionLocations { slot, sections: HashMap::new() };
+    if let Some(slot) = slot {
+        for (sec, mut list) in ids {
+            list.sort_unstable();
+            list.dedup();
+            let locs = state.ap.own_locations(slot, &list);
+            if !locs.is_empty() {
+                out.sections.insert(
+                    sec,
+                    locs.into_iter().map(|(id, name, checked)| SectionLocation { id, name, checked }).collect(),
+                );
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn pack_log(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
     state.packs.run(|h| h.loaded.as_ref().map(|l| l.rt.log_lines()).unwrap_or_default()).await

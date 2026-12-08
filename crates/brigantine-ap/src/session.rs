@@ -20,7 +20,7 @@ use crate::{
     datapackage::DataPackageCache,
     protocol::{
         ClientMessage, Connected, Hint, HintStatus, JsonMessagePart, NetworkItem, NetworkPlayer, NetworkSlot,
-        PrintJson, RoomInfo, RoomUpdate, ServerMessage, hints_key,
+        PrintJson, RoomInfo, RoomUpdate, ServerMessage, client_status_key, hints_key,
     },
 };
 
@@ -95,6 +95,9 @@ pub struct PlayerView {
     pub name: String,
     pub game: String,
     pub me: bool,
+    /// The player's client status (ClientStatus: 0 unknown, 5 connected,
+    /// 10 ready, 20 playing, 30 goal), once the server has told us.
+    pub status: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -292,9 +295,15 @@ pub struct Session {
     room: Option<RoomInfo>,
     players: HashMap<(i64, i64), NetworkPlayer>,
     slot_info: HashMap<i64, NetworkSlot>,
+    /// (team, slot) → client status, from `_read_client_status_*` keys.
+    client_status: HashMap<(i64, i64), i64>,
     log: VecDeque<LogEntry>,
     next_id: u64,
     dedup: Dedup,
+}
+
+fn is_status_key(key: &str) -> bool {
+    key.starts_with("_read_client_status_")
 }
 
 fn now_ms() -> u64 {
@@ -312,6 +321,7 @@ impl Session {
             room: None,
             players: HashMap::new(),
             slot_info: HashMap::new(),
+            client_status: HashMap::new(),
             log: VecDeque::new(),
             next_id: 1,
             dedup: Dedup::default(),
@@ -437,6 +447,7 @@ impl Session {
                 name: p.alias.clone(),
                 game: self.game_of(p.slot).to_owned(),
                 me: self.is_me(p.team, p.slot),
+                status: self.client_status.get(&(p.team, p.slot)).copied(),
             })
             .collect();
         players.sort_by_key(|p| (p.team, p.slot));
@@ -603,6 +614,19 @@ impl Session {
         self.slots.get(&id).is_some_and(|s| matches!(s.status, ConnStatus::Connected) && s.slot.is_some())
     }
 
+    /// Names and checked state of locations in a slot's own world, in the
+    /// order given. Ids that are not the slot's locations are left out.
+    pub fn own_locations(&self, id: SlotId, ids: &[i64]) -> Vec<(i64, String, bool)> {
+        let Some(s) = self.slots.get(&id) else { return Vec::new() };
+        let Some(slot) = s.slot else { return Vec::new() };
+        ids.iter()
+            .filter_map(|&l| {
+                let checked = s.checked.contains(&l);
+                (checked || s.missing.contains(&l)).then(|| (l, self.location_name(l, slot), checked))
+            })
+            .collect()
+    }
+
     /// The slot's game, once connected.
     pub fn slot_game(&self, id: SlotId) -> Option<String> {
         let s = self.slots.get(&id)?;
@@ -703,6 +727,17 @@ impl Session {
             s.slot_data = c.slot_data.unwrap_or(serde_json::Value::Null);
         }
         out.tracker.extend(self.tracker_connected(id));
+        // Every player's client status, for the overview.
+        let keys: Vec<String> = c
+            .players
+            .iter()
+            .filter(|p| p.team == c.team)
+            .map(|p| client_status_key(p.team, p.slot))
+            .collect();
+        if !keys.is_empty() {
+            out.outgoing.push((id, ClientMessage::SetNotify { keys: keys.clone() }));
+            out.outgoing.push((id, ClientMessage::Get { keys }));
+        }
         let game = self.game_of(c.slot).to_owned();
         let who = self.player_name(c.team, c.slot);
         out.ui
@@ -720,18 +755,26 @@ impl Session {
             ServerMessage::PrintJson(p) => self.on_print(id, p, out),
             ServerMessage::Retrieved { keys } => {
                 let keys: Vec<_> = keys.into_iter().collect();
-                out.tracker.push(TrackerEvent::Retrieved { slot_id: id, keys: keys.clone() });
+                // The client status keys are Brigantine's own request, not the pack's.
+                let for_pack: Vec<_> = keys.iter().filter(|(k, _)| !is_status_key(k)).cloned().collect();
+                if !for_pack.is_empty() {
+                    out.tracker.push(TrackerEvent::Retrieved { slot_id: id, keys: for_pack });
+                }
                 for (key, value) in keys {
+                    self.on_status_value(&key, &value, out);
                     self.on_hints_value(id, &key, value, out);
                 }
             }
             ServerMessage::SetReply { key, value, original_value } => {
-                out.tracker.push(TrackerEvent::SetReply {
-                    slot_id: id,
-                    key: key.clone(),
-                    value: value.clone(),
-                    original: original_value,
-                });
+                if !is_status_key(&key) {
+                    out.tracker.push(TrackerEvent::SetReply {
+                        slot_id: id,
+                        key: key.clone(),
+                        value: value.clone(),
+                        original: original_value,
+                    });
+                }
+                self.on_status_value(&key, &value, out);
                 self.on_hints_value(id, &key, value, out)
             }
             ServerMessage::Bounced { data, .. } => out.tracker.push(TrackerEvent::Bounced { slot_id: id, data }),
@@ -795,6 +838,16 @@ impl Session {
             room.hint_cost = cost;
         }
         out.ui.extend(self.slot_view(id).map(UiEvent::Slot));
+    }
+
+    fn on_status_value(&mut self, key: &str, value: &serde_json::Value, out: &mut Applied) {
+        let Some(rest) = key.strip_prefix("_read_client_status_") else { return };
+        let Some((team, slot)) = rest.split_once('_') else { return };
+        let (Ok(team), Ok(slot)) = (team.parse::<i64>(), slot.parse::<i64>()) else { return };
+        let status = value.as_i64().unwrap_or(0);
+        if self.client_status.insert((team, slot), status) != Some(status) {
+            out.ui.extend(self.room_view().map(UiEvent::Room));
+        }
     }
 
     fn on_hints_value(
@@ -1105,6 +1158,33 @@ mod tests {
             }),
         );
         assert!(a.ui.is_empty());
+    }
+
+    #[test]
+    fn client_status_reaches_the_room_view_not_the_pack() {
+        let mut s = session_with(&[(1, 3)]);
+        s.apply(1, ConnEvent::Room(serde_json::from_value(json!({"version": null, "seed_name": "x"})).unwrap()));
+        let a = s.apply(
+            1,
+            ConnEvent::Message(ServerMessage::Retrieved {
+                keys: [(client_status_key(0, 1), json!(30)), ("pack_key".to_owned(), json!(1))].into(),
+            }),
+        );
+        let Some(UiEvent::Room(room)) = a.ui.iter().find(|e| matches!(e, UiEvent::Room(_))) else {
+            panic!("{:?}", a.ui)
+        };
+        assert_eq!(room.players.iter().find(|p| p.slot == 1).unwrap().status, Some(30));
+        let Some(TrackerEvent::Retrieved { keys, .. }) = a.tracker.first() else { panic!() };
+        assert_eq!(keys.len(), 1, "only the pack's key is passed on");
+        let a = s.apply(
+            1,
+            ConnEvent::Message(ServerMessage::SetReply {
+                key: client_status_key(0, 1),
+                value: json!(30),
+                original_value: json!(20),
+            }),
+        );
+        assert!(a.ui.is_empty() && a.tracker.is_empty(), "unchanged status sends nothing");
     }
 
     #[test]
