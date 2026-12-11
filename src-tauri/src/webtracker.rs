@@ -1,10 +1,14 @@
 //! Multiworld progress from an Archipelago web host's tracker API, for the
 //! overview panel. The user pastes the room's address; we read
 //! `/api/room_status/<room>` for the tracker id, then `/api/tracker/<id>`
-//! (checks done, client status, activity) and, once per tracker,
+//! (checks done, client status, activity, every player's hints) and, once
+//! per tracker,
 //! `/api/static_tracker/<id>` (location totals).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use brigantine_ap::protocol::Hint;
+use brigantine_ap::session::HintView;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -36,6 +40,44 @@ pub struct WebPlayer {
 pub struct WebTracker {
     tracker_url: String,
     players: Vec<WebPlayer>,
+    /// Every player's hints, named with the connected room's data.
+    hints: Vec<HintView>,
+}
+
+/// A hint as the web host sends it: a tuple (receiving_player,
+/// finding_player, location, item, found, entrance, item_flags, status),
+/// the last three missing on older hosts. An object is accepted too.
+fn parse_hint(v: &Value) -> Option<Hint> {
+    if v.is_object() {
+        return serde_json::from_value(v.clone()).ok();
+    }
+    let a = v.as_array()?;
+    Some(Hint {
+        receiving_player: a.first()?.as_i64()?,
+        finding_player: a.get(1)?.as_i64()?,
+        location: a.get(2)?.as_i64()?,
+        item: a.get(3)?.as_i64()?,
+        found: a.get(4)?.as_bool()?,
+        entrance: a.get(5).and_then(Value::as_str).unwrap_or_default().to_owned(),
+        item_flags: a.get(6).and_then(Value::as_u64).unwrap_or(0) as u32,
+        status: (a.get(7).and_then(Value::as_u64).unwrap_or(0) as u8).into(),
+    })
+}
+
+/// All hints in a tracker reply, each once: the host lists a hint under
+/// both the finding and the receiving player.
+fn hints(live: &Value) -> Vec<(i64, Hint)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (&(team, _), list) in &by_player(live, "hints", "hints") {
+        for h in list.as_array().into_iter().flatten().filter_map(parse_hint) {
+            if seen.insert((team, h.finding_player, h.location)) {
+                out.push((team, h));
+            }
+        }
+    }
+    out.sort_by_key(|(t, h)| (*t, h.finding_player, h.location));
+    out
 }
 
 /// Splits a room or tracker address into the host's base URL and the page.
@@ -88,7 +130,8 @@ fn by_player<'a>(v: &'a Value, list: &str, field: &str) -> HashMap<(i64, i64), &
         .collect()
 }
 
-fn fetch(cache: &WebTrackerCache, url: &str) -> Result<WebTracker, String> {
+/// Players and raw hints; the hints are named by the caller.
+fn fetch(cache: &WebTrackerCache, url: &str) -> Result<(String, Vec<WebPlayer>, Vec<(i64, Hint)>), String> {
     let (base, kind, id) = parse(url)?;
     let agent = agent();
     let tracker = if kind == "room" {
@@ -126,16 +169,18 @@ fn fetch(cache: &WebTrackerCache, url: &str) -> Result<WebTracker, String> {
         })
         .collect();
     players.sort_by_key(|p| (p.team, p.player));
-    Ok(WebTracker { tracker_url: format!("{base}/tracker/{tracker}"), players })
+    Ok((format!("{base}/tracker/{tracker}"), players, hints(&live)))
 }
 
 #[tauri::command]
 pub async fn web_tracker(state: State<'_, AppState>, url: String) -> Result<WebTracker, CommandError> {
     let cache = state.web.clone();
-    tauri::async_runtime::spawn_blocking(move || fetch(&cache, &url))
+    let (tracker_url, players, raw) = tauri::async_runtime::spawn_blocking(move || fetch(&cache, &url))
         .await
         .map_err(|e| CommandError::msg(e.to_string()))?
-        .map_err(CommandError::msg)
+        .map_err(CommandError::msg)?;
+    let hints = state.ap.foreign_hint_views(&raw);
+    Ok(WebTracker { tracker_url, players, hints })
 }
 
 #[cfg(test)]
@@ -156,6 +201,20 @@ mod tests {
         assert!(parse("archipelago.gg/room/abc").is_err());
         assert!(parse("https://archipelago.gg/").is_err());
         assert!(parse("ftp://archipelago.gg/room/abc").is_err());
+    }
+
+    #[test]
+    fn reads_hints_once_each() {
+        let v = serde_json::json!({"hints": [
+            {"team": 0, "player": 1, "hints": [[2, 1, 77, 5, false, "", 1, 30], [1, 1, 78, 6, true]]},
+            {"team": 0, "player": 2, "hints": [[2, 1, 77, 5, false, "", 1, 30]]},
+        ]});
+        let hs = hints(&v);
+        assert_eq!(hs.len(), 2);
+        let h = &hs[0].1;
+        assert_eq!((h.receiving_player, h.finding_player, h.location, h.item), (2, 1, 77, 5));
+        assert_eq!((h.item_flags, u8::from(h.status)), (1, 30));
+        assert!(hs[1].1.found && hs[1].1.entrance.is_empty());
     }
 
     #[test]

@@ -23,7 +23,7 @@
   .panel {
     height: 100%;
     overflow: auto;
-    padding: 0.25rem;
+    padding: var(--space-1);
   }
   .none {
     color: var(--text-dim);

@@ -1,15 +1,21 @@
 <script lang="ts">
-  // A pack map with its pins, coloured by the pack's logic like PopTracker.
+  // A pack map with its pins, colored by the pack's logic like PopTracker.
   // Wheel zooms around the cursor, dragging pans, double-click refits.
   // Clicking a pin opens its sections. What is checked comes from the AP
   // connection only; nothing here marks locations by hand.
+  import X from "@lucide/svelte/icons/x";
+  import HintIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import { pack, type IndexedPin } from "./store.svelte";
   import { packClient } from "./client";
   import { ap } from "../ap/store.svelte";
-  import { apClient } from "../ap/client";
   import { Highlight, Level, type Pin, type SectionLocations } from "./types";
   import { ut } from "../ut/store.svelte";
+  import { utClient } from "../ut/client";
+  import type { PositionPoint } from "../ut/types";
   import Explain from "../ut/Explain.svelte";
+  import HintNote from "../ap/HintNote.svelte";
+  import AskHint from "../ap/AskHint.svelte";
+  import StateIcon, { type StateKind } from "../ui/StateIcon.svelte";
   import PackExplain from "./PackExplain.svelte";
 
   let { maps }: { maps: string[] } = $props();
@@ -27,6 +33,34 @@
     if (i >= 0) chosen = i;
   });
   const src = $derived(pack.url(map?.img));
+
+  // Where the player is, for worlds that publish it (UT's tracker_world
+  // position icon). The world places it per map, by the map's index in the
+  // pack, like UT; asked again whenever the position changes.
+  const mapIndex = $derived(pack.view?.maps.findIndex((m) => m.name === mapName) ?? -1);
+  let here: PositionPoint[] = $state([]);
+  $effect(() => {
+    const slot = pack.bound;
+    const seq = slot == null ? undefined : ut.positions[String(slot)];
+    const i = mapIndex;
+    if (slot == null || seq === undefined || i < 0) {
+      here = [];
+      return;
+    }
+    let stale = false;
+    utClient.position(slot, i).then(
+      (pts) => {
+        if (!stale) here = pts;
+      },
+      () => {
+        if (!stale) here = [];
+      },
+    );
+    return () => (stale = true);
+  });
+  // The world names an icon too, but every game gets the same marker so
+  // it reads the same everywhere and never depends on the pack's images.
+  const hereSize = $derived(Math.max((map?.location_size ?? 16) * 1.6, 26));
   const smooth = $derived(pack.view?.settings?.smooth_map_scaling !== false);
 
   let box: HTMLDivElement | undefined = $state();
@@ -118,6 +152,14 @@
     const border = p.border_thickness ?? map?.location_border_thickness ?? 1;
     return { size, border, outer: size + 2 * border };
   }
+  /** Where a hint dot and count badge sit on each pin shape, as a fraction of its box: the
+   *  upper-right corner, or the point of the outline nearest it. */
+  const CORNER: Record<string, [number, number]> = {
+    rect: [1, 0],
+    trapezoid: [0.75, 0],
+    diamond: [0.75, 0.25],
+    triangle: [0.75, 0.5],
+  };
   function shapeOf(p: Pin) {
     return p.shape ?? map?.location_shape ?? "rect";
   }
@@ -146,7 +188,6 @@
   // The tracked slot's AP locations behind the open popup's sections, for
   // hinting them.
   let popupLocs: SectionLocations | null = $state(null);
-  let hintNote: string | null = $state(null);
   $effect(() => {
     const p = popup;
     void pack.sections; // fetch again when checks come in
@@ -164,12 +205,6 @@
     const id = (popupLocs as SectionLocations | null)?.slot;
     return id == null ? null : (ap.connected.find((s) => s.id === id) ?? null);
   });
-  /** What a hint costs the tracked slot, as the server works it out. */
-  const hintCost = $derived.by(() => {
-    const pct = ap.room?.hint_cost ?? 0;
-    if (!hintSlot || pct <= 0) return 0;
-    return Math.max(1, Math.floor((pct * hintSlot.total) / 100));
-  });
   /** Whether Universal Tracker has results for the tracked slot. */
   const utTracking = $derived(!!hintSlot && !!ut.slots[String(hintSlot.id)]?.ok);
   let openLoc: number | null = $state(null);
@@ -179,28 +214,33 @@
     openLoc = openLoc === id ? null : id;
   }
 
-  // A new popup starts clean; the old one's locations, note and open
+  // A new popup starts clean; the old one's locations and open
   // explanation do not carry over.
   $effect.pre(() => {
     void popup;
     popupLocs = null;
-    hintNote = null;
     openLoc = null;
   });
 
   const unchecked = (section: number) => ((popupLocs as SectionLocations | null)?.sections[String(section)] ?? []).filter((l) => !l.checked);
 
-  async function hint(name: string) {
-    if (!hintSlot) return;
-    try {
-      await apClient.say(hintSlot.id, `!hint_location ${name}`);
-      hintNote = `Asked for a hint on ${name}. It appears in the Hints panel.`;
-    } catch (e) {
-      hintNote = String(e);
-    }
-  }
 
   /** CSS class for an accessibility level. */
+  /** A section's level as the In Logic panel's state icons. */
+  function levelKind(l: number): StateKind {
+    if (l === Level.Cleared) return "done";
+    if (l >= Level.Normal) return "in";
+    if (l === Level.SequenceBreak || l === Level.Partial) return "break";
+    if (l === Level.Inspect) return "inspect";
+    return "out";
+  }
+  const STATE_LABEL: Record<StateKind, string> = {
+    in: "In logic",
+    break: "Sequence break",
+    out: "Out of logic",
+    inspect: "Can be looked at",
+    done: "Checked",
+  };
   function levelClass(l: number): string {
     switch (l) {
       case Level.None:
@@ -218,14 +258,16 @@
     }
   }
 
-  // PopTracker's default map colours (src/ui/mapwidget.cpp), indexed by the
+  // PopTracker's default map colors (src/ui/mapwidget.cpp), indexed by the
   // pin state mask from pack.pinState: 1 reachable, 2 unreachable,
   // 4 glitched, 8 inspectable.
   const STATE_COLORS = [
-    "#3f3f3f", "#20ff20", "#cf1010", "#ff9f20", "#ffff20", "#aff920", "#ef5500", "#ff9f20",
-    "#3040ff", "#20ffff", "#c010ff", "#ff9f20", "#20d0d0", "#ff9f20", "#20d0d0", "#ff9f20",
+    "var(--pin-cleared)", "var(--pin-normal)", "var(--pin-none)", "var(--pin-partial)",
+    "var(--pin-sequence)", "var(--pin-mix-normal-sequence)", "var(--pin-mix-none-sequence)", "var(--pin-partial)",
+    "var(--pin-inspect)", "var(--pin-mix-normal-inspect)", "var(--pin-mix-none-inspect)", "var(--pin-partial)",
+    "var(--pin-mix-sequence-inspect)", "var(--pin-partial)", "var(--pin-mix-sequence-inspect)", "var(--pin-partial)",
   ];
-  // Split squares: which state colour each triangle takes (top, left,
+  // Split squares: which state color each triangle takes (top, left,
   // bottom, right), as PopTracker's triangleValues.
   const TRIANGLES: [number, number, number, number][] = [
     [0, 0, 0, 0], [1, 1, 1, 1], [2, 2, 2, 2], [2, 2, 1, 1],
@@ -234,7 +276,7 @@
     [4, 4, 8, 8], [4, 8, 1, 1], [4, 2, 8, 8], [4, 2, 1, 8],
   ];
 
-  /** The pin's fill: one colour, or four triangles when split. */
+  /** The pin's fill: one color, or four triangles when split. */
   function pinFill(state: number): string {
     if (!pack.splitPins) return STATE_COLORS[state] ?? "#000";
     const [t, l, b, r] = TRIANGLES[state].map((v) => STATE_COLORS[v]);
@@ -242,12 +284,12 @@
     return `conic-gradient(from -45deg, ${t} 0 25%, ${r} 0 50%, ${b} 0 75%, ${l} 0)`;
   }
 
-  // PopTracker's hint glow colours (MapWidget::HighlightColors).
+  // PopTracker's hint glow colors (MapWidget::HighlightColors).
   const HIGHLIGHT: Record<number, { color: string; label: string }> = {
-    [Highlight.Avoid]: { color: "rgba(255, 0, 0, 0.8)", label: "Hinted: avoid" },
-    [Highlight.NoPriority]: { color: "rgba(106, 127, 248, 0.8)", label: "Hinted: no priority" },
-    [Highlight.Unspecified]: { color: "rgba(255, 255, 255, 0.73)", label: "Hinted" },
-    [Highlight.Priority]: { color: "rgba(255, 215, 0, 0.8)", label: "Hinted: priority" },
+    [Highlight.Avoid]: { color: "var(--hint)", label: "Hinted: avoid" },
+    [Highlight.NoPriority]: { color: "var(--hint)", label: "Hinted: no priority" },
+    [Highlight.Unspecified]: { color: "var(--hint)", label: "Hinted" },
+    [Highlight.Priority]: { color: "var(--hint)", label: "Hinted: priority" },
   };
 
   function keydown(e: KeyboardEvent) {
@@ -256,22 +298,21 @@
 </script>
 
 {#snippet details(l: { id: number; name: string }, s: number)}
+  {@const h = hintSlot ? ap.hints[hintSlot.id]?.find((x) => x.finding_me && x.location_id === l.id) : undefined}
   <div class="details">
-    {#if hintSlot && (pack.highlights[s] ?? 0) === Highlight.None}
-      <button
-        class="ask"
-        title={hintCost > hintSlot.hint_points
-          ? `A hint costs ${hintCost} points; ${hintSlot.name} has ${hintSlot.hint_points}.`
-          : `Send !hint_location ${l.name} as ${hintSlot.name}. ${hintCost ? `Costs ${hintCost} of your ${hintSlot.hint_points} hint points.` : "Hints are free on this server."}`}
-        disabled={hintCost > hintSlot.hint_points}
-        onclick={() => hint(l.name)}
-      >Hint{hintCost ? ` (${hintCost} points)` : ""}</button>
+    {#if h}<HintNote hint={h} />{/if}
+    <!-- Explain with whatever colors the pins: UT, or the pack's rules.
+         Only what is not in logic needs explaining. -->
+    {#if (pack.levels.sections[s] ?? Level.Normal) !== Level.Normal}
+      {#if pack.logic?.active === "ut" && hintSlot && utTracking}
+        <Explain slot={hintSlot.id} location={l.id} />
+      {:else}
+        <PackExplain section={s} />
+      {/if}
     {/if}
-    <!-- Explain with whatever colours the pins: UT, or the pack's rules. -->
-    {#if pack.logic?.active === "ut" && hintSlot && utTracking}
-      <Explain slot={hintSlot.id} location={l.id} />
-    {:else}
-      <PackExplain section={s} />
+    {#if hintSlot && (pack.highlights[s] ?? 0) === Highlight.None}
+      <!-- Last, after everything known about the check; asks first. -->
+      <AskHint slot={hintSlot} location={l.name} />
     {/if}
   </div>
 {/snippet}
@@ -320,12 +361,22 @@
               style:height="{g.outer}px"
               style:--border="{g.border}px"
               style:--fill={pinFill(pack.pinState(p))}
-              style:--glow={HIGHLIGHT[pack.pinHighlight(p)]?.color ?? null}
-              class:glow={!!HIGHLIGHT[pack.pinHighlight(p)]}
               title="{pack.view?.locations[p.location].name} ({pack.pinRemaining(p)} left)"
               aria-label={pack.view?.locations[p.location].name}
               onclick={() => (popup = popup?.index === ip.index ? null : ip)}
             ><span class="shape"><span class="fill"></span></span></button>
+          {/each}
+          {#each here as h, i (i)}
+            <div
+              class="here"
+              style:left="{h.x - hereSize / 2}px"
+              style:top="{h.y - hereSize / 2}px"
+              style:width="{hereSize}px"
+              style:height="{hereSize}px"
+              title="You are here"
+            >
+              <span class="here-dot"></span>
+            </div>
           {/each}
         {/if}
       </div>
@@ -335,11 +386,32 @@
           {#each pins as ip (ip.index)}
             {@const p = ip.pin}
             {@const n = pack.showCounts ? pack.pinRemaining(p) : 0}
-            {#if n > 1}
+            {@const hinted = !!HIGHLIGHT[pack.pinHighlight(p)]}
+            {#if n > 1 || hinted}
               {@const g = pinBox(p)}
-              <div class="badges" style:left="{tx + (p.x + g.outer / 2) * k}px" style:top="{ty + (p.y - g.outer / 2) * k}px">
-                <span class="count">{n}</span>
-              </div>
+              {@const [ax, ay] = CORNER[shapeOf(p)] ?? [1, 0]}
+              {#if hinted}
+                <span
+                  class="hint-dot"
+                  style:left="{tx + (p.x + (ax - 0.5) * g.outer) * k}px"
+                  style:top="{ty + (p.y + (ay - 0.5) * g.outer) * k}px"
+                  style:--d="{Math.max(3, g.outer * k * 0.4)}px"
+                  style:--ring="{Math.max(1, g.border * k)}px"
+                ></span>
+              {/if}
+              {#if n > 1}
+                <!-- Sized with the pin as drawn, like the hint dot; beside the
+                     dot when there is one. -->
+                <div
+                  class="badges"
+                  class:beside={hinted}
+                  style:left="{tx + (p.x + (ax - 0.5) * g.outer) * k + (hinted ? Math.max(3, g.outer * k * 0.4) / 2 + 1 : 0)}px"
+                  style:top="{ty + (p.y + (ay - 0.5) * g.outer) * k}px"
+                  style:font-size="{Math.max(6, g.outer * k * 0.55)}px"
+                >
+                  <span class="count">{n}</span>
+                </div>
+              {/if}
             {/if}
           {/each}
         </div>
@@ -352,7 +424,7 @@
       <div class="popup" bind:offsetHeight={popupH} style:left="{popupPos.left}px" style:top="{popupPos.top}px" style:max-height="{popupPos.maxHeight}px">
         <div class="title">
           <strong>{loc.name}</strong>
-          <button class="x" onclick={() => (popup = null)} aria-label="Close">✕</button>
+          <button class="x" onclick={() => (popup = null)} aria-label="Close"><X size={14} /></button>
         </div>
         {#each pack.pinSections(popup.pin) as { own, target: s } (own)}
           {@const def = pack.view.sections[s]}
@@ -363,12 +435,14 @@
           {@const one = locs.length === 1 ? locs[0] : null}
           <div class="section {levelClass(pack.levels.sections[own] ?? Level.Normal)}" class:done>
             {#snippet label()}
-              <span class="dot"></span><span class="name">{shownName}</span>
-              {#if def.item_count > 1 && !done}<span class="left">{left}/{def.item_count} left</span>{/if}
+              <!-- As the In Logic rows: state, hint mark, name. -->
+              <span class="state" title={STATE_LABEL[levelKind(done ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal))]}><StateIcon kind={levelKind(done ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal))} /></span>
               {#if HIGHLIGHT[pack.highlights[s] ?? 0]}
                 {@const hl = HIGHLIGHT[pack.highlights[s]]}
-                <span class="hint" style:color={hl.color} title={hl.label}>★</span>
+                <span class="hint" style:color={hl.color} title={hl.label}><HintIcon size={13} aria-hidden="true" /></span>
               {/if}
+              <span class="name">{shownName}</span>
+              {#if def.item_count > 1 && !done}<span class="left">{left}/{def.item_count} left</span>{/if}
             {/snippet}
             {#if one}
               <button class="sname open" aria-expanded={openLoc === one.id} onclick={() => toggle(one.id)}>{@render label()}</button>
@@ -382,7 +456,6 @@
             {/if}
           </div>
         {/each}
-        {#if hintNote}<p class="note">{hintNote}</p>{/if}
       </div>
     {/if}
   </div>
@@ -405,11 +478,11 @@
   }
   .switch button {
     font: inherit;
-    font-size: 0.78rem;
+    font-size: var(--text-sm);
     color: var(--text-dim);
     background: none;
     border: 1px solid transparent;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
   }
   .switch button.selected {
@@ -439,21 +512,76 @@
     display: flex;
     gap: 1px;
     transform: translate(-40%, -60%);
-    font-size: 10px;
     line-height: 1;
     font-weight: 700;
+  }
+  /* A hinted pin: a dot on its upper-right corner, sized with the pin. */
+  .hint-dot {
+    position: absolute;
+    width: var(--d);
+    height: var(--d);
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: var(--hint);
+    /* Outlined like the pins: their border, at the same zoom. */
+    box-shadow: 0 0 0 var(--ring) #000;
+  }
+  .badges.beside {
+    transform: translate(0, -60%);
   }
   .badges .count {
     color: #fff;
     background: rgba(0, 0, 0, 0.75);
-    border-radius: 6px;
-    padding: 1px 3px;
+    border-radius: 0.3em;
+    padding: 0.1em 0.3em;
   }
   .layer {
     position: absolute;
     left: 0;
     top: 0;
     transform-origin: 0 0;
+  }
+  .here {
+    position: absolute;
+    pointer-events: none;
+    display: grid;
+    place-items: center;
+    z-index: 2;
+  }
+  /* A pulsing halo behind the dot so it stands out on busy maps. */
+  .here::before {
+    content: "";
+    grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: rgb(63 169 255 / 0.35);
+    animation: here-pulse 1.6s ease-out infinite;
+  }
+  .here-dot {
+    grid-area: 1 / 1;
+    width: 55%;
+    height: 55%;
+    border-radius: 50%;
+    background: #3fa9ff;
+    border: 2px solid #fff;
+    box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6), 0 0 8px #3fa9ff;
+  }
+  @keyframes here-pulse {
+    from {
+      transform: scale(0.5);
+      opacity: 1;
+    }
+    to {
+      transform: scale(1.3);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .here::before {
+      animation: none;
+      transform: scale(0.9);
+    }
   }
   .layer > img {
     display: block;
@@ -463,7 +591,7 @@
     image-rendering: pixelated;
   }
   /* Pins: the button stays unclipped so the hint glow can show around
-     the shape; .shape draws the border, .fill the state colours. */
+     the shape; .shape draws the border, .fill the state colors. */
   .pin {
     position: absolute;
     padding: 0;
@@ -471,10 +599,6 @@
     background: none;
     cursor: pointer;
     --pin-border: #000;
-  }
-  .pin.glow {
-    filter: drop-shadow(0 0 calc(var(--border) * 3) var(--glow)) drop-shadow(0 0 calc(var(--border) * 2) var(--glow))
-      drop-shadow(0 0 var(--border) var(--glow));
   }
   .pin .shape {
     position: absolute;
@@ -490,6 +614,8 @@
   .pin.selected {
     --pin-border: #fff;
     z-index: 1;
+    /* Not the app's gray button hover: it shows around non-square shapes. */
+    background: none;
   }
   .shape-diamond .shape,
   .shape-diamond .fill {
@@ -507,22 +633,22 @@
   .shape-concave_kite .fill {
     clip-path: polygon(50% 0, 100% 100%, 50% 70%, 0 100%);
   }
-  /* Section dots in the popup, in the same colours as PopTracker's map. */
+  /* Section dots in the popup, in the pins' colors. */
   .lvl-normal {
-    --pin-color: #20ff20;
+    --pin-color: var(--pin-normal);
   }
   .lvl-none {
-    --pin-color: #cf1010;
+    --pin-color: var(--pin-none);
   }
   .lvl-partial,
   .lvl-sequence {
-    --pin-color: #ffff20;
+    --pin-color: var(--pin-sequence);
   }
   .lvl-inspect {
-    --pin-color: #3040ff;
+    --pin-color: var(--pin-inspect);
   }
   .lvl-cleared {
-    --pin-color: #3f3f3f;
+    --pin-color: var(--pin-cleared);
   }
   .empty {
     position: absolute;
@@ -538,19 +664,19 @@
     box-sizing: border-box;
     width: 300px;
     overflow: auto;
-    padding: 0.4rem;
-    font-size: 0.82rem;
+    padding: var(--space-2);
+    font-size: var(--text-sm);
     cursor: default;
     background: var(--bg-panel);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--radius);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   }
   .title {
     display: flex;
     justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.3rem;
+    gap: var(--space-3);
+    margin-bottom: var(--space-2);
   }
   .x {
     background: none;
@@ -559,13 +685,13 @@
     cursor: pointer;
   }
   .section {
-    padding: 0.2rem 0;
+    padding: var(--space-1) 0;
     border-top: 1px solid var(--border);
   }
   .sname {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: var(--space-2);
     width: 100%;
     padding: 0;
     font: inherit;
@@ -580,76 +706,48 @@
   button.sname,
   .lname {
     cursor: pointer;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
   }
   button.sname:hover,
   .lname:hover,
   button[aria-expanded="true"] {
     background: var(--bg-hover);
   }
+  /* Under the name, past the state icon, as in the In Logic list. */
   .details {
-    margin: 0.2rem 0 0.3rem 0.9rem;
+    margin: var(--space-1) 0 var(--space-2) calc(13px + var(--space-2));
   }
-  .dot {
-    display: inline-block;
+  .state {
+    display: inline-flex;
     flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--pin-color);
+    color: var(--pin-color);
   }
   .hint {
     text-shadow: 0 0 2px #000;
   }
   .left {
     margin-left: auto;
-    font-size: 0.72rem;
+    font-size: var(--text-xs);
     color: var(--text-dim);
   }
   .section.done .sname {
     color: var(--text-dim);
     text-decoration: line-through;
   }
-  .section.done .dot {
-    background: #3f3f3f;
+  .section.done .state {
+    color: var(--text-dim);
   }
   /* One check of a section that holds several, indented under it. */
   .lname {
     display: block;
     width: calc(100% - 0.9rem);
-    margin-left: 0.9rem;
-    padding: 0.05rem 0.2rem;
+    margin-left: var(--space-5);
+    padding: 0.05rem var(--space-1);
     font: inherit;
-    font-size: 0.78rem;
+    font-size: var(--text-sm);
     color: var(--text);
     text-align: left;
     background: none;
     border: none;
-  }
-  .ask {
-    display: block;
-    margin-bottom: 0.25rem;
-    font: inherit;
-    font-size: 0.75rem;
-    color: var(--text-dim);
-    background: none;
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    padding: 0 0.4rem;
-    cursor: pointer;
-    text-align: left;
-  }
-  .ask:hover:not(:disabled) {
-    color: var(--text);
-    background: var(--bg-hover);
-  }
-  .ask:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .note {
-    margin: 0.4rem 0 0;
-    font-size: 0.75rem;
-    color: var(--text-dim);
   }
 </style>

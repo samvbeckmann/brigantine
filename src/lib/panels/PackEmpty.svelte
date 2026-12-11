@@ -19,10 +19,10 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 1rem;
+    padding: var(--space-5);
     text-align: center;
     color: var(--text-dim);
-    font-size: 0.85rem;
+    font-size: var(--text-md);
   }
   .error {
     color: var(--danger);

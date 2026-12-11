@@ -117,11 +117,11 @@ fn has_port(host: &str) -> bool {
     }
 }
 
-type Ws = TcpWebSocket;
+pub(crate) type Ws = TcpWebSocket;
 /// Receives a connection's events, on the connection's task.
 pub type EventSink = Arc<dyn Fn(ConnEvent) + Send + Sync>;
 
-enum Failure {
+pub(crate) enum Failure {
     /// Worth retrying (network trouble).
     Retry(String),
     /// Retrying will not help (bad slot name, wrong password).
@@ -181,7 +181,7 @@ pub fn spawn(params: ConnectParams, cache: Arc<DataPackageCache>, sink: EventSin
     }
 }
 
-async fn open(server: &str) -> Result<Ws, Failure> {
+pub(crate) async fn open(server: &str) -> Result<Ws, Failure> {
     let mut last = String::from("no address to connect to");
     for url in candidate_urls(server) {
         let Ok(parsed) = url.parse::<url::Url>() else {
@@ -200,14 +200,14 @@ async fn open(server: &str) -> Result<Ws, Failure> {
     Err(Failure::Retry(last))
 }
 
-async fn send(ws: &mut Ws, msgs: &[ClientMessage]) -> Result<(), Failure> {
+pub(crate) async fn send(ws: &mut Ws, msgs: &[ClientMessage]) -> Result<(), Failure> {
     ws.send(Frame::text(encode_frame(msgs)))
         .await
         .map_err(|e| Failure::Retry(format!("send failed: {e}")))
 }
 
 /// Reads the next frame's packets. Unparseable packets are logged and skipped.
-async fn recv(ws: &mut Ws) -> Result<Vec<ServerMessage>, Failure> {
+pub(crate) async fn recv(ws: &mut Ws) -> Result<Vec<ServerMessage>, Failure> {
     loop {
         let frame = match ws.next_frame().await {
             Ok(f) => f,
@@ -351,7 +351,7 @@ async fn handshake(
     }
 }
 
-fn refusal_text(errors: &[String], slot: &str) -> String {
+pub(crate) fn refusal_text(errors: &[String], slot: &str) -> String {
     let reasons: Vec<String> = errors
         .iter()
         .map(|e| match e.as_str() {

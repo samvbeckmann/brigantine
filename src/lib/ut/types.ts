@@ -46,36 +46,51 @@ export interface RulePart {
   color?: string;
 }
 
-export interface EntranceExplain {
+/** Items that, added to what the slot has, would make a requirement pass. */
+export interface Needed {
   name: string;
-  from: string;
-  from_reachable: boolean;
-  passes: boolean;
-  rule: RulePart[] | null;
+  /** How many more than the slot has: what it still needs. */
+  count: number;
 }
 
-/** Why a location is or is not in logic (`ut_explain`). */
+/** Why a location is or is not in logic (`ut_explain`), as its requirements:
+ *  reaching its region, then its own rule. */
 export interface Explanation {
   name: string;
   in_logic: boolean;
   glitched: boolean;
-  /** The world's own explanation of the rule, when it can give one. */
+  /** The world's own words for the rule, when it has them. */
   rule: RulePart[][];
-  rule_passes: boolean;
   region: string;
-  region_reachable: boolean;
-  entrances: EntranceExplain[];
-  /** Progression items that would each, alone, put it in logic. */
-  unlocks: string[];
-  /** False when the search for unlocks ran out of time. */
-  unlocks_complete: boolean;
-  /** How many progression items the search tried. */
-  items_tried: number;
-  /** Where the way in is blocked: entrances out of reachable regions whose rule fails. */
-  blocked: { name: string; from: string; to: string; rule: RulePart[] | null }[];
+  region_in_logic: boolean;
+  /** Reachable with sequence breaks (true whenever in logic). */
+  region_glitched: boolean;
+  /** One set of items that would put the region in logic; null when it is
+   *  in logic, or when nothing the seed still holds would. */
+  region_needs: Needed[] | null;
+  rule_passes: boolean;
+  rule_glitched: boolean;
+  /** Items the rule names: how many the slot has, and the location that
+   *  gives it when that is fixed. `alone`: this one item would pass the rule. */
+  rule_items: { name: string; have: number; from: string | null; alone: boolean }[];
+  /** Regions the rule names (some rules count the places you can reach). */
+  rule_regions: { name: string; in_logic: boolean; glitched: boolean }[];
+  /** For a failing rule that names no items: what would pass it. */
+  rule_needs: Needed[] | null;
+  /** False when the search ran out of time: the sets work, but may not be the smallest. */
+  complete: boolean;
 }
 
 export interface UtSnapshot {
   status: UtStatus;
   slots: Record<string, SlotLogic>;
+  /** Slots whose world shows the player's position → a counter bumped on each move. */
+  positions: Record<string, number>;
+}
+
+/** Where the player is on one map; `icon` is a path in the pack. */
+export interface PositionPoint {
+  x: number;
+  y: number;
+  icon: string;
 }

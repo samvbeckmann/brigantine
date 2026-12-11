@@ -4,6 +4,9 @@
   // with item counts. For script terms the backend works out how many of
   // an item the script wants, so a picto-level check reads "Picto: 3 of 116".
   import { pack } from "./store.svelte";
+  import StateIcon, { type StateKind } from "../ui/StateIcon.svelte";
+  /** The marks are the app's state icons, as on the rows: check, !, slash. */
+  const KIND: Record<string, StateKind> = { ok: "in", break: "break", no: "out", inspect: "inspect" };
   import { packClient } from "./client";
   import { Level, type RuleExplain, type TermExplain } from "./types";
 
@@ -32,6 +35,7 @@
     return () => (stale = true);
   });
 
+  const EDGE: Record<string, string> = { ok: "var(--pin-normal)", break: "var(--pin-sequence)", no: "var(--pin-none)", inspect: "var(--pin-inspect)" };
   function verdict(l: number): { text: string; cls: string } {
     if (l >= Level.Normal) return { text: "In logic.", cls: "ok" };
     if (l === Level.SequenceBreak) return { text: "Sequence break: reachable, but an optional requirement is missing.", cls: "break" };
@@ -39,12 +43,12 @@
     return { text: "Not in logic.", cls: "no" };
   }
 
-  /** ✓, ✗, or △ for a missing optional term (a sequence break). */
-  function mark(t: TermExplain): { sym: string; cls: string } {
-    if (t.level >= Level.Normal) return { sym: "✓", cls: "ok" };
-    if (t.wrap === "optional") return { sym: "△", cls: "break" };
-    if (t.wrap === "inspect" && t.level > Level.None) return { sym: "✓", cls: "ok" };
-    return { sym: "✗", cls: "no" };
+  /** Met, not met, or a missing optional term (a sequence break). */
+  function mark(t: TermExplain): { cls: string } {
+    if (t.level >= Level.Normal) return { cls: "ok" };
+    if (t.wrap === "optional") return { cls: "break" };
+    if (t.wrap === "inspect" && t.level > Level.None) return { cls: "ok" };
+    return { cls: "no" };
   }
 
   /** An item code term shows its count only when it needs more than one. */
@@ -56,7 +60,7 @@
 {#snippet term(t: TermExplain)}
   {@const m = mark(t)}
   <li>
-    <span class="mark {m.cls}">{m.sym}</span>
+    <span class="mark {m.cls}"><StateIcon kind={KIND[m.cls]} /></span>
     {#if isCode(t)}
       {@const it = t.items[0]}
       <span class="name">{t.text}</span>{(it.need ?? 1) > 1 ? `: ${it.have} of ${it.need}` : ""}
@@ -76,14 +80,15 @@
   </li>
 {/snippet}
 
-<div class="explain">
+<!-- The box's edge takes the verdict's color. -->
+<div class="explain" style:--edge={result && !error ? EDGE[verdict(result.level).cls] : null}>
   {#if error}
     <p class="error">{error}</p>
   {:else if !result}
     <p class="dim">Checking the pack's rules…</p>
   {:else}
     {@const v = verdict(result.level)}
-    <p class={v.cls}>{v.text}</p>
+    <p class="verdict {v.cls}">{v.text}</p>
     {#each result.scopes as sc, i (i)}
       <div class="block">
         <span class="label">{sc.kind === "location" ? sc.name : "This check"}</span>
@@ -106,47 +111,58 @@
 
 <style>
   .explain {
-    font-size: 0.8rem;
-    padding: 0.3rem 0.5rem 0.4rem;
-    margin: 0.15rem 0 0.3rem;
-    border-left: 2px solid var(--border);
+    --edge: var(--border);
+    font-size: var(--text-sm);
+    padding: var(--space-2) var(--space-3) var(--space-2);
+    margin: var(--space-1) 0 var(--space-2);
+    border-left: 2px solid var(--edge);
     background: var(--bg-bar);
-    border-radius: 0 4px 4px 0;
+    border-radius: 0 var(--radius) var(--radius) 0;
   }
   p {
-    margin: 0 0 0.25rem;
+    margin: 0 0 var(--space-1);
+  }
+  .verdict {
+    font-weight: 600;
   }
   .block {
-    margin-top: 0.25rem;
+    margin-top: var(--space-1);
   }
   .label {
     color: var(--text-dim);
     font-weight: 600;
-    margin-right: 0.3rem;
+    margin-right: var(--space-2);
   }
   ul {
-    margin: 0.1rem 0 0;
-    padding-left: 0.2rem;
+    margin: var(--space-0) 0 0;
+    padding-left: var(--space-1);
     list-style: none;
   }
   .alt {
-    margin-top: 0.2rem;
-    padding-left: 0.4rem;
+    margin-top: var(--space-1);
+    padding-left: var(--space-2);
     border-left: 2px solid transparent;
   }
   .alt.best {
     border-left-color: var(--border);
   }
+  /* Wrapped lines hang past the mark, so the marks stay a clean column. */
+  li {
+    padding-left: 1.2em;
+  }
   .mark {
     display: inline-block;
-    width: 1em;
+    width: 1.2em;
+    margin-left: -1.2em;
     font-weight: 700;
+  }
+  .mark :global(svg) {
+    vertical-align: -2px;
   }
   .name {
     font-weight: 600;
   }
   .count {
-    margin-left: 1.2em;
     color: var(--text-dim);
   }
   .ok {
@@ -156,7 +172,7 @@
     color: var(--pin-none);
   }
   .break {
-    color: #ffff20;
+    color: var(--pin-sequence);
   }
   .inspect {
     color: var(--pin-inspect);

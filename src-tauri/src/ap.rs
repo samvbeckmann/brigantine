@@ -13,6 +13,7 @@ use std::{
 use brigantine_ap::{
     ConnEvent, ConnHandle, ConnectParams, DataPackageCache, Session, SlotId, Snapshot, TrackerEvent, UiEvent,
     connection,
+    observe::{self, ObserveHandle, Progress},
     protocol::{ClientMessage, HintStatus},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -21,6 +22,7 @@ use tokio::sync::mpsc;
 use crate::{AppState, commands::CommandError};
 
 pub const EVENT: &str = "ap-event";
+pub const PROGRESS_EVENT: &str = "ap-progress";
 
 struct SlotConn {
     params: ConnectParams,
@@ -41,6 +43,10 @@ pub struct ApManager {
     events: mpsc::UnboundedSender<Tagged>,
     /// Taken by [`start_pump`].
     receiver: Mutex<Option<mpsc::UnboundedReceiver<Tagged>>>,
+    /// Tracker logins to other players' slots, by (team, slot).
+    observers: Mutex<HashMap<(i64, i64), ObserveHandle>>,
+    /// Their last progress, by (team, slot).
+    progress: Mutex<HashMap<(i64, i64), Progress>>,
 }
 
 impl ApManager {
@@ -55,6 +61,8 @@ impl ApManager {
             next_id: AtomicU32::new(1),
             events: tx,
             receiver: Mutex::new(Some(rx)),
+            observers: Mutex::new(HashMap::new()),
+            progress: Mutex::new(HashMap::new()),
         }
     }
 
@@ -83,6 +91,10 @@ impl ApManager {
 
     pub(crate) fn tracker_replay(&self, id: SlotId) -> Vec<brigantine_ap::TrackerEvent> {
         self.session.lock().unwrap().tracker_replay(id)
+    }
+
+    pub fn foreign_hint_views(&self, hints: &[(i64, brigantine_ap::protocol::Hint)]) -> Vec<brigantine_ap::session::HintView> {
+        self.session.lock().unwrap().foreign_hint_views(hints)
     }
 
     pub(crate) fn send_to(&self, id: SlotId, msg: ClientMessage) -> Result<(), CommandError> {
@@ -149,6 +161,20 @@ pub fn start_pump(app: AppHandle, state: &AppState) {
                 .tracker
                 .iter()
                 .any(|e| !matches!(e, TrackerEvent::Retrieved { .. } | TrackerEvent::SetReply { .. } | TrackerEvent::Bounced { .. }));
+            // Before the update below, so a reconnect watches the
+            // position key again.
+            for e in &applied.tracker {
+                match e {
+                    TrackerEvent::Connected { .. } => state.ut.slot_connected(id),
+                    TrackerEvent::Retrieved { keys, .. } => {
+                        for (k, v) in keys {
+                            state.ut.stored(id, k, v);
+                        }
+                    }
+                    TrackerEvent::SetReply { key, value, .. } => state.ut.stored(id, key, value),
+                    _ => {}
+                }
+            }
             if hints_changed || ut_relevant {
                 state.ut.slot_changed(id);
             }
@@ -163,7 +189,7 @@ fn emit_all(app: &AppHandle, events: impl IntoIterator<Item = UiEvent>) {
     }
 }
 
-/// Normalised server address, for comparing slots' servers.
+/// Normalized server address, for comparing slots' servers.
 fn same_server(a: &str, b: &str) -> bool {
     connection::candidate_urls(a) == connection::candidate_urls(b)
 }
@@ -178,6 +204,49 @@ pub fn ap_snapshot(state: State<'_, AppState>) -> Snapshot {
 pub async fn ap_connect(
     app: AppHandle,
     state: State<'_, AppState>,
+    server: String,
+    slot: String,
+    password: String,
+) -> Result<SlotId, CommandError> {
+    add_slot(&app, &state, server, slot, password)
+}
+
+/// Connects the profile's saved slots marked auto-connect, once at startup.
+/// They log in without a password; a room that needs one shows the error on
+/// the slot, and the user can connect it from the bar as before.
+pub fn auto_connect(app: AppHandle) {
+    let settings = {
+        let state = app.state::<AppState>();
+        let profile = state.profile.lock().unwrap();
+        match profile.load_settings() {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("auto-connect: could not read settings: {e}");
+                return;
+            }
+        }
+    };
+    if settings.server.trim().is_empty() {
+        return;
+    }
+    let slots: Vec<String> = settings.connections.into_iter().filter(|c| c.auto_connect).map(|c| c.slot).collect();
+    if slots.is_empty() {
+        return;
+    }
+    // On the async runtime, where the connections run.
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        for slot in slots {
+            if let Err(e) = add_slot(&app, &state, settings.server.clone(), slot.clone(), String::new()) {
+                log::warn!("auto-connect {slot}: {e:?}");
+            }
+        }
+    });
+}
+
+fn add_slot(
+    app: &AppHandle,
+    state: &AppState,
     server: String,
     slot: String,
     password: String,
@@ -222,7 +291,7 @@ pub async fn ap_connect(
         },
     );
     let added = state.ap.session.lock().unwrap().add_slot(id, &slot);
-    emit_all(&app, [added]);
+    emit_all(app, [added]);
     state.ap.start(id);
     Ok(id)
 }
@@ -256,6 +325,8 @@ pub fn ap_remove(app: AppHandle, state: State<'_, AppState>, id: SlotId) {
     state.ap.conns.lock().unwrap().remove(&id); // dropping the handle closes it
     state.ut.slot_removed(id);
     let events = state.ap.session.lock().unwrap().remove_slot(id);
+    // After the session forgets it, so the pack's rebind can't pick it again.
+    state.packs.slot_removed(id);
     emit_all(&app, events);
 }
 
@@ -288,4 +359,43 @@ pub fn ap_update_hint(
             status,
         },
     )
+}
+
+/// Starts or stops tracker logins to every other player's slot, for their
+/// progress. Safe to call again: players already followed are kept, and
+/// players who joined the room since are added. Async so the logins start on
+/// the async runtime.
+#[tauri::command]
+pub async fn ap_observe(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<Vec<Progress>, CommandError> {
+    let ap = &state.ap;
+    if !enabled {
+        ap.observers.lock().unwrap().clear();
+        ap.progress.lock().unwrap().clear();
+        return Ok(Vec::new());
+    }
+    let server = {
+        let conns = ap.conns.lock().unwrap();
+        conns.values().find(|c| c.handle.is_some()).map(|c| c.params.server.clone())
+    };
+    let Some(server) = server else { return Ok(Vec::new()) };
+    let others = ap.session.lock().unwrap().other_players();
+    let mut observers = ap.observers.lock().unwrap();
+    // Players who became the user's own (or left) are dropped.
+    observers.retain(|k, _| others.iter().any(|(t, s, _)| (*t, *s) == *k));
+    ap.progress.lock().unwrap().retain(|k, _| others.iter().any(|(t, s, _)| (*t, *s) == *k));
+    for (team, slot, name) in others {
+        if observers.contains_key(&(team, slot)) {
+            continue;
+        }
+        let app = app.clone();
+        let sink: observe::ProgressSink = Arc::new(move |p: Progress| {
+            let state = app.state::<AppState>();
+            state.ap.progress.lock().unwrap().insert((p.team, p.slot), p.clone());
+            let _ = app.emit(PROGRESS_EVENT, &p);
+        });
+        let h = observe::observe(server.clone(), team, slot, name, ap.uuid.clone(), sink);
+        observers.insert((team, slot), h);
+    }
+    let list = ap.progress.lock().unwrap().values().cloned().collect();
+    Ok(list)
 }

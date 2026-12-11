@@ -22,7 +22,7 @@ export interface PanelDef {
 }
 
 export const PANELS: PanelDef[] = [
-  { id: "map", title: "Map", blurb: "PopTracker pack maps with pins coloured by logic.", milestone: 2, component: MapPanel },
+  { id: "map", title: "Map", blurb: "PopTracker pack maps with pins colored by logic.", milestone: 2, component: MapPanel },
   { id: "items", title: "Items", blurb: "The pack's item grid, filled in from received items.", milestone: 2, component: ItemsPanel },
   { id: "logic", title: "In Logic", blurb: "Unchecked locations grouped by region: in logic, sequence break, out of logic.", milestone: 4, component: LogicPanel },
   { id: "chat", title: "Chat", blurb: "Player chat and server messages, with a send box.", milestone: 1, component: ChatPanel },
@@ -30,7 +30,7 @@ export const PANELS: PanelDef[] = [
   { id: "personal", title: "Personal Feed", blurb: "Only items and hints to or from your slots.", milestone: 1, component: FeedPanel },
   { id: "hints", title: "Hints", blurb: "Sortable table of hints for your slots, with hint status.", milestone: 1, component: HintsPanel },
   { id: "received", title: "Received Items", blurb: "Everything your slots have received, with counts.", milestone: 1, component: ReceivedPanel },
-  { id: "overview", title: "Overview", blurb: "Every player's game, status and progress.", milestone: 5, component: OverviewPanel },
+  { id: "overview", title: "Tracker", blurb: "Progress bars for every player and the whole multiworld.", milestone: 5, component: OverviewPanel },
 ];
 
 export const panelById = new Map(PANELS.map((p) => [p.id, p]));
@@ -47,7 +47,7 @@ const DEFAULT_PLACEMENT: Record<string, AddPanelOptions["position"]> = {
   items: { referencePanel: "map", direction: "below" },
 };
 
-/** Where a panel opened from the menu goes, when that neighbour is open. */
+/** Where a panel opened from the menu goes, when that neighbor is open. */
 const HOME: Record<string, string> = {
   map: "items",
   items: "map",
@@ -86,7 +86,7 @@ export function applyDefaultLayout(api: DockviewApi) {
   requestAnimationFrame(() => {
     const { width, height } = api;
     api.getPanel("logic")?.group.api.setSize({ width: Math.max(300, Math.round(width * 0.3)) });
-    // Resizing one group in a column takes space from its neighbour, so set
+    // Resizing one group in a column takes space from its neighbor, so set
     // the bottom two and then the map, which absorbs what is left.
     api.getPanel("chat")?.group.api.setSize({ height: Math.round(height * 0.28) });
     api.getPanel("items")?.group.api.setSize({ height: Math.round(height * 0.16) });

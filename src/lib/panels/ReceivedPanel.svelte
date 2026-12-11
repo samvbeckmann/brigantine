@@ -2,6 +2,7 @@
   // Every item the user's slots have received. "Collapse" groups repeats of
   // the same item into one row with a count.
   import { ap } from "../ap/store.svelte";
+  import Select from "../ui/Select.svelte";
   import type { PanelDef } from "../panels";
   import { itemClass } from "../ap/types";
 
@@ -57,10 +58,12 @@
   <div class="toolbar">
     <input placeholder="Filter" bind:value={filter} aria-label="Filter received items" />
     {#if ap.slots.length > 1}
-      <select bind:value={slotFilter} aria-label="Slot">
-        <option value="all">All slots</option>
-        {#each ap.slots as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-      </select>
+      <Select
+        label="Slot"
+        value={slotFilter}
+        options={[{ value: "all" as typeof slotFilter, label: "All slots" }, ...ap.slots.map((s) => ({ value: s.id as typeof slotFilter, label: s.name }))]}
+        onchange={(v) => (slotFilter = v)}
+      />
     {/if}
     <label><input type="checkbox" bind:checked={collapse} /> Collapse</label>
   </div>
@@ -96,31 +99,7 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    font-size: 0.85rem;
-  }
-  .toolbar {
-    display: flex;
-    gap: 0.6rem;
-    align-items: center;
-    padding: 0.3rem 0.4rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .toolbar input[placeholder] {
-    flex: 1;
-    min-width: 0;
-  }
-  .toolbar label {
-    display: flex;
-    gap: 0.3rem;
-    align-items: center;
-    color: var(--text-dim);
-  }
-  select {
-    font: inherit;
-    color: inherit;
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 4px;
+    font-size: var(--text-md);
   }
   .scroll {
     flex: 1;
@@ -135,18 +114,13 @@
     top: 0;
     background: var(--bg-bar);
     text-align: left;
-    padding: 0.3rem 0.5rem;
+    padding: var(--space-2) var(--space-3);
   }
   td {
-    padding: 0.2rem 0.5rem;
+    padding: var(--space-1) var(--space-3);
     border-bottom: 1px solid var(--border);
   }
   .count {
     color: var(--text-dim);
-  }
-  .empty {
-    text-align: center;
-    color: var(--text-dim);
-    padding: 2rem;
   }
 </style>

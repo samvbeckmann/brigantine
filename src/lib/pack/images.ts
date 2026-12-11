@@ -165,7 +165,7 @@ export function gap(v: unknown, fallback: [number, number]): [number, number] {
   return fallback;
 }
 
-/** `#RRGGBB` or `#AARRGGBB` → CSS colour. */
+/** `#RRGGBB` or `#AARRGGBB` → CSS color. */
 export function cssColor(v: unknown): string | null {
   if (typeof v !== "string" || !v.startsWith("#")) return null;
   const hex = v.slice(1);

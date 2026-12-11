@@ -1,71 +1,51 @@
 <script lang="ts">
-  // Everyone in the multiworld: game, client status and progress. Status
-  // comes from the server's data storage; checks for other players come
-  // from the web host's tracker when the room's address is given.
-  import { onDestroy } from "svelte";
+  // The Tracker: everyone in the multiworld with a progress bar each, and the
+  // whole multiworld's checks on top. Status comes from the server's data
+  // storage. Checks: the user's own slots know theirs; other players' come
+  // from read-only tracker logins to their slots, else from the web host's
+  // tracker when the room's address is set in the top bar.
+  import { onDestroy, onMount } from "svelte";
   import { ap } from "../ap/store.svelte";
   import { CLIENT_STATUS_LABEL } from "../ap/types";
-  import { fetchWebTracker, openExternal, type WebTracker } from "../overview/client";
+  import { observe, onProgress, type SlotProgress } from "../overview/client";
+  import { webTracker } from "../overview/store.svelte";
   import type { PanelDef } from "../panels";
 
   let { def: _def }: { def: PanelDef } = $props();
 
-  const REFRESH_MS = 60_000;
-  const storageKey = (seed: string) => `brigantine.webTracker.${seed}`;
-
-  let url = $state("");
-  let web: WebTracker | null = $state(null);
-  let loading = $state(false);
   let error: string | null = $state(null);
-  let fetchedAt: Date | null = $state(null);
-  let timer: ReturnType<typeof setInterval> | null = null;
 
-  // The address is remembered per seed.
+  // Other players' progress from tracker logins, by "team:slot".
+  let observed: Record<string, SlotProgress> = $state({});
+  const keep = (p: SlotProgress) => (observed = { ...observed, [`${p.team}:${p.slot}`]: p });
+
   let seed: string | null = null;
   $effect(() => {
     const s = ap.room?.seed ?? null;
     if (s === seed) return;
     seed = s;
-    web = null;
     error = null;
-    url = s ? (localStorage.getItem(storageKey(s)) ?? "") : "";
-    schedule();
+    observed = {};
   });
 
-  async function refresh() {
-    if (!url.trim()) return;
-    loading = true;
-    try {
-      web = await fetchWebTracker(url);
-      error = null;
-      fetchedAt = new Date();
-    } catch (e) {
-      error = String(e);
-    } finally {
-      loading = false;
-    }
-  }
+  // Follow every other player while a slot is connected; asking again when
+  // players join picks up the new ones.
+  $effect(() => {
+    const on = ap.connected.length > 0 && !!ap.room;
+    void ap.room?.players.length;
+    void ap.connected.length;
+    if (!on) observed = {};
+    observe(on).then((list) => list.forEach(keep), (e) => (error = String(e)));
+  });
 
-  function schedule() {
-    if (timer) clearInterval(timer);
-    timer = null;
-    if (!url.trim()) return;
-    void refresh();
-    timer = setInterval(refresh, REFRESH_MS);
-  }
-
-  function save() {
-    url = url.trim();
-    if (seed) {
-      if (url) localStorage.setItem(storageKey(seed), url);
-      else localStorage.removeItem(storageKey(seed));
-    }
-    if (!url) web = null;
-    schedule();
-  }
+  let unlisten: (() => void) | null = null;
+  onMount(() => {
+    onProgress(keep).then((u) => (unlisten = u));
+  });
 
   onDestroy(() => {
-    if (timer) clearInterval(timer);
+    unlisten?.();
+    void observe(false);
   });
 
   type Row = {
@@ -77,26 +57,32 @@
     done: number | null;
     total: number | null;
     activity: string | null;
+    /** Why live counts are missing for this player. */
+    note: string | null;
   };
 
   const rows = $derived.by((): Row[] => {
     const room = ap.room;
     if (!room) return [];
-    const webBy = new Map((web?.players ?? []).map((p) => [`${p.team}:${p.player}`, p]));
+    const webBy = new Map((webTracker.data?.players ?? []).map((p) => [`${p.team}:${p.player}`, p]));
     return room.players.map((p) => {
       const key = `${p.team}:${p.slot}`;
       const w = webBy.get(key);
-      // Our own slots know their progress exactly, without the web host.
+      // Our own slots know their progress exactly, without the web host;
+      // then a live tracker login; then the web host.
       const own = ap.connected.find((s) => s.team === p.team && s.slot === p.slot);
+      const o = observed[key];
+      const liveOk = !!o && o.total > 0;
       return {
         key,
         name: p.name,
         game: p.game,
         me: p.me,
         status: p.status ?? w?.status ?? null,
-        done: own ? own.checked : (w?.checks_done ?? null),
-        total: own ? own.total : (w?.total ?? null),
+        done: own ? own.checked : liveOk ? o.checked : (w?.checks_done ?? null),
+        total: own ? own.total : liveOk ? o.total : (w?.total ?? null),
         activity: w?.last_activity ?? null,
+        note: !own && o?.error ? o.error : null,
       };
     });
   });
@@ -106,7 +92,6 @@
     return {
       done: known.reduce((n, r) => n + r.done!, 0),
       total: known.reduce((n, r) => n + r.total!, 0),
-      goals: rows.filter((r) => r.status === 30).length,
       known: known.length,
     };
   });
@@ -130,30 +115,22 @@
   {#if !ap.room}
     <p class="empty">Connect a slot to see the multiworld.</p>
   {:else}
-    <div class="toolbar">
-      <input
-        placeholder="Room address for everyone's checks, e.g. https://archipelago.gg/room/…"
-        bind:value={url}
-        onchange={save}
-        onkeydown={(e) => e.key === "Enter" && save()}
-        aria-label="Web host room address"
-      />
-      {#if url.trim()}
-        <button onclick={refresh} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
-      {/if}
-      {#if web}
-        <button onclick={() => openExternal(web!.tracker_url)} title={web.tracker_url}>Open tracker</button>
-      {/if}
-    </div>
     {#if error}<p class="error">{error}</p>{/if}
-    <div class="summary">
-      <span>Seed <code>{ap.room.seed}</code></span>
-      {#if ap.room.server_version}<span>Server {ap.room.server_version}</span>{/if}
-      <span>Hint cost {ap.room.hint_cost}%</span>
-      <span>{totals.goals} of {rows.length} at goal</span>
-      {#if totals.known}<span>{totals.done} / {totals.total} checks ({pct(totals.done, totals.total)}%){totals.known < rows.length ? ` for ${totals.known} players` : ""}</span>{/if}
-      {#if fetchedAt}<span class="dim">Web tracker read {fetchedAt.toLocaleTimeString()}</span>{/if}
+    <div class="overall">
+      <div class="overall-head">
+        <span class="title">All checks</span>
+        {#if totals.known}
+          <span
+            ><span class="num strong">{totals.done}</span> / <span class="num">{totals.total}</span>
+            <span class="dim">· <span class="num">{pct(totals.done, totals.total)}</span>%{totals.known < rows.length ? ` · ${totals.known} of ${rows.length} players known` : ""}</span></span
+          >
+        {:else}
+          <span class="dim">no counts yet</span>
+        {/if}
+      </div>
     </div>
+    <!-- Edge to edge and square, like the In Logic bar: the line under the head. -->
+    <div class="bar big"><div style:width="{pct(totals.done, totals.total)}%"></div></div>
     <div class="scroll">
       <table>
         <thead>
@@ -167,10 +144,14 @@
               <td class="status s{r.status ?? 0}">{r.status === null ? "—" : (CLIENT_STATUS_LABEL[r.status] ?? r.status)}</td>
               <td class="progress">
                 {#if r.done !== null && r.total !== null}
+                  {@const p = pct(r.done, r.total)}
                   <div class="cell">
-                    <div class="bar" title="{pct(r.done, r.total)}%"><div style:width="{pct(r.done, r.total)}%"></div></div>
-                    <span>{r.done} / {r.total}</span>
+                    <div class="bar"><div style:width="{p}%"></div></div>
+                    <span class="count num">{r.done} / {r.total}</span>
+                    <span class="pct num">{p}%</span>
                   </div>
+                {:else if r.note}
+                  <span class="dim">{r.note}</span>
                 {:else}
                   <span class="dim">—</span>
                 {/if}
@@ -180,9 +161,6 @@
           {/each}
         </tbody>
       </table>
-      {#if !web && !url.trim()}
-        <p class="hint">Checks for players you are not connected as come from the web host's tracker: paste the room's address above.</p>
-      {/if}
     </div>
   {/if}
 </div>
@@ -192,24 +170,27 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    font-size: 0.85rem;
+    font-size: var(--text-md);
   }
-  .toolbar {
+  .overall {
+    padding: var(--space-2) var(--space-3);
+  }
+  .overall-head {
     display: flex;
-    gap: 0.4rem;
-    padding: 0.3rem 0.4rem;
-    border-bottom: 1px solid var(--border);
+    justify-content: space-between;
+    gap: var(--space-5);
   }
-  .toolbar input {
-    flex: 1;
+  .strong {
+    font-weight: 600;
+  }
+  .overall .title {
+    font-weight: 600;
+  }
+  .bar.big {
+    flex: none;
+    height: 5px;
     min-width: 0;
-  }
-  .summary {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem 1rem;
-    padding: 0.3rem 0.6rem;
-    border-bottom: 1px solid var(--border);
+    border-radius: 0;
   }
   .scroll {
     flex: 1;
@@ -225,10 +206,10 @@
     background: var(--bg-bar);
     text-align: left;
     font-weight: 600;
-    padding: 0.3rem 0.5rem;
+    padding: var(--space-2) var(--space-3);
   }
   td {
-    padding: 0.2rem 0.5rem;
+    padding: var(--space-1) var(--space-3);
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
@@ -238,19 +219,30 @@
   .cell {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--space-3);
   }
+  /* Progress in the accent on a quiet track; square, like the In Logic bar. */
   .bar {
     flex: 1;
-    height: 6px;
+    height: 5px;
     min-width: 3rem;
-    border-radius: 3px;
-    background: var(--bg-bar);
+    background: var(--bg-hover);
     overflow: hidden;
   }
   .bar div {
     height: 100%;
-    background: var(--pin-normal);
+    background: var(--accent);
+  }
+  .count,
+  .pct {
+    text-align: right;
+  }
+  .count {
+    min-width: 4.5rem;
+  }
+  .pct {
+    min-width: 2.8rem;
+    color: var(--text-dim);
   }
   tr.goal .bar div {
     background: var(--pin-inspect);
@@ -271,13 +263,8 @@
     color: var(--text-dim);
   }
   .hint,
-  .empty {
-    color: var(--text-dim);
-    padding: 1rem;
-    text-align: center;
-  }
   .error {
-    margin: 0.3rem 0.5rem;
+    margin: var(--space-2) var(--space-3);
     color: var(--danger);
   }
 </style>

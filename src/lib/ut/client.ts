@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { Explanation, UtSnapshot } from "./types";
+import type { Explanation, PositionPoint, UtSnapshot } from "./types";
 
 export interface UtClient {
   snapshot(): Promise<UtSnapshot>;
@@ -13,6 +13,8 @@ export interface UtClient {
   stop(): Promise<void>;
   refresh(): Promise<void>;
   explain(slot: number, location: number): Promise<Explanation>;
+  /** The player's position on one of the pack's maps (by index). */
+  position(slot: number, map: number): Promise<PositionPoint[]>;
 }
 
 const tauriClient: UtClient = {
@@ -23,6 +25,7 @@ const tauriClient: UtClient = {
   stop: () => invoke("ut_stop"),
   refresh: () => invoke("ut_refresh"),
   explain: (slot, location) => invoke("ut_explain", { slot, location }),
+  position: (slot, map) => invoke("ut_position", { slot, map }),
 };
 
 const unsupported = () => Promise.reject(new Error("Universal Tracker needs the desktop app."));
@@ -30,6 +33,7 @@ const browserClient: UtClient = {
   snapshot: async () => ({
     status: { ap_dir: null, ut_installed: false, bridge: "missing", state: "stopped", error: null, ap_version: null, ut_version: null },
     slots: {},
+    positions: {},
   }),
   subscribe: async () => () => {},
   installBridge: unsupported,
@@ -37,6 +41,7 @@ const browserClient: UtClient = {
   stop: unsupported,
   refresh: async () => {},
   explain: unsupported,
+  position: async () => [],
 };
 
 export const utClient: UtClient = isTauri ? tauriClient : browserClient;

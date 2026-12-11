@@ -194,7 +194,7 @@ export interface DynState {
   logic: LogicInfo;
 }
 
-/** Where pin colours come from: the pack's rules or Universal Tracker. */
+/** Where pin colors come from: the pack's rules or Universal Tracker. */
 export type LogicSource = "auto" | "pack" | "ut";
 
 export interface LogicInfo {
@@ -258,4 +258,22 @@ export interface ScopeExplain {
 export interface RuleExplain {
   level: number;
   scopes: ScopeExplain[];
+}
+
+/** An unchecked location of the tracked slot, rated by the pack's rules. */
+export interface PackLocationLevel {
+  id: number;
+  name: string;
+  /** See Level. */
+  level: number;
+  /** The section to explain it with. */
+  section: number;
+  /** The pack location it belongs to. */
+  group: string;
+  hinted: boolean;
+}
+
+export interface PackLocationLevels {
+  slot: number | null;
+  locations: PackLocationLevel[];
 }

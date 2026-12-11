@@ -13,7 +13,7 @@ use zip::ZipArchive;
 
 use crate::PackError;
 
-/// Normalises a pack-relative path: `\` to `/`, no leading `./` or `/`,
+/// Normalizes a pack-relative path: `\` to `/`, no leading `./` or `/`,
 /// `.` segments dropped and `..` resolved. Returns `None` for a path that
 /// would leave the pack.
 pub fn normalize(path: &str) -> Option<String> {

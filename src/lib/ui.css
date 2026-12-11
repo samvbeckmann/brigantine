@@ -1,0 +1,104 @@
+/* Shared building blocks, so every panel and menu is put together the
+   same way. Sizes and colors come from theme.css. */
+
+/* A panel's control row: filters, pickers and toggles above its content. */
+.toolbar {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.toolbar input[placeholder] {
+  flex: 1;
+  min-width: 0;
+}
+.toolbar label {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* What a panel says when it has nothing to show. */
+.empty {
+  text-align: center;
+  color: var(--text-dim);
+  padding: var(--space-6);
+}
+
+/* A checkbox with its label, as in menus. */
+.toggle {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+}
+.toggle input {
+  margin: 0;
+}
+
+/* A labeled input stacked in a menu. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+/* Dropdown menus: positioned under their trigger, inside a relative root. */
+.menu-root {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 100;
+  min-width: 12rem;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+.menu button[role="menuitem"] {
+  text-align: left;
+  background: none;
+  border: none;
+}
+.menu button[role="menuitem"]:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.menu button[role="menuitem"]:disabled {
+  color: var(--text-dim);
+  cursor: default;
+}
+.menu hr {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: var(--space-2) 0;
+}
+.menu p {
+  margin: var(--space-1) var(--space-2);
+}
+.menu .note {
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+/* Muted supporting text. */
+.dim {
+  color: var(--text-dim);
+}
+
+/* Lucide icons sit on the text's baseline and never squash. */
+svg.lucide {
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+}

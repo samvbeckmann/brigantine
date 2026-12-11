@@ -12,7 +12,7 @@ export type Part =
   | { type: "color"; text: string; color: string }
   | { type: "hint_status"; text: string; status: number };
 
-export type MessageKind = "chat" | "item" | "hint" | "system" | "command" | "local";
+export type MessageKind = "chat" | "item" | "hint" | "system" | "command" | "local" | "death_link";
 
 export interface LogEntry {
   id: number;
@@ -127,7 +127,7 @@ export const HINT_STATUS_LABEL: Record<number, string> = {
 
 export const ITEM_FLAGS = { progression: 1, useful: 2, trap: 4 } as const;
 
-/** CSS class for an item's classification, matching Archipelago's colours. */
+/** CSS class for an item's classification, matching Archipelago's colors. */
 export function itemClass(flags: number): string {
   if (flags & ITEM_FLAGS.trap) return "item-trap";
   if (flags & ITEM_FLAGS.progression) return "item-progression";

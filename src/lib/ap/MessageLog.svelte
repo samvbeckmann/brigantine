@@ -53,7 +53,7 @@
   <div class="list" bind:this={list} onscroll={onScroll} role="log" aria-live="polite">
     {#each shown as e (e.id)}
       <div class="row kind-{e.kind}">
-        <span class="time">{fmt.format(e.time)}</span>
+        <span class="time num">{fmt.format(e.time)}</span>
         <span class="text"><Parts parts={e.parts} /></span>
       </div>
     {:else}
@@ -74,12 +74,6 @@
     flex-direction: column;
     min-height: 0;
   }
-  .toolbar {
-    display: flex;
-    gap: 0.4rem;
-    padding: 0.3rem 0.4rem;
-    border-bottom: 1px solid var(--border);
-  }
   .filter {
     flex: 1;
     min-width: 0;
@@ -87,14 +81,14 @@
   .list {
     flex: 1;
     overflow-y: auto;
-    padding: 0.2rem 0;
-    font-size: 0.85rem;
+    padding: var(--space-1) 0;
+    font-size: var(--text-md);
     user-select: text;
   }
   .row {
     display: flex;
-    gap: 0.5rem;
-    padding: 0.08rem 0.5rem;
+    gap: var(--space-3);
+    padding: var(--space-0) var(--space-3);
     line-height: 1.35;
   }
   .row:hover {
@@ -112,19 +106,17 @@
   .kind-system .text {
     color: var(--text-dim);
   }
+  .kind-death_link .text {
+    color: #e2847a;
+  }
   .kind-command .text {
     color: #b7c4d4;
-  }
-  .empty {
-    color: var(--text-dim);
-    text-align: center;
-    margin-top: 2rem;
   }
   .jump {
     position: absolute;
     right: 1rem;
     bottom: 3.2rem;
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
   }
 </style>

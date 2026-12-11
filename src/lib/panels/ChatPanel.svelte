@@ -2,6 +2,7 @@
   // Chat, server messages and command replies, with a send box. `!` commands
   // such as `!hint` are sent to the server like any chat line.
   import MessageLog from "../ap/MessageLog.svelte";
+  import Select from "../ui/Select.svelte";
   import { ap } from "../ap/store.svelte";
   import type { PanelDef } from "../panels";
   import { apClient } from "../ap/client";
@@ -49,11 +50,7 @@
 <MessageLog include={(e) => CHAT_KINDS.has(e.kind)} empty="Connect a slot to see chat.">
   <form class="send" onsubmit={send}>
     {#if ap.connected.length > 1}
-      <select bind:value={ap.chatAs} aria-label="Send as">
-        {#each ap.connected as s (s.id)}
-          <option value={s.id}>{s.name}</option>
-        {/each}
-      </select>
+      <Select label="Send as" value={ap.chatAs} options={ap.connected.map((s) => ({ value: s.id as number | null, label: s.name }))} onchange={(v) => (ap.chatAs = v)} />
     {/if}
     <input
       bind:value={text}
@@ -70,24 +67,17 @@
 <style>
   .send {
     display: flex;
-    gap: 0.35rem;
-    padding: 0.35rem 0.4rem;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-2);
     border-top: 1px solid var(--border);
   }
   .send input {
     flex: 1;
     min-width: 0;
   }
-  select {
-    font: inherit;
-    color: inherit;
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-  }
   .error {
-    margin: 0 0.5rem 0.3rem;
+    margin: 0 var(--space-3) var(--space-2);
     color: var(--danger);
-    font-size: 0.8rem;
+    font-size: var(--text-sm);
   }
 </style>

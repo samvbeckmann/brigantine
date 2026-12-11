@@ -2,6 +2,7 @@
   // Server address and slot entry, plus one chip per slot showing its
   // connection state and check progress. Saved slots from the profile appear
   // as dashed chips for one-click reconnecting.
+  import X from "@lucide/svelte/icons/x";
   import { ap } from "./store.svelte";
   import { apClient } from "./client";
   import type { Settings } from "../backend";
@@ -107,7 +108,7 @@
     />
     <input placeholder="Slot name" bind:value={slot} aria-label="Slot name" />
     <input type="password" placeholder="Password" bind:value={password} class="password" aria-label="Room password" />
-    <button type="submit" disabled={!server.trim() || !slot.trim()}>{ap.slots.length ? "Add slot" : "Connect"}</button>
+    <button type="submit" class="primary" disabled={!server.trim() || !slot.trim()}>{ap.slots.length ? "Add slot" : "Connect"}</button>
   </form>
 
   <div class="chips">
@@ -116,7 +117,7 @@
         <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu">
           <span class="dot" aria-hidden="true"></span>
           <span class="name">{s.name}</span>
-          {#if s.total}<span class="progress">{s.checked}/{s.total}</span>{/if}
+          {#if s.total}<span class="progress num">{s.checked}/{s.total}</span>{/if}
         </button>
         {#if menuFor === s.id}
           <div class="menu" role="menu">
@@ -137,7 +138,7 @@
         <button class="chip-main" onclick={() => connect(c.slot, password)} disabled={!server.trim()} title="Connect {c.slot}">
           <span class="name">{c.slot}</span>
         </button>
-        <button class="forget" onclick={() => forget(c.slot)} title="Forget {c.slot}" aria-label="Forget {c.slot}">✕</button>
+        <button class="forget" onclick={() => forget(c.slot)} title="Forget {c.slot}" aria-label="Forget {c.slot}"><X size={13} /></button>
       </div>
     {/each}
   </div>
@@ -147,15 +148,20 @@
 
 <style>
   .bar {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 0.6rem;
-    min-width: 0;
+    gap: var(--space-3);
+    /* never squeezed under its own chips */
+    min-width: min-content;
     flex: 1;
   }
   .connect {
     display: flex;
-    gap: 0.35rem;
+    gap: var(--space-2);
+  }
+  .connect button {
+    white-space: nowrap;
   }
   .server {
     width: 12rem;
@@ -168,25 +174,27 @@
   }
   .chips {
     display: flex;
-    gap: 0.35rem;
+    gap: var(--space-2);
     flex-wrap: wrap;
-    min-width: 0;
+    /* never narrower than one chip: the error beside it gives way instead */
+    min-width: min-content;
   }
   .chip {
     position: relative;
     display: flex;
     border: 1px solid var(--border);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--bg-panel);
   }
   .chip-main {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: var(--space-2);
     border: none;
     background: none;
-    border-radius: 999px;
-    padding: 0.15rem 0.6rem;
+    border-radius: var(--radius-pill);
+    padding: var(--space-1) var(--space-3);
+    white-space: nowrap;
   }
   .dot {
     width: 0.55rem;
@@ -217,39 +225,28 @@
     border: none;
     background: none;
     color: var(--text-dim);
-    padding: 0 0.45rem 0 0;
-    border-radius: 999px;
+    padding: 0 var(--space-3) 0 0;
+    border-radius: var(--radius-pill);
   }
   .menu {
-    position: absolute;
-    top: calc(100% + 4px);
     left: 0;
-    z-index: 100;
     min-width: 14rem;
-    display: flex;
-    flex-direction: column;
-    padding: 0.3rem;
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
-  }
-  .menu p {
-    margin: 0.2rem 0.4rem;
   }
   .menu .detail {
     color: var(--text-dim);
   }
-  .menu button {
-    text-align: left;
-    border: none;
-    background: none;
-  }
+  /* Hangs under the connect form rather than taking room in the bar. */
   .error {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 90;
+    max-width: 30rem;
+    padding: var(--space-1) var(--space-3);
     color: var(--danger);
-    max-width: 22rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.4);
   }
 </style>

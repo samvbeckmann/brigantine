@@ -11,7 +11,12 @@
 //! One worker thread owns the bridge process and connection. Slots that
 //! change are queued and handled in batches, so a burst of received items
 //! costs one logic update. Results go out as the `ut-state` event and to the
-//! pack host for pin colours.
+//! pack host for pin colors.
+//!
+//! Worlds that publish the player's position (UT's `tracker_world`
+//! `location_setting_key` and `location_icon_coords`) get that key watched
+//! on the slot's connection; each change bumps the slot's counter in
+//! `positions`, and map views ask `ut_position` for their map's points.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
@@ -107,6 +112,18 @@ pub struct SlotLogic {
 pub struct UtSnapshot {
     pub status: UtStatus,
     pub slots: BTreeMap<SlotId, SlotLogic>,
+    /// Slots whose world shows the player's position, with a counter that
+    /// goes up whenever the position changes.
+    pub positions: BTreeMap<SlotId, u64>,
+}
+
+/// Where the player is on one map, as the world's `location_icon_coords`
+/// gives it; `icon` is a path in the pack.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PositionPoint {
+    pub x: f64,
+    pub y: f64,
+    pub icon: String,
 }
 
 enum Job {
@@ -124,6 +141,23 @@ enum Job {
         location: i64,
         reply: mpsc::Sender<Result<Value, String>>,
     },
+    /// The slot (re)connected: its data storage watches start over.
+    Connected(SlotId),
+    /// A data storage value the slot's connection reported.
+    Stored { slot: SlotId, key: String, value: Value },
+    /// The player's position on one map, answered on `reply`.
+    Position {
+        slot: SlotId,
+        map: usize,
+        reply: mpsc::Sender<Result<Vec<PositionPoint>, String>>,
+    },
+}
+
+/// A slot's position key, for worlds that have one.
+struct PositionWatch {
+    game: String,
+    key: String,
+    value: Value,
 }
 
 pub struct UtManager {
@@ -149,6 +183,7 @@ impl UtManager {
                     ut_version: None,
                 },
                 slots: BTreeMap::new(),
+                positions: BTreeMap::new(),
             }),
         }
     }
@@ -160,6 +195,15 @@ impl UtManager {
     /// Called by the AP pump when a slot's state changed.
     pub fn slot_changed(&self, id: SlotId) {
         self.send(Job::Dirty(id));
+    }
+
+    pub fn slot_connected(&self, id: SlotId) {
+        self.send(Job::Connected(id));
+    }
+
+    /// Forwards a data storage value, for worlds that show the player's position.
+    pub fn stored(&self, slot: SlotId, key: &str, value: &Value) {
+        self.send(Job::Stored { slot, key: key.to_owned(), value: value.clone() });
     }
 
     pub fn slot_removed(&self, id: SlotId) {
@@ -320,6 +364,8 @@ struct Worker {
     app: AppHandle,
     bridge: Option<Bridge>,
     tracked: HashMap<SlotId, TrackKey>,
+    /// Per slot: the world's position key, or None when it has none.
+    positions: HashMap<SlotId, Option<PositionWatch>>,
     /// Starting failed: don't retry on every change, only when asked.
     gave_up: bool,
 }
@@ -431,6 +477,9 @@ impl Worker {
                 return;
             }
         }
+        if !self.positions.contains_key(&id) {
+            self.watch_position(id, &input);
+        }
         let key = TrackKey {
             game: input.game.clone(),
             slot_name: input.slot_name.clone(),
@@ -483,6 +532,68 @@ impl Worker {
         self.store(logic);
     }
 
+    /// Asks the bridge for the world's position key and watches it on the
+    /// slot's connection. Needs only the world class, not a generated slot.
+    fn watch_position(&mut self, id: SlotId, input: &UtInput) {
+        let req = json!({"cmd": "position_key", "game": input.game, "slot": input.slot, "team": input.team});
+        let reply = match self.bridge.as_mut().unwrap().request(req, UPDATE_TIMEOUT) {
+            Ok(r) => r,
+            Err(e) => return self.fail_bridge(e),
+        };
+        let key = reply["key"].as_str().filter(|_| reply["ok"] == json!(true)).map(str::to_owned);
+        if let Some(key) = &key {
+            let ap = &self.state().ap;
+            for msg in [
+                brigantine_ap::protocol::ClientMessage::SetNotify { keys: vec![key.clone()] },
+                brigantine_ap::protocol::ClientMessage::Get { keys: vec![key.clone()] },
+            ] {
+                if let Err(e) = ap.send_to(id, msg) {
+                    log::debug!("position key not watched: {e:?}");
+                }
+            }
+        }
+        let has = key.is_some();
+        self.positions.insert(id, key.map(|key| PositionWatch { game: input.game.clone(), key, value: Value::Null }));
+        // The world is asked even before the key is first set, like UT does.
+        if has {
+            self.state().ut.snapshot.lock().unwrap().positions.entry(id).or_insert(0);
+            self.emit();
+        }
+    }
+
+    fn stored(&mut self, slot: SlotId, key: &str, value: Value) {
+        let Some(Some(w)) = self.positions.get_mut(&slot) else { return };
+        if w.key != key || w.value == value {
+            return;
+        }
+        w.value = value;
+        *self.state().ut.snapshot.lock().unwrap().positions.entry(slot).or_insert(0) += 1;
+        self.emit();
+    }
+
+    fn position(&mut self, slot: SlotId, map: usize) -> Result<Vec<PositionPoint>, String> {
+        let Some(Some(w)) = self.positions.get(&slot) else { return Ok(Vec::new()) };
+        let req = json!({"cmd": "position", "game": w.game, "map": map, "value": w.value});
+        let Some(bridge) = self.bridge.as_mut() else {
+            return Err("Universal Tracker is not running.".into());
+        };
+        match bridge.request(req, UPDATE_TIMEOUT) {
+            Ok(r) if r["ok"] == json!(true) => serde_json::from_value(r["points"].clone()).map_err(|e| e.to_string()),
+            Ok(r) => Err(r["error"].as_str().unwrap_or("The world could not place the player.").to_owned()),
+            Err(e) => {
+                self.fail_bridge(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    fn forget_position(&mut self, id: SlotId) {
+        self.positions.remove(&id);
+        if self.state().ut.snapshot.lock().unwrap().positions.remove(&id).is_some() {
+            self.emit();
+        }
+    }
+
     fn explain(&mut self, slot: SlotId, location: i64) -> Result<Value, String> {
         if !self.tracked.contains_key(&slot) {
             return Err("Universal Tracker is not tracking this slot.".into());
@@ -511,6 +622,7 @@ impl Worker {
             }
             let mut dirty = BTreeSet::new();
             let mut explains = Vec::new();
+            let mut positions = Vec::new();
             for job in jobs {
                 match job {
                     Job::Dirty(id) => {
@@ -518,6 +630,7 @@ impl Worker {
                     }
                     Job::Removed(id) => {
                         dirty.remove(&id);
+                        self.forget_position(id);
                         if self.tracked.remove(&id).is_some() {
                             if let Some(b) = self.bridge.as_mut() {
                                 let _ = b.request(json!({"cmd": "untrack", "key": id.to_string()}), UPDATE_TIMEOUT);
@@ -538,6 +651,9 @@ impl Worker {
                         self.refresh();
                     }
                     Job::Explain { slot, location, reply } => explains.push((slot, location, reply)),
+                    Job::Connected(id) => self.forget_position(id),
+                    Job::Stored { slot, key, value } => self.stored(slot, &key, value),
+                    Job::Position { slot, map, reply } => positions.push((slot, map, reply)),
                 }
             }
             for id in dirty {
@@ -546,6 +662,9 @@ impl Worker {
             // After the updates, so explanations use the latest state.
             for (slot, location, reply) in explains {
                 let _ = reply.send(self.explain(slot, location));
+            }
+            for (slot, map, reply) in positions {
+                let _ = reply.send(self.position(slot, map));
             }
         }
         self.stop();
@@ -565,7 +684,7 @@ fn update_request(id: SlotId, input: &UtInput) -> Value {
 /// Starts the worker thread that owns the bridge.
 pub fn start_worker(app: AppHandle, state: &AppState) {
     let rx = state.ut.receiver.lock().unwrap().take().expect("UT worker started twice");
-    let worker = Worker { app, bridge: None, tracked: HashMap::new(), gave_up: false };
+    let worker = Worker { app, bridge: None, tracked: HashMap::new(), positions: HashMap::new(), gave_up: false };
     std::thread::Builder::new()
         .name("ut-bridge".into())
         .spawn(move || worker.run(rx))
@@ -607,6 +726,19 @@ pub async fn ut_explain(state: State<'_, AppState>, slot: SlotId, location: i64)
     let (tx, rx) = mpsc::channel();
     state.ut.send(Job::Explain { slot, location, reply: tx });
     tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(EXPLAIN_TIMEOUT + Duration::from_secs(30)))
+        .await
+        .map_err(|e| CommandError::msg(e.to_string()))?
+        .map_err(|_| CommandError::msg("Universal Tracker did not answer."))?
+        .map_err(CommandError::msg)
+}
+
+/// Where the slot's player is on one of the pack's maps (by index in the
+/// pack's maps), for worlds that publish it.
+#[tauri::command]
+pub async fn ut_position(state: State<'_, AppState>, slot: SlotId, map: usize) -> Result<Vec<PositionPoint>, CommandError> {
+    let (tx, rx) = mpsc::channel();
+    state.ut.send(Job::Position { slot, map, reply: tx });
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(UPDATE_TIMEOUT + Duration::from_secs(30)))
         .await
         .map_err(|e| CommandError::msg(e.to_string()))?
         .map_err(|_| CommandError::msg("Universal Tracker did not answer."))?

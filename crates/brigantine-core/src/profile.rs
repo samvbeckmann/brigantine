@@ -182,7 +182,9 @@ impl ProfileStore {
     }
 
     /// Opens `requested`, or else the last used profile, or else `default`,
-    /// creating it when it does not exist yet. Records the result as last used.
+    /// creating it when it does not exist yet. Records the result as last
+    /// used only when none was requested: a `--profile` launch is a one-off
+    /// and must not change which profile a plain launch opens.
     pub fn open_startup(&self, requested: Option<&str>) -> Result<Profile> {
         let name = match requested {
             Some(n) => n.to_owned(),
@@ -196,7 +198,9 @@ impl ProfileStore {
         } else {
             self.create(&name, None)?
         };
-        self.set_last_used(&profile.name)?;
+        if requested.is_none() {
+            self.set_last_used(&profile.name)?;
+        }
         Ok(profile)
     }
 
@@ -310,9 +314,20 @@ mod tests {
     #[test]
     fn startup_resumes_last_used() {
         let (_tmp, store) = store();
-        store.open_startup(Some("summer-async")).unwrap();
-        store.open_startup(Some("main sync")).unwrap();
+        store.open_startup(None).unwrap();
+        store.create("main sync", None).unwrap();
+        store.set_last_used("main sync").unwrap();
         assert_eq!(store.open_startup(None).unwrap().name(), "main sync");
+    }
+
+    #[test]
+    fn requested_profile_is_not_remembered() {
+        let (_tmp, store) = store();
+        store.open_startup(None).unwrap();
+        // Created when missing, but a plain launch still opens the default.
+        assert_eq!(store.open_startup(Some("summer-async")).unwrap().name(), "summer-async");
+        assert!(store.exists("summer-async"));
+        assert_eq!(store.open_startup(None).unwrap().name(), DEFAULT_PROFILE);
     }
 
     #[test]

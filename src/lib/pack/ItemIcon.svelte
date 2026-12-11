@@ -67,11 +67,11 @@
     right: 0;
     bottom: 0;
     padding: 0 2px;
-    font-size: 0.7rem;
+    font-size: var(--text-xs);
     font-weight: 700;
     line-height: 1.1;
     color: #fff;
     background: rgba(0, 0, 0, 0.7);
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
   }
 </style>

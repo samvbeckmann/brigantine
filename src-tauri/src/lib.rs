@@ -70,6 +70,7 @@ pub fn run() {
             ap::start_pump(app.handle().clone(), &app.state::<AppState>());
             pack::start_host(app.handle().clone(), &app.state::<AppState>());
             ut::start_worker(app.handle().clone(), &app.state::<AppState>());
+            ap::auto_connect(app.handle().clone());
             if let Some(window) = app.get_webview_window("main") {
                 window.set_title(&title)?;
             }
@@ -91,6 +92,7 @@ pub fn run() {
             ap::ap_remove,
             ap::ap_say,
             ap::ap_update_hint,
+            ap::ap_observe,
             pack::pack_library,
             pack::pack_open,
             pack::pack_current,
@@ -100,8 +102,10 @@ pub fn run() {
             pack::pack_set_logic,
             pack::pack_section_locations,
             pack::pack_explain,
+            pack::pack_location_levels,
             webtracker::web_tracker,
             ut::ut_explain,
+            ut::ut_position,
             ut::ut_snapshot,
             ut::ut_install_bridge,
             ut::ut_start,

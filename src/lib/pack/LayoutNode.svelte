@@ -161,10 +161,10 @@
     flex-direction: column;
   }
   .header {
-    font-size: 0.8rem;
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-dim);
-    padding: 0.15rem 0.2rem;
+    padding: var(--space-1) var(--space-1);
     border-bottom: 1px solid var(--border);
   }
   .dock {
@@ -214,11 +214,11 @@
     align-items: center;
     gap: 3px;
     font: inherit;
-    font-size: 0.78rem;
+    font-size: var(--text-sm);
     color: var(--text-dim);
     background: none;
     border: 1px solid transparent;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     padding: 1px 6px;
     cursor: pointer;
   }
@@ -242,7 +242,7 @@
     display: flex;
   }
   .text {
-    font-size: 0.8rem;
+    font-size: var(--text-sm);
   }
   .canvas {
     position: relative;

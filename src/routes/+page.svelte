@@ -9,6 +9,7 @@
   import { pack } from "$lib/pack/store.svelte";
   import { ut } from "$lib/ut/store.svelte";
   import "$lib/theme.css";
+  import "$lib/ui.css";
 
   let session: SessionInfo | null = $state(null);
   let error: string | null = $state(null);
@@ -98,7 +99,7 @@
     flex-direction: column;
   }
   .fatal {
-    margin: 2rem;
+    margin: var(--space-6);
     color: var(--danger);
   }
 </style>

@@ -1,6 +1,6 @@
 //! Running a pack: its Lua scripts against Brigantine's implementation of
 //! the PopTracker scripting API, and the logic pass that turns access rules
-//! into pin colours.
+//! into pin colors.
 //!
 //! Written from PopTracker's published API documentation and type
 //! definitions. Everything runs on one thread: the runtime is not `Send`,
@@ -73,7 +73,7 @@ pub struct Levels {
     /// Per section: how reachable it is, ignoring whether it is done.
     pub sections: Vec<u8>,
     pub section_visible: Vec<bool>,
-    /// Per pin (in [`crate::model::Locations::pins`] order): its colour
+    /// Per pin (in [`crate::model::Locations::pins`] order): its color
     /// level, `CLEARED` when nothing is left.
     pub pins: Vec<u8>,
     pub pin_visible: Vec<bool>,
@@ -716,6 +716,7 @@ fn evaluate_all(lua: &Lua) -> Levels {
             // Parents come before children in load order, so theirs is known.
             loc_visible[li] = own && parent.is_none_or(|p| p >= li || loc_visible[p]);
         }
+        let mut targets = Vec::with_capacity(n_sections);
         for si in 0..n_sections {
             let (target, rules, loc) = {
                 let c = core.borrow();
@@ -724,6 +725,16 @@ fn evaluate_all(lua: &Lua) -> Levels {
             };
             out.sections.push(target.map_or(level::NONE, |t| section_level(lua, t)));
             out.section_visible.push(loc_visible[loc] && rules_pass(lua, &rules));
+            targets.push(target);
+        }
+        // A section that mirrors another (`ref`) is hidden with it: when the
+        // pack hides a check the seed does not have, every pin showing that
+        // check drops it, not only the one the rules were written on.
+        let own_visible = out.section_visible.clone();
+        for (si, target) in targets.into_iter().enumerate() {
+            if let Some(t) = target.filter(|&t| t != si) {
+                out.section_visible[si] &= own_visible[t];
+            }
         }
         let pins = core.borrow().pack.locations.pins();
         for (pi, pin) in pins.iter().enumerate() {
@@ -1572,8 +1583,11 @@ impl Runtime {
 
     /// The pack's levels with section reachability taken from Universal
     /// Tracker instead: sections mapped to an in-logic location are Normal,
-    /// to a glitched one Sequence Break, otherwise None. Sections the pack
-    /// does not map keep the pack's own logic. Visibility stays the pack's.
+    /// to a glitched one Sequence Break, otherwise None, except that the
+    /// pack's own sequence breaks stay: Universal Tracker only reports
+    /// breaks for worlds with glitch logic, so a world without it would
+    /// lose them. Sections the pack does not map keep the pack's own logic.
+    /// Visibility stays the pack's.
     pub fn ut_levels(&self, in_logic: &HashSet<i64>, glitched: &HashSet<i64>) -> Levels {
         let map = self.location_mapping();
         let mut over: HashMap<usize, u8> = HashMap::new();
@@ -1595,7 +1609,8 @@ impl Runtime {
         for si in 0..out.sections.len() {
             let t = c.pack.locations.target(si).unwrap_or(si);
             if let Some(&l) = over.get(&t) {
-                out.sections[si] = l;
+                let own = c.levels.sections[si];
+                out.sections[si] = if l == level::NONE && own == level::SEQUENCE_BREAK { own } else { l };
             }
         }
         let pins = c.pack.locations.pins();
@@ -1927,7 +1942,9 @@ mod tests {
                  "sections": [{"name": "Chest"}, {"name": "Deep", "access_rules": ["$keys|2"]}]},
                 {"name": "Hidden", "visibility_rules": ["$flag"],
                  "map_locations": [{"map": "World", "x": 5, "y": 5}],
-                 "sections": [{"name": "Thing", "access_rules": ["[sword2]"]}]}]"#,
+                 "sections": [{"name": "Thing", "access_rules": ["[sword2]"]}]},
+                {"name": "Overview", "map_locations": [{"map": "World", "x": 9, "y": 9}],
+                 "sections": [{"ref": "Hidden/Thing"}, {"ref": "Cave/Chest"}]}]"#,
         );
         w("layouts/t.json", r#"{"tracker_default": {"type": "itemgrid", "rows": [["bow", "magic"]]}}"#);
         w("scripts/helpers.lua", "local M = {} function M.double(n) return n * 2 end return M");
@@ -2021,9 +2038,10 @@ mod tests {
         let (_d, rt) = pack(INIT);
         assert_eq!(rt.log_lines(), vec!["doubled\t42"]);
         assert_eq!(rt.core().lua_codes.get("magic"), Some(&0));
-        // Cave needs the bow; Hidden is invisible until FLAG.
-        assert_eq!(rt.core().levels.pins, vec![level::NONE, level::SEQUENCE_BREAK]);
-        assert_eq!(rt.core().levels.pin_visible, vec![true, false]);
+        // Cave needs the bow; Hidden is invisible until FLAG. (The third pin,
+        // Overview, only mirrors these: see refs_hide_with_their_target.)
+        assert_eq!(rt.core().levels.pins[..2], [level::NONE, level::SEQUENCE_BREAK]);
+        assert_eq!(rt.core().levels.pin_visible[..2], [true, false]);
 
         rt.click_item(0, Button::Left);
         assert_eq!(global::<i64>(&rt, "watched"), 1);
@@ -2075,6 +2093,10 @@ mod tests {
         let m = rt.location_mapping();
         assert_eq!((m.len(), m[&100].clone(), m[&102].clone()), (3, vec![0], vec![2]));
         let set = |v: &[i64]| v.iter().copied().collect::<HashSet<i64>>();
+        // The pack itself rates section 2 a sequence break; that survives
+        // UT having it out of logic (see the end).
+        assert_eq!(rt.core().levels.sections[2], level::SEQUENCE_BREAK);
+        rt.core.borrow_mut().levels.sections[2] = level::NONE;
         let l = rt.ut_levels(&set(&[100]), &set(&[101]));
         assert_eq!(&l.sections[..3], &[level::NORMAL, level::SEQUENCE_BREAK, level::NONE]);
         assert_eq!(l.pins[0], level::NORMAL);
@@ -2084,6 +2106,23 @@ mod tests {
         assert_eq!(rt.core().levels.pins[0], level::NONE);
         rt.set_section(0, 0);
         assert_eq!(rt.ut_levels(&set(&[101]), &set(&[])).pins[0], level::NORMAL);
+        // The pack's sequence breaks survive where UT has the location out
+        // of logic, but UT's in-logic still wins.
+        rt.core.borrow_mut().levels.sections[2] = level::SEQUENCE_BREAK;
+        assert_eq!(rt.ut_levels(&set(&[]), &set(&[])).sections[2], level::SEQUENCE_BREAK);
+        assert_eq!(rt.ut_levels(&set(&[102]), &set(&[])).sections[2], level::NORMAL);
+    }
+
+    #[test]
+    fn refs_hide_with_their_target() {
+        let (_d, rt) = pack(INIT);
+        // Sections 3 and 4 mirror Hidden/Thing and Cave/Chest; Hidden is
+        // hidden until the slot data sets the flag.
+        let v = |rt: &Runtime| rt.core().levels.section_visible[3..5].to_vec();
+        assert_eq!(v(&rt), vec![false, true]);
+        assert!(rt.core().levels.pin_visible[2], "the pin still shows its visible ref");
+        rt.ap_connected(ApInfo::default(), &json!({"flag": true}));
+        assert_eq!(v(&rt), vec![true, true]);
     }
 
     #[test]

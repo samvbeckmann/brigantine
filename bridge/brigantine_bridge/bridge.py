@@ -7,6 +7,8 @@ Brigantine → bridge, each with an "id" echoed in the reply:
    "missing": [location ids], "hints": {location id: status}}
   {"cmd": "explain", "key": K, "location": location id}
   {"cmd": "untrack", "key": K}
+  {"cmd": "position_key", "game", "slot", "team"}
+  {"cmd": "position", "game", "map": map index, "value": data storage value}
   {"cmd": "quit"}
 Bridge → Brigantine: first {"type": "hello", ...}, then one reply per request.
 """
@@ -14,11 +16,13 @@ Bridge → Brigantine: first {"type": "hello", ...}, then one reply per request.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import logging
 import socket
 import time
 import traceback
+import types
 from typing import Any
 
 from . import BRIDGE_VERSION
@@ -31,8 +35,6 @@ class Bridge:
         self.cores: dict[str, Any] = {}
         # Each slot's last UT result, for explaining locations against it.
         self.results: dict[str, Any] = {}
-        # Progression items per game, for finding what would unlock a location.
-        self.prog_items: dict[str, list] = {}
         # The multiworld UT builds from the Players folder, shared by every
         # slot that needs a YAML.
         self.launch_multiworld = None
@@ -180,6 +182,29 @@ class Bridge:
         self.results.pop(str(req["key"]), None)
         return {"ok": True}
 
+    # -- player position ---------------------------------------------------
+    # Worlds can show where the player is (UT's tracker_world
+    # "location_setting_key" and "location_icon_coords"). Both are on the
+    # world class, so they work even when UT cannot generate the slot.
+
+    @staticmethod
+    def _tracker_world(game: str) -> dict:
+        from worlds import AutoWorld
+
+        cls = AutoWorld.AutoWorldRegister.world_types.get(game)
+        tw = getattr(cls, "tracker_world", None) if cls else None
+        return tw if isinstance(tw, dict) else {}
+
+    def position_key(self, req: dict) -> dict:
+        tw = self._tracker_world(req["game"])
+        key = tw.get("location_setting_key")
+        if not isinstance(key, str) or not callable(tw.get("location_icon_coords")):
+            return {"ok": True, "key": None}
+        return {"ok": True, "key": key.format(player=req["slot"], team=req["team"])}
+
+    def position(self, req: dict) -> dict:
+        return {"ok": True, "points": position_points(self._tracker_world(req["game"]), req["map"], req.get("value"))}
+
     # -- explain ----------------------------------------------------------
 
     @staticmethod
@@ -201,65 +226,107 @@ class Bridge:
                 logger.error(traceback.format_exc())
         return None
 
-    def _progression_items(self, world, player: int) -> list:
-        game = world.game
-        if game not in self.prog_items:
-            items = []
-            for name in world.item_name_to_id:
-                try:
-                    item = world.create_item(name)
-                except Exception:
-                    continue
-                if item.advancement:
-                    items.append(name)
-            self.prog_items[game] = items
-        return self.prog_items[game]
+    # Universal Tracker's own item for crossings the logic only paces: never
+    # a requirement to report.
+    SEQUENCE_BREAK = "Sequence Break"
 
-    def _frontier(self, region, state, limit: int = 500) -> list[dict]:
-        """Walks back from an unreachable region to the entrances that block
-        it: those leaving a reachable region whose rule fails."""
-        seen = {region}
-        todo = [region]
-        blocked = []
+    @staticmethod
+    def _rule_refs(rule, limit: int = 5000) -> set[str]:
+        """Every string a rule could be checking: the constants of its code,
+        what its closures and defaults hold, and the module-level names it
+        reads, through nested rules (add_rule chains them in closures)."""
+        found: set[str] = set()
+        seen: set[int] = set()
+        todo = [rule]
         while todo and len(seen) < limit:
-            r = todo.pop()
-            for e in r.entrances:
-                src = e.parent_region
-                if src is None:
-                    continue
-                if src.can_reach(state):
-                    blocked.append({"name": e.name, "from": src.name, "to": r.name,
-                                    "rule": self._rule_json(e.access_rule, state)})
-                elif src not in seen:
-                    seen.add(src)
-                    todo.append(src)
-        return blocked
-
-    def _unlocks(self, core, target, state, budget: float) -> tuple[list[str], bool, int]:
-        """Progression items that would each, alone, make `target` reachable.
-        Tries one more copy of every progression item of the world."""
-        mw, player = core.multiworld, core.player_id
-        world = core.get_current_world()
-        events = [loc for loc in mw.get_locations(player) if not loc.address]
-        found: list[str] = []
-        deadline = time.monotonic() + budget
-        candidates = self._progression_items(world, player)
-        for name in candidates:
-            if time.monotonic() > deadline:
-                return found, False, len(candidates)
-            try:
-                item = mw.create_item(name, player)
-                trial = state.copy()
-                trial.collect(item, True)
-                trial.sweep_for_advancements(locations=events)
-                if target.can_reach(trial):
-                    found.append(name)
-            except Exception:
-                self.trial_errors += 1
-                if self.trial_errors == 1:
-                    logger.error(traceback.format_exc())
+            o = todo.pop()
+            if id(o) in seen:
                 continue
-        return found, True, len(candidates)
+            seen.add(id(o))
+            if isinstance(o, str):
+                found.add(o)
+            elif isinstance(o, (list, tuple, set, frozenset)):
+                todo.extend(o)
+            elif isinstance(o, dict):
+                todo.extend(o.keys())
+                todo.extend(o.values())
+            elif isinstance(o, types.CodeType):
+                todo.extend(o.co_consts)
+            elif isinstance(o, functools.partial):
+                todo.extend((o.func, *o.args, *o.keywords.values()))
+            elif isinstance(o, types.MethodType):
+                todo.append(o.__func__)
+            elif isinstance(o, types.FunctionType):
+                todo.append(o.__code__)
+                todo.extend(o.__defaults__ or ())
+                for cell in o.__closure__ or ():
+                    try:
+                        todo.append(cell.cell_contents)
+                    except ValueError:  # an empty cell
+                        pass
+                for name in o.__code__.co_names:
+                    g = o.__globals__.get(name)
+                    if isinstance(g, (str, list, tuple, frozenset, types.FunctionType)):
+                        todo.append(g)
+        return found
+
+    def _pool(self, core, state) -> dict[str, int]:
+        """The progression items this slot does not have yet, with counts:
+        what the rest of the seed could still give it."""
+        mw, player = core.multiworld, core.player_id
+        counts: dict[str, int] = {}
+        for item in mw.itempool:
+            if item.player == player and item.advancement and item.name != self.SEQUENCE_BREAK:
+                counts[item.name] = counts.get(item.name, 0) + 1
+        for loc in mw.get_locations(player):
+            item = loc.item
+            if loc.address and item is not None and item.player == player and item.advancement:
+                counts.setdefault(item.name, 0)
+        return {n: c - state.count(n, player) for n, c in counts.items() if c > state.count(n, player)}
+
+    def _needs(self, core, state, test, deadline: float) -> tuple[list[dict] | None, bool]:
+        """One small set of items that, added to `state`, makes `test` pass:
+        start from everything the seed could still give, then drop each item
+        (or lower its count) while the test still passes. None when even
+        everything is not enough. The flag is False when time ran out (the
+        set still works, it may just not be the smallest)."""
+        mw, player = core.multiworld, core.player_id
+        events = [loc for loc in mw.get_locations(player) if not loc.address]
+
+        def passes(extra: dict[str, int]) -> bool:
+            trial = state.copy()
+            for name, n in extra.items():
+                for _ in range(n):
+                    trial.collect(mw.create_item(name, player), True)
+            trial.sweep_for_advancements(locations=events)
+            try:
+                return bool(test(trial))
+            except Exception:
+                return False
+
+        extra = self._pool(core, state)
+        if not passes(extra):
+            return None, True
+        complete = True
+        # Biggest stacks first: they are the likeliest to be mostly unneeded.
+        for name in sorted(extra, key=lambda n: (-extra[n], n)):
+            if time.monotonic() > deadline:
+                complete = False
+                break
+            have = extra[name]
+            extra[name] = 0
+            if passes(extra):
+                continue
+            lo, hi = 1, have  # hi passes, lo - 1 does not
+            while lo < hi:
+                mid = (lo + hi) // 2
+                extra[name] = mid
+                if passes(extra):
+                    hi = mid
+                else:
+                    lo = mid + 1
+            extra[name] = hi
+        return [{"name": n, "count": c} for n, c in sorted(extra.items()) if c], complete
 
     def explain(self, req: dict) -> dict:
         key = str(req["key"])
@@ -278,11 +345,25 @@ class Bridge:
         except Exception:
             return {"ok": False, "error": f"{name} is not part of this slot's world."}
         state, glitches = ret.state, ret.glitches_state
+        started = time.monotonic()
+        deadline = started + float(req.get("budget", 20))
+
+        def reach(target) -> tuple[bool, bool]:
+            """In logic, and reachable with sequence breaks."""
+            ok = bool(target.can_reach(state))
+            return ok, ok or (glitches is not None and bool(target.can_reach(glitches)))
+
+        def rule_passes(s) -> bool:
+            try:
+                return s is not None and bool(loc.access_rule(s))
+            except Exception:
+                return False
+
         in_logic = loc.can_reach(state)
         glitched = not in_logic and glitches is not None and loc.can_reach(glitches)
-        # Explain against the glitched state when only it reaches the location.
-        use = glitches if glitched else state
 
+        # The world's own words for its rule, when it has them.
+        use = glitches if glitched else state
         rule = []
         if hasattr(world, "explain_rule"):
             try:
@@ -294,51 +375,62 @@ class Bridge:
             if j:
                 rule = [j]
 
+        # Requirement 1: reaching the location's region.
         region = loc.parent_region
-        entrances = []
-        region_reachable = False
-        if region is not None:
-            region_reachable = region.can_reach(use)
-            for e in region.entrances:
-                src = e.parent_region
-                try:
-                    passes = bool(e.access_rule(use))
-                except Exception:
-                    passes = False
-                entrances.append({
-                    "name": e.name,
-                    "from": src.name if src else "",
-                    "from_reachable": bool(src and src.can_reach(use)),
-                    "passes": passes,
-                    "rule": self._rule_json(e.access_rule, use),
-                })
-        try:
-            location_rule_passes = bool(loc.access_rule(use))
-        except Exception:
-            location_rule_passes = False
+        region_ok, region_break = reach(region) if region is not None else (True, True)
+        region_needs, region_complete = None, True
+        if region is not None and not region_ok:
+            region_needs, region_complete = self._needs(core, state, region.can_reach, deadline)
 
-        self.trial_errors = 0
-        started = time.monotonic()
-        unlocks, complete, tried = [], True, 0
-        if not in_logic:
-            unlocks, complete, tried = self._unlocks(core, loc, state, budget=float(req.get("budget", 20)))
-        blocked = self._frontier(region, use) if region is not None and not region_reachable else []
+        # Requirement 2: the location's own rule, as the items and regions it
+        # names. Items that a fixed location gives say where they come from.
+        refs = self._rule_refs(loc.access_rule)
+        refs.discard(self.SEQUENCE_BREAK)
+        item_names = set(world.item_name_to_id)
+        source: dict[str, str] = {}
+        for other in mw.get_locations(player):
+            it = other.item
+            if it is not None and it.player == player and it.name in refs and (other.locked or not other.address):
+                source.setdefault(it.name, other.name)
+                item_names.add(it.name)
+        passes_now = rule_passes(state)
+        items = []
+        for ref in sorted(refs & item_names):
+            have = state.count(ref, player)
+            alone = False
+            if not passes_now and have == 0:
+                trial = state.copy()
+                trial.collect(mw.create_item(ref, player), True)
+                alone = rule_passes(trial)
+            items.append({"name": ref, "have": have, "from": source.get(ref), "alone": alone})
+        region_names = {r.name for r in mw.get_regions(player)}
+        regions = []
+        for ref in sorted(refs & region_names):
+            ok, brk = reach(mw.get_region(ref, player))
+            regions.append({"name": ref, "in_logic": ok, "glitched": brk})
+        # A failing rule whose named items are all there (it wants more
+        # copies, or checks something else) is explained by what passes it.
+        rule_needs, rule_complete = None, True
+        if not passes_now and all(i["have"] for i in items):
+            rule_needs, rule_complete = self._needs(core, state, rule_passes, deadline)
+
         return {
             "ok": True,
             "name": name,
             "in_logic": in_logic,
             "glitched": glitched,
             "rule": rule,
-            "rule_passes": location_rule_passes,
             "region": region.name if region else "",
-            "region_reachable": region_reachable,
-            "entrances": entrances,
-            "unlocks": unlocks,
-            "unlocks_complete": complete,
-            "items_tried": tried,
-            "trial_errors": self.trial_errors,
+            "region_in_logic": region_ok,
+            "region_glitched": region_break,
+            "region_needs": region_needs,
+            "rule_passes": passes_now,
+            "rule_glitched": passes_now or rule_passes(glitches),
+            "rule_items": items,
+            "rule_regions": regions,
+            "rule_needs": rule_needs,
+            "complete": region_complete and rule_complete,
             "seconds": round(time.monotonic() - started, 3),
-            "blocked": blocked,
         }
 
     def handle(self, req: dict) -> dict:
@@ -351,7 +443,30 @@ class Bridge:
             return self.untrack(req)
         if cmd == "explain":
             return self.explain(req)
+        if cmd == "position_key":
+            return self.position_key(req)
+        if cmd == "position":
+            return self.position(req)
         return {"ok": False, "error": f"unknown command {cmd!r}"}
+
+
+def position_points(tracker_world: dict, map_index: int, value) -> list[dict]:
+    """What the world's location_icon_coords gives for one map, as UT draws
+    it: one (x, y, icon) or a list of them; a negative coordinate or None
+    hides the icon. The value is "" when the key has never been set."""
+    fn = tracker_world.get("location_icon_coords")
+    if not callable(fn):
+        return []
+    ret = fn(map_index, "" if value is None else value)
+    if not ret:
+        return []
+    if not isinstance(ret, list):
+        ret = [ret]
+    points = []
+    for x, y, icon in ret:
+        if x >= 0 and y >= 0:
+            points.append({"x": x, "y": y, "icon": icon or ""})
+    return points
 
 
 def versions() -> dict:

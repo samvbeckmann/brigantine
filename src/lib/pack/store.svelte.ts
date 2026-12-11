@@ -36,7 +36,7 @@ class PackStore {
   /** Whether pins show how many checks are left on them. */
   showCounts = $state(localStorage.getItem("brigantine.pinCounts") === "true");
   /** Whether mixed pins are drawn as four triangles, like PopTracker's
-   *  default, instead of one blended colour. */
+   *  default, instead of one blended color. */
   splitPins = $state(localStorage.getItem("brigantine.splitPins") !== "false");
   loading = $state(false);
   error: string | null = $state(null);
@@ -262,12 +262,14 @@ class PackStore {
     return h ?? Highlight.None;
   }
 
-  /** Checks left under a pin. */
+  /** Checks left under a pin: only the sections it shows, as its color
+   *  and popup do (a pack hides the ones a seed does not have). */
   pinRemaining(pin: Pin): number {
     let n = 0;
-    for (const s of pin.sections) {
-      const def = this.view!.sections[s];
-      n += def.item_count === 0 ? (this.sectionDone(s) ? 0 : 1) : this.sections[s];
+    for (const { own, target } of this.pinSections(pin)) {
+      if (!(this.levels.section_visible[own] ?? true)) continue;
+      const def = this.view!.sections[target];
+      n += def.item_count === 0 ? (this.sectionDone(target) ? 0 : 1) : this.sections[target];
     }
     return n;
   }

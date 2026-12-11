@@ -2,7 +2,7 @@
 //! `docs/network protocol.md`. Every websocket frame is a JSON array of
 //! commands, each an object tagged by `"cmd"`.
 //!
-//! Only the fields Brigantine uses are modelled; unknown fields are ignored
+//! Only the fields Brigantine uses are modeled; unknown fields are ignored
 //! and unknown commands deserialize to [`ServerMessage::Unknown`].
 
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 /// Archipelago's version triple. Serialized with `"class": "Version"`, which
-/// the server needs to recognise it.
+/// the server needs to recognize it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "class", rename = "Version")]
 pub struct NetworkVersion {
@@ -309,10 +309,20 @@ pub enum ClientMessage {
 /// Receive items from other worlds, our own world and starting inventory.
 pub const ITEMS_HANDLING_ALL: u32 = 0b111;
 
-/// Tags Brigantine connects with: it tracks, and does not play the game.
+/// Tags Brigantine's slot connections use: it tracks, and does not play the
+/// game. `DeathLink` only subscribes to deaths for the feed: Brigantine
+/// never sends one.
 pub fn client_tags() -> Vec<String> {
+    vec!["Tracker".into(), "Brigantine".into(), DEATH_LINK.into()]
+}
+
+/// Tags for the background logins that follow other players' progress:
+/// no `DeathLink`, so deaths arrive once, on the user's own connections.
+pub fn observer_tags() -> Vec<String> {
     vec!["Tracker".into(), "Brigantine".into()]
 }
+
+pub const DEATH_LINK: &str = "DeathLink";
 
 pub fn hints_key(team: i64, slot: i64) -> String {
     format!("_read_hints_{team}_{slot}")

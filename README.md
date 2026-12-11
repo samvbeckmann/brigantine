@@ -8,7 +8,7 @@ A Windows desktop app for [Archipelago](https://archipelago.gg) multiworlds that
 
 See [docs/PLAN.md](docs/PLAN.md) for the design and milestones.
 
-**Status:** milestone 5, polish. Brigantine connects one or more slots of a multiworld and shows chat, the full and personal item feeds, hints (with status changes) and received items. It runs PopTracker packs (from PopTracker's pack folder) with their Lua scripts: maps, pins coloured by the pack's logic, and the item grid, kept up to date from the connected Archipelago slot (packs are display-only; there is no marking by hand). With Universal Tracker installed in the local Archipelago, the In Logic panel lists what each slot can reach now, and pins can be coloured by UT instead of the pack. You can ask for a hint from a map pin, the map follows the game when the pack supports it, and the Overview panel shows every player's status and progress (everyone's checks need the room's web address).
+**Status:** milestone 5, polish. Brigantine connects one or more slots of a multiworld and shows chat, the full and personal item feeds, hints (with status changes) and received items. It runs PopTracker packs (from PopTracker's pack folder) with their Lua scripts: maps, pins colored by the pack's logic, and the item grid, kept up to date from the connected Archipelago slot (packs are display-only; there is no marking by hand). With Universal Tracker installed in the local Archipelago, the In Logic panel lists what each slot can reach now, and pins can be colored by UT instead of the pack. You can ask for a hint from a map pin, the map follows the game when the pack supports it, and the Overview panel shows every player's status and progress (everyone's checks need the room's web address).
 
 ## Layout
 
@@ -39,6 +39,6 @@ Start with a specific profile: `brigantine --profile=summer-async`. Profiles are
 
 > **Long paths:** if the checkout is in a deeply nested folder, MSVC's linker can fail with `LNK1104` because build paths exceed 260 characters. Set `CARGO_TARGET_DIR` to a short path (for example `C:\cargo-target\brigantine`) or move the checkout closer to the drive root.
 
-## Licence
+## License
 
 MIT. Brigantine reads PopTracker packs according to PopTracker's published format documentation, and it does not include any PopTracker source code (PopTracker itself is GPL-3).

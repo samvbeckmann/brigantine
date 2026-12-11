@@ -1,30 +1,82 @@
-/* App-wide dark theme. Panels use these variables; dockview's own colours
+/* App-wide dark theme. Panels use these variables; dockview's own colors
    come from its "abyss" theme, nudged below to match. */
 :root {
-  --bg: #0f141b;
-  --bg-bar: #141b24;
-  --bg-panel: #111821;
-  --bg-hover: #1d2733;
-  --border: #253141;
+  /* "Night watch": near-black, quiet, data first; teal is the one accent. */
+  --bg: #0b0f14;
+  --bg-bar: #0d1217;
+  --bg-panel: #10161d;
+  --bg-hover: #18212b;
+  --border: #1f2a36;
   --text: #d6dde6;
   --text-dim: #7d8a9a;
   --accent: #4fb3c8;
+  --accent-hover: #6cc4d6;
+  /* Text on an accent fill. */
+  --accent-text: #06222a;
+  /* Numbers that change (counts, progress, times): monospaced, so they
+     line up and do not jitter as they tick. */
+
+  /* Spacing: one scale for padding, gaps and margins. */
+  --space-0: 0.1rem;
+  --space-1: 0.2rem;
+  --space-2: 0.35rem;
+  --space-3: 0.5rem;
+  --space-4: 0.75rem;
+  --space-5: 1rem;
+  --space-6: 2rem;
+  /* Corners: small for tags and badges, the default for controls and
+     menus, a pill for chips. */
+  --radius-sm: 3px;
+  --radius: 5px;
+  --radius-pill: 999px;
+  /* Type sizes, on the 15px root. */
+  --text-xs: 0.72rem;
+  --text-sm: 0.8rem;
+  --text-md: 0.85rem;
   --danger: #e5686b;
   /* Map pins. Without logic (milestone 2) they only show done or not. */
   --pin-border: #000;
-  /* Pin colours by accessibility level, as PopTracker draws them. */
-  --pin-normal: #22d44a;
-  --pin-none: #e33a3a;
-  --pin-partial: #f2c230;
-  --pin-inspect: #3b82f6;
-  --pin-sequence: #f08a24;
-  --pin-cleared: #3a4048;
+  /* Logic colors, used by map pins, the In Logic panel and explanations:
+     PopTracker's hues, saturated but not neon. */
+  --pin-normal: #3ecf6e;
+  --pin-none: #e8383d;
+  --pin-sequence: #f5c542;
+  --pin-partial: #f5913e;
+  --pin-inspect: #4f8cff;
+  --pin-cleared: #4a525c;
+  /* Pins with sections in more than one state (PopTracker's mixes). */
+  --pin-mix-normal-sequence: #b5d84a;
+  --pin-mix-none-sequence: #f07a3a;
+  --pin-mix-normal-inspect: #3fc4c9;
+  --pin-mix-none-inspect: #a36ef0;
+  --pin-mix-sequence-inspect: #4cb8a8;
+  /* Excluded checks (will not hold progression). */
+  --excluded: #a77bf3;
+  /* Hints: marks, notes and pin glows. One hue, apart from every logic
+     state; a hint's priority is said in words. */
+  --hint: #f07ab8;
 
   color-scheme: dark;
   font-family: "Segoe UI", system-ui, sans-serif;
   font-size: 15px;
   color: var(--text);
   background: var(--bg);
+}
+
+/* Colorblind-friendly logic colors (Panels menu), after Okabe and Ito:
+   in logic and out of logic differ in lightness and hue, not just
+   red against green. */
+:root[data-palette="colorblind"] {
+  --pin-normal: #2bb3a0;
+  --pin-none: #e0703a;
+  --pin-sequence: #f0d64a;
+  --pin-partial: #d9a05a;
+  --pin-inspect: #6aa0e8;
+  --pin-mix-normal-sequence: #a6d07a;
+  --pin-mix-none-sequence: #e8a33a;
+  --pin-mix-normal-inspect: #4fb8d8;
+  --pin-mix-none-inspect: #b07ad8;
+  --pin-mix-sequence-inspect: #9ab8a0;
 }
 
 html,
@@ -40,8 +92,8 @@ input {
   color: inherit;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-3);
 }
 
 button:not(:disabled) {
@@ -56,14 +108,45 @@ button:not(:disabled):hover {
   opacity: 0.5;
 }
 
+/* The main action of a form or panel: one per view. */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+button.primary:not(:disabled):hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+/* Numbers in the body font with fixed-width digits: they sit on the same
+   line as the words around them, and columns of counts still line up. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
 .dockview-theme-abyss {
   --dv-group-view-background-color: var(--bg-panel);
   --dv-tabs-and-actions-container-background-color: var(--bg-bar);
   --dv-separator-border: var(--border);
   --dv-paneview-header-border-color: var(--border);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-panel);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-panel);
+  --dv-activegroup-visiblepanel-tab-color: var(--text);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-dim);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-dim);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-dim);
+}
+/* The shown tab carries a teal line on top; brighter in the focused group. */
+.dockview-theme-abyss .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.dockview-theme-abyss .dv-active-group .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 
-/* Archipelago text colours: players, item classifications, locations. */
+/* Archipelago text colors: players, item classifications, locations. */
 .player {
   color: #f5e3a3;
 }
@@ -116,7 +199,3 @@ button:not(:disabled):hover {
 .ap-color-white { color: #ffffff; }
 .ap-color-black { color: #888888; }
 
-select {
-  font: inherit;
-  color: inherit;
-}

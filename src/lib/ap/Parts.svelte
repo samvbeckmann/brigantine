@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Renders a message's styled pieces with Archipelago's colour conventions.
+  // Renders a message's styled pieces with Archipelago's color conventions.
   import { HINT_STATUS_LABEL, itemClass, type Part } from "./types";
 
   let { parts }: { parts: Part[] } = $props();

@@ -1,9 +1,14 @@
 <script lang="ts">
-  // Hints for all connected slots in one sortable table. The receiving slot
-  // can set a hint's status (priority, avoid, …) from the status column.
+  // Hints for all connected slots in one sortable table, plus every other
+  // player's when the room's web tracker is set. The receiving slot can set
+  // a hint's status (priority, avoid, …) from the status column.
+  import ArrowUp from "@lucide/svelte/icons/arrow-up";
+  import Select from "../ui/Select.svelte";
+  import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import { ap } from "../ap/store.svelte";
   import type { PanelDef } from "../panels";
   import { apClient } from "../ap/client";
+  import { webTracker } from "../overview/store.svelte";
   import { HINT_STATUS, HINT_STATUS_LABEL, itemClass, type HintView, type SlotId } from "../ap/types";
 
   type Col = "item" | "receiving" | "location" | "finding" | "entrance" | "status";
@@ -21,20 +26,32 @@
 
   let filter = $state("");
   let hideFound = $state(true);
+  let everyone = $state(localStorage.getItem("brigantine.hints.everyone") !== "false");
+  $effect(() => localStorage.setItem("brigantine.hints.everyone", String(everyone)));
+
+  const key = (h: HintView) => `${h.finding_player}:${h.location_id}`;
+  // Our own connections' hints, then the web tracker's for everyone else.
+  const all = $derived.by(() => {
+    const own = ap.allHints;
+    const web = webTracker.data?.hints ?? [];
+    if (!everyone || !web.length) return own;
+    const have = new Set(own.map(({ hint }) => key(hint)));
+    return [...own, ...web.filter((h) => !have.has(key(h))).map((hint) => ({ hint, slot: -1 as SlotId }))];
+  });
   let sortBy: Col = $state("status");
   let asc = $state(true);
   let error: string | null = $state(null);
 
   let rows = $derived.by(() => {
     const needle = filter.trim().toLowerCase();
-    const list = ap.allHints.filter(
+    const list = all.filter(
       ({ hint: h }) =>
         (!hideFound || !h.found) &&
         (!needle || [h.item, h.receiving, h.location, h.finding, h.entrance].some((v) => v.toLowerCase().includes(needle))),
     );
-    const key = (h: HintView) =>
+    const sortKey = (h: HintView) =>
       sortBy === "status" ? String(STATUS_ORDER[h.status] ?? 9) : String(h[sortBy]).toLowerCase();
-    list.sort((a, b) => key(a.hint).localeCompare(key(b.hint)) * (asc ? 1 : -1) || a.hint.item.localeCompare(b.hint.item));
+    list.sort((a, b) => sortKey(a.hint).localeCompare(sortKey(b.hint)) * (asc ? 1 : -1) || a.hint.item.localeCompare(b.hint.item));
     return list;
   });
 
@@ -63,6 +80,11 @@
   <div class="toolbar">
     <input placeholder="Filter" bind:value={filter} aria-label="Filter hints" />
     <label><input type="checkbox" bind:checked={hideFound} /> Hide found</label>
+    {#if webTracker.data}
+      <label title="Include every player's hints from the room's web tracker">
+        <input type="checkbox" bind:checked={everyone} /> All players
+      </label>
+    {/if}
     <span class="count">{rows.length} hint{rows.length === 1 ? "" : "s"}</span>
   </div>
   {#if error}<p class="error">{error}</p>{/if}
@@ -72,13 +94,13 @@
         <tr>
           {#each COLS as c (c.key)}
             <th aria-sort={sortBy === c.key ? (asc ? "ascending" : "descending") : "none"}>
-              <button onclick={() => sort(c.key)}>{c.label}{sortBy === c.key ? (asc ? " ▲" : " ▼") : ""}</button>
+              <button onclick={() => sort(c.key)}>{c.label}{#if sortBy === c.key}{#if asc}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}{/if}</button>
             </th>
           {/each}
         </tr>
       </thead>
       <tbody>
-        {#each rows as { hint: h, slot } (`${h.finding_player}:${h.location_id}`)}
+        {#each rows as { hint: h, slot } (key(h))}
           <tr class:found={h.found}>
             <td class={itemClass(h.item_flags)}>{h.item}</td>
             <td><span class="player" class:me={h.receiving_me}>{h.receiving}</span></td>
@@ -87,14 +109,13 @@
             <td class="entrance">{h.entrance}</td>
             <td>
               {#if h.can_update}
-                <select
-                  class="status s{h.status}"
+                <Select
+                  compact
+                  label="Hint status for {h.item}"
                   value={h.status}
-                  onchange={(e) => setStatus(slot, h, Number((e.target as HTMLSelectElement).value))}
-                  aria-label="Hint status for {h.item}"
-                >
-                  {#each SETTABLE as s (s)}<option value={s}>{HINT_STATUS_LABEL[s]}</option>{/each}
-                </select>
+                  options={SETTABLE.map((s) => ({ value: s, label: HINT_STATUS_LABEL[s], cls: `status s${s}` }))}
+                  onchange={(v) => setStatus(slot, h, v)}
+                />
               {:else}
                 <span class="status s{h.status}">{HINT_STATUS_LABEL[h.status] ?? h.status}</span>
               {/if}
@@ -113,25 +134,7 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    font-size: 0.85rem;
-  }
-  .toolbar {
-    display: flex;
-    gap: 0.6rem;
-    align-items: center;
-    padding: 0.3rem 0.4rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .toolbar input[placeholder] {
-    flex: 1;
-    min-width: 0;
-  }
-  .toolbar label {
-    display: flex;
-    gap: 0.3rem;
-    align-items: center;
-    color: var(--text-dim);
-    white-space: nowrap;
+    font-size: var(--text-md);
   }
   .count {
     color: var(--text-dim);
@@ -159,30 +162,18 @@
     border-radius: 0;
     background: none;
     font-weight: 600;
-    padding: 0.3rem 0.5rem;
+    padding: var(--space-2) var(--space-3);
   }
   td {
-    padding: 0.2rem 0.5rem;
+    padding: var(--space-1) var(--space-3);
     border-bottom: 1px solid var(--border);
     vertical-align: top;
   }
   tr.found td {
     opacity: 0.55;
   }
-  select.status {
-    font: inherit;
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 0 0.2rem;
-  }
-  .empty {
-    text-align: center;
-    color: var(--text-dim);
-    padding: 2rem;
-  }
   .error {
-    margin: 0.3rem 0.5rem;
+    margin: var(--space-2) var(--space-3);
     color: var(--danger);
   }
 </style>

@@ -3,6 +3,7 @@
 
 pub mod connection;
 pub mod datapackage;
+pub mod observe;
 pub mod protocol;
 pub mod session;
 

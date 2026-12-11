@@ -92,6 +92,26 @@ impl PackManager {
         }));
     }
 
+    /// A slot was removed: the pack lets go of it (and of the user's pick,
+    /// if it was that slot) and follows the next fitting connected slot, so
+    /// adding the same player again binds the new connection.
+    pub fn slot_removed(&self, slot: SlotId) {
+        self.send(Box::new(move |h| {
+            h.ut.remove(&slot);
+            let Some(l) = h.loaded.as_mut() else { return };
+            if l.choice == Some(slot) {
+                l.choice = None;
+            }
+            if l.bound != Some(slot) {
+                return;
+            }
+            l.rt.ap_disconnected();
+            l.bound = None;
+            h.rebind();
+            h.after_change();
+        }));
+    }
+
     /// Hands Archipelago events to the pack (from the AP pump).
     pub fn tracker_events(&self, events: Vec<TrackerEvent>) {
         if !events.is_empty() {
@@ -133,7 +153,7 @@ struct Loaded {
     logic: LogicSource,
 }
 
-/// Where pin colours come from.
+/// Where pin colors come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogicSource {
@@ -390,7 +410,7 @@ pub async fn pack_bind(state: State<'_, AppState>, slot: Option<SlotId>) -> CmdR
         .await?
 }
 
-/// Chooses where pin colours come from.
+/// Chooses where pin colors come from.
 #[tauri::command]
 pub async fn pack_set_logic(state: State<'_, AppState>, source: LogicSource) -> CmdResult<()> {
     state
@@ -415,6 +435,71 @@ pub async fn pack_explain(state: State<'_, AppState>, section: usize) -> CmdResu
             l.rt.explain_section(section).ok_or_else(|| CommandError::msg("no such section"))
         })
         .await?
+}
+
+/// An unchecked Archipelago location of the tracked slot, as the pack's own
+/// rules rate it.
+#[derive(Debug, Serialize)]
+pub struct PackLocationLevel {
+    id: i64,
+    name: String,
+    /// The best level of the sections it maps to.
+    level: u8,
+    /// The section to explain it with.
+    section: usize,
+    /// The pack location the section belongs to, for grouping.
+    group: String,
+    hinted: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PackLocationLevels {
+    slot: Option<SlotId>,
+    locations: Vec<PackLocationLevel>,
+}
+
+/// Every unchecked location of the tracked slot with its level under the
+/// pack's rules, so the In Logic panel can agree with a map colored by them.
+#[tauri::command]
+pub async fn pack_location_levels(state: State<'_, AppState>) -> CmdResult<PackLocationLevels> {
+    // id → (level, section, group, hinted)
+    let (slot, mut rated) = state
+        .packs
+        .run(move |h| {
+            let Some(l) = h.loaded.as_ref() else { return (None, HashMap::new()) };
+            let map = l.rt.location_mapping();
+            let c = l.rt.core();
+            let mut rated: HashMap<i64, (u8, usize, String, bool)> = HashMap::new();
+            for (id, secs) in map.iter() {
+                for &s in secs.iter() {
+                    let Some(&lvl) = c.levels.sections.get(s) else { continue };
+                    let hinted = c.highlights.get(s).is_some_and(|&h| h != 0);
+                    let group = c.pack.locations.locations[c.pack.locations.sections[s].location].name.clone();
+                    let e = rated.entry(*id).or_insert((lvl, s, group.clone(), hinted));
+                    // The best-rated section stands for the location.
+                    if lvl > e.0 {
+                        (e.0, e.1, e.2) = (lvl, s, group);
+                    }
+                    e.3 |= hinted;
+                }
+            }
+            (l.bound, rated)
+        })
+        .await?;
+    let mut out = PackLocationLevels { slot, locations: Vec::new() };
+    if let Some(slot) = slot {
+        let mut ids: Vec<i64> = rated.keys().copied().collect();
+        ids.sort_unstable();
+        for (id, name, checked) in state.ap.own_locations(slot, &ids) {
+            if checked {
+                continue;
+            }
+            if let Some((level, section, group, hinted)) = rated.remove(&id) {
+                out.locations.push(PackLocationLevel { id, name, level, section, group, hinted });
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// An Archipelago location behind a pack section.

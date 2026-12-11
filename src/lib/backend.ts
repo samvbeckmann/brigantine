@@ -71,7 +71,7 @@ export const defaultSettings = (): Settings => ({
   archipelago_dir: "",
 });
 
-/** Browser-only stand-in with the same behaviour, for UI development. */
+/** Browser-only stand-in with the same behavior, for UI development. */
 function browserBackend(): Backend {
   const KEY = "brigantine-dev";
   type Store = {
