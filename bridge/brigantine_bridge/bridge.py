@@ -167,8 +167,18 @@ class Bridge:
             for a in sorted(set(req.get("missing", [])) - reachable)
             if a in world.location_id_to_name
         ]
+        # Go mode: the world's completion condition holds with what the slot
+        # has, in logic ("in") or only with sequence breaks ("break").
+        def goal_met(s) -> bool:
+            try:
+                return s is not None and bool(mw.completion_condition[player](s))
+            except Exception:
+                return False
+
+        goal = "in" if goal_met(ret.state) else "break" if goal_met(getattr(ret, "glitches_state", None)) else None
         return {
             "ok": True,
+            "goal": goal,
             "locations": locations,
             "out_of_logic": out_of_logic,
             "events": list(ret.events),

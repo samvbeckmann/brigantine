@@ -37,6 +37,8 @@ export interface SlotLogic {
   regions: string[];
   unconnected: [string, string][];
   messages: string[];
+  /** Go mode: the goal is in logic ("in"), or reachable with sequence breaks ("break"). */
+  goal: "in" | "break" | null;
 }
 
 /** One JSON message part, as Archipelago's rule explanations use them. */

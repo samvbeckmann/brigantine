@@ -11,6 +11,8 @@
   import BreakIcon from "@lucide/svelte/icons/circle-exclamation-point";
   import OutIcon from "@lucide/svelte/icons/circle-slash";
   import ExcludedIcon from "@lucide/svelte/icons/package-x";
+  import GoalIcon from "@lucide/svelte/icons/trophy";
+  import Count from "../ui/Count.svelte";
   import { ap } from "../ap/store.svelte";
   import { pack } from "../pack/store.svelte";
   import { packClient } from "../pack/client";
@@ -92,7 +94,7 @@
     return m;
   });
   /** Where the two logics disagree: location id → [UT's, the pack's]. */
-  const diffs = $derived.by(() => {
+  const rawDiffs = $derived.by(() => {
     const m = new Map<number, [Stand | null, Stand | null]>();
     if (!canCompare || !packLocs) return m;
     for (const id of new Set([...utStand.keys(), ...packStand.keys()])) {
@@ -101,6 +103,20 @@
       if (u !== p) m.set(id, [u, p]);
     }
     return m;
+  });
+
+  // A new check reaches the pack and Universal Tracker a moment apart, so
+  // for that moment they disagree. Differences are shown once they last;
+  // ones that go away do so at once.
+  let diffs: Map<number, [Stand | null, Stand | null]> = $state.raw(new Map());
+  $effect(() => {
+    const d = rawDiffs;
+    if (d.size === 0) {
+      diffs = d;
+      return;
+    }
+    const t = setTimeout(() => (diffs = d), 1500);
+    return () => clearTimeout(t);
   });
 
   function packLevelStand(level: number): Stand {
@@ -311,11 +327,22 @@
   {/if}
 
   {#if ready}
+    <!-- Keyed by slot: another slot's counts appear at once, not counted to. -->
+    {#key slotId}
     <div class="head">
     <div class="summary">
-      <span class="normal"><InLogicIcon size={13} aria-hidden="true" /> <span class="num">{counts.inLogic}</span> in logic</span>
-      {#if counts.breaks}<span class="break"><BreakIcon size={13} aria-hidden="true" /> <span class="num">{counts.breaks}</span> sequence break{counts.breaks === 1 ? "" : "s"}</span>{/if}
-      {#if counts.out}<span class="none"><OutIcon size={13} aria-hidden="true" /> <span class="num">{counts.out}</span> out of logic</span>{/if}
+      {#if result?.goal}
+        <span
+          class="go go-{result.goal}"
+          title={result.goal === "in"
+            ? "Go mode: everything needed to reach your goal is in logic"
+            : "Go mode with sequence breaks: your goal can be reached, but not yet in logic"}
+          ><GoalIcon size={13} aria-hidden="true" /> Go Mode!</span
+        >
+      {/if}
+      <span class="normal"><InLogicIcon size={13} aria-hidden="true" /> <Count value={counts.inLogic} /> in logic</span>
+      {#if counts.breaks}<span class="break"><BreakIcon size={13} aria-hidden="true" /> <Count value={counts.breaks} /> sequence break{counts.breaks === 1 ? "" : "s"}</span>{/if}
+      {#if counts.out}<span class="none"><OutIcon size={13} aria-hidden="true" /> <Count value={counts.out} /> out of logic</span>{/if}
       {#if !packMode && result?.unconnected.length}<span class="dim">{result.unconnected.length} unconnected entrance{result.unconnected.length === 1 ? "" : "s"}</span>{/if}
       {#if canCompare && packLocs && diffs.size}
         <button
@@ -336,7 +363,7 @@
       {/if}
       {#if checkedCount}
         <!-- Over the gray end of the bar. -->
-        <span class="checked"><span class="num">{checkedCount}</span> checked</span>
+        <span class="checked"><Count value={checkedCount} /> checked</span>
       {/if}
     </div>
     {#if bar.length}
@@ -345,6 +372,7 @@
       </div>
     {/if}
     </div>
+    {/key}
   {/if}
 
   <div class="scroll">
@@ -612,6 +640,23 @@
   }
   .bar span {
     min-width: 1px;
+    transition: width 500ms ease-out;
+  }
+  /* Go mode: a filled pill, the one loud thing in the summary. */
+  .go {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-pill);
+    font-weight: 600;
+    color: var(--bg);
+  }
+  .go-in {
+    background: var(--pin-normal);
+  }
+  .go-break {
+    background: var(--pin-sequence);
   }
   .seg-done {
     background: var(--pin-cleared);

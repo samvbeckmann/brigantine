@@ -106,6 +106,8 @@ pub struct SlotLogic {
     /// (entrance, region) pairs leading somewhere not yet known.
     pub unconnected: Vec<(String, String)>,
     pub messages: Vec<String>,
+    /// Go mode: "in" when the goal is in logic, "break" with sequence breaks.
+    pub goal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -528,6 +530,7 @@ impl Worker {
             regions: strings(&reply["regions"]),
             unconnected: serde_json::from_value(reply["unconnected"].clone()).unwrap_or_default(),
             messages: strings(&reply["messages"]),
+            goal: reply["goal"].as_str().map(str::to_owned),
         };
         self.store(logic);
     }
