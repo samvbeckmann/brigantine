@@ -199,3 +199,36 @@ button.primary:not(:disabled):hover {
 .ap-color-white { color: #ffffff; }
 .ap-color-black { color: #888888; }
 
+
+/* Scrollbars: thin, no track, no arrows. The thumb is always shown,
+   faintly, and brightens and thickens under the pointer. (Chromium doesn't
+   repaint a thumb when only its scrolling area's hover changes, so a thumb
+   hidden until hover never appears.)
+   (Don't set scrollbar-width/scrollbar-color anywhere: in Chromium they
+   switch these ::-webkit-scrollbar styles off.) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-dim) 40%, transparent);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  min-height: 2rem;
+}
+::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background-color: color-mix(in srgb, var(--text-dim) 75%, transparent);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--text-dim);
+}
