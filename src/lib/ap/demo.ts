@@ -150,6 +150,12 @@ export function createDemoClient(): ApClient {
       s.status = { state: "connected" };
       emit({ kind: "slot", ...s });
     },
+    async setServer() {
+      for (const s of slots.values()) {
+        s.status = { state: "connected" };
+        emit({ kind: "slot", ...s });
+      }
+    },
     async remove(id) {
       slots.delete(id);
       hints.delete(id);

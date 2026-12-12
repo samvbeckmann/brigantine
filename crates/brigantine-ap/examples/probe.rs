@@ -59,7 +59,7 @@ async fn main() {
         let sink: connection::EventSink = Arc::new(move |e| {
             let _ = tx.send((id, e));
         });
-        handles.push(connection::spawn(params, cache.clone(), sink));
+        handles.push(connection::spawn(params, cache.clone(), sink, false));
     }
 
     let deadline = tokio::time::sleep(Duration::from_secs(secs));

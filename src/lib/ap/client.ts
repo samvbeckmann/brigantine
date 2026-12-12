@@ -14,6 +14,8 @@ export interface ApClient {
   connect(server: string, slot: string, password: string): Promise<SlotId>;
   disconnect(id: SlotId): Promise<void>;
   reconnect(id: SlotId): Promise<void>;
+  /** Moves every slot to this server address and connects them again. */
+  setServer(server: string): Promise<void>;
   remove(id: SlotId): Promise<void>;
   say(id: SlotId, text: string): Promise<void>;
   updateHint(id: SlotId, player: number, location: number, status: number): Promise<void>;
@@ -25,6 +27,7 @@ const tauriClient: ApClient = {
   connect: (server, slot, password) => invoke("ap_connect", { server, slot, password }),
   disconnect: (id) => invoke("ap_disconnect", { id }),
   reconnect: (id) => invoke("ap_reconnect", { id }),
+  setServer: (server) => invoke("ap_set_server", { server }),
   remove: (id) => invoke("ap_remove", { id }),
   say: (id, text) => invoke("ap_say", { id, text }),
   updateHint: (id, player, location, status) => invoke("ap_update_hint", { id, player, location, status }),

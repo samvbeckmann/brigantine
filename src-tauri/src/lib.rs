@@ -89,6 +89,7 @@ pub fn run() {
             ap::ap_connect,
             ap::ap_disconnect,
             ap::ap_reconnect,
+            ap::ap_set_server,
             ap::ap_remove,
             ap::ap_say,
             ap::ap_update_hint,

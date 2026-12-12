@@ -128,12 +128,14 @@ pub(crate) enum Failure {
     Fatal(String),
 }
 
-pub fn spawn(params: ConnectParams, cache: Arc<DataPackageCache>, sink: EventSink) -> ConnHandle {
+/// `was_connected` says the slot got in on an earlier attempt, so a failure
+/// is the server being away rather than a typo, and is retried.
+pub fn spawn(params: ConnectParams, cache: Arc<DataPackageCache>, sink: EventSink, was_connected: bool) -> ConnHandle {
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
     tokio::spawn(async move {
         let emit = |e: ConnEvent| sink(e);
-        let mut ever_connected = false;
+        let mut ever_connected = was_connected;
         let mut backoff = 1;
         loop {
             emit(ConnEvent::Status(ConnStatus::Connecting));

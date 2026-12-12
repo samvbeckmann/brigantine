@@ -256,4 +256,5 @@ Notes from milestone 6 (so far):
 
 - **Tracker panel, style C:** each row leads with its percent (or "Goal"), then name, game, status and last activity over a square bar; the table is gone.
 - **Drop a pack to add it:** dropping a PopTracker pack's .zip anywhere on the window saves it to Brigantine's own pack folder (`%APPDATA%\Brigantine\packs`) through `pack_import`, after checking it is a pack; a file of the same name is replaced. Uses the page's drop events and sends the bytes, since Tauri's file drop stays off for panel docking. Folders, .apworld files and other files get a note saying why they weren't added.
+- **Reconnecting:** the address field stays editable with slots in the bar; a new address turns the button into "Change address", which moves every slot to it (`ap_set_server`) for a room that woke on another port. A slot's menu offers "Reconnect now" whenever it isn't connected, and Disconnect while it is connecting. A slot that got in before keeps retrying after a fresh start (Reconnect now, a new address) instead of stopping at the first failure.
 

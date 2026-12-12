@@ -109,6 +109,8 @@ impl ApManager {
     }
 
     fn start(&self, id: SlotId) {
+        // A slot the session already knows got in before: keep retrying it.
+        let was_connected = self.session.lock().unwrap().slot_game(id).is_some();
         let mut conns = self.conns.lock().unwrap();
         if let Some(c) = conns.get_mut(&id) {
             c.generation += 1;
@@ -120,6 +122,7 @@ impl ApManager {
                 c.params.clone(),
                 self.cache.clone(),
                 sink,
+                was_connected,
             ));
         }
     }
@@ -317,6 +320,33 @@ pub async fn ap_reconnect(state: State<'_, AppState>, id: SlotId) -> Result<(), 
         }
     }
     state.ap.start(id);
+    Ok(())
+}
+
+/// Moves every slot to a new server address and connects them again, for a
+/// room that came back on another port. Tracker logins to other players are
+/// dropped; the Tracker panel asks for them again once a slot is back.
+#[tauri::command]
+pub async fn ap_set_server(state: State<'_, AppState>, server: String) -> Result<(), CommandError> {
+    let server = server.trim().to_owned();
+    if server.is_empty() {
+        return Err(CommandError::msg("enter a server address"));
+    }
+    let ids: Vec<SlotId> = {
+        let mut conns = state.ap.conns.lock().unwrap();
+        for c in conns.values_mut() {
+            if let Some(h) = c.handle.take() {
+                h.close();
+            }
+            c.params.server = server.clone();
+        }
+        conns.keys().copied().collect()
+    };
+    state.ap.observers.lock().unwrap().clear();
+    state.ap.progress.lock().unwrap().clear();
+    for id in ids {
+        state.ap.start(id);
+    }
     Ok(())
 }
 

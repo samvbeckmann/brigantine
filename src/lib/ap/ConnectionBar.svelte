@@ -49,8 +49,23 @@
     }
   }
 
+  // With slots in the bar, a new address moves them all to it: a room that
+  // was asleep can come back on another port.
+  const moving = $derived(ap.slots.length > 0 && server.trim() !== "" && server.trim() !== settings.server.trim());
+
   async function submit(e: Event) {
     e.preventDefault();
+    if (moving) {
+      try {
+        error = null;
+        await apClient.setServer(server);
+        onsettings({ ...settings, server: server.trim() });
+      } catch (err) {
+        error = String(err);
+        return;
+      }
+      if (!slot.trim()) return;
+    }
     if (await connect(slot, password)) {
       slot = "";
       password = "";
@@ -102,13 +117,14 @@
       type={streamer ? "password" : "text"}
       placeholder="archipelago.gg:38281"
       bind:value={server}
-      disabled={ap.slots.length > 0}
-      title={ap.slots.length > 0 ? "Remove all slots to change server" : "Server address"}
+      title={ap.slots.length > 0 ? "Server address. Change it to move every slot to the new address." : "Server address"}
       aria-label="Server address"
     />
     <input placeholder="Slot name" bind:value={slot} aria-label="Slot name" />
     <input type="password" placeholder="Password" bind:value={password} class="password" aria-label="Room password" />
-    <button type="submit" class="primary" disabled={!server.trim() || !slot.trim()}>{ap.slots.length ? "Add slot" : "Connect"}</button>
+    <button type="submit" class="primary" disabled={!server.trim() || (!slot.trim() && !moving)}
+      >{moving ? "Change address" : ap.slots.length ? "Add slot" : "Connect"}</button
+    >
   </form>
 
   <div class="chips">
@@ -123,10 +139,14 @@
           <div class="menu" role="menu">
             <p class="status">{statusText(s)}</p>
             {#if s.slot !== null}<p class="detail">Slot {s.slot} · {s.hint_points} hint points</p>{/if}
-            {#if s.status.state === "connected" || s.status.state === "reconnecting"}
+            <!-- Not connected: try again now (also mid-attempt, which starts it over). -->
+            {#if s.status.state !== "connected"}
+              <button role="menuitem" onclick={() => act(s, "reconnect")}
+                >{s.status.state === "disconnected" ? "Reconnect" : "Reconnect now"}</button
+              >
+            {/if}
+            {#if s.status.state !== "disconnected"}
               <button role="menuitem" onclick={() => act(s, "disconnect")}>Disconnect</button>
-            {:else if s.status.state === "disconnected"}
-              <button role="menuitem" onclick={() => act(s, "reconnect")}>Reconnect</button>
             {/if}
             <button role="menuitem" onclick={() => act(s, "remove")}>Remove</button>
           </div>
