@@ -6,7 +6,6 @@
   // tracker when the room's address is set in the top bar.
   import { onDestroy, onMount } from "svelte";
   import { ap } from "../ap/store.svelte";
-  import { CLIENT_STATUS_LABEL } from "../ap/types";
   import { observe, onProgress, type SlotProgress } from "../overview/client";
   import { webTracker } from "../overview/store.svelte";
   import type { PanelDef } from "../panels";
@@ -109,6 +108,17 @@
   }
 
   const pct = (d: number, t: number) => (t > 0 ? Math.round((d / t) * 100) : 0);
+
+  // A row's color follows its progress through the map's pin colors, red
+  // to orange to yellow to green, blended so it shifts a little with each
+  // check. From the theme's variables, so color-blind palettes apply too.
+  const STOPS = ["--pin-none", "--pin-partial", "--pin-sequence", "--pin-normal"];
+  function progressColor(p: number): string {
+    const x = (Math.min(Math.max(p, 0), 99.99) / 100) * (STOPS.length - 1);
+    const i = Math.floor(x);
+    const t = Math.round((x - i) * 100);
+    return `color-mix(in srgb, var(${STOPS[i]}), var(${STOPS[i + 1]}) ${t}%)`;
+  }
 </script>
 
 <div class="overview">
@@ -116,48 +126,45 @@
     <p class="empty">Connect a slot to see the multiworld.</p>
   {:else}
     {#if error}<p class="error">{error}</p>{/if}
-    <!-- Percent first, then the label and count over the bar; every player
-         row below has the same shape. -->
-    <div class="overall">
-      <span class="big num">{totals.known ? `${pct(totals.done, totals.total)}%` : "—"}</span>
-      <div class="body">
-        <div class="line">
-          <span class="title">All checks</span>
-          {#if totals.known}
-            <span class="dim"
-              ><span class="num">{totals.done}</span> / <span class="num">{totals.total}</span>{totals.known < rows.length
-                ? ` · ${totals.known} of ${rows.length} players known`
-                : ""}</span
-            >
-          {:else}
-            <span class="dim">no counts yet</span>
-          {/if}
-        </div>
-        <div class="bar overall-bar"><div style:width="{pct(totals.done, totals.total)}%"></div></div>
+    <!-- Each row is its own bar: a wash of the player's color fills it from
+         the left to their progress, ending in a bright edge. -->
+    {@const all = totals.known ? pct(totals.done, totals.total) : 0}
+    <div class="row overall" style:--c={totals.known ? progressColor(all) : null}>
+      <div class="fill" class:edge={all > 0} style:width="{all}%"></div>
+      <div class="line">
+        <span class="title">All Checks</span>
+        {#if totals.known}
+          <span class="right">
+            <span class="dim num">{totals.done} / {totals.total}</span>
+            <span class="pct big num">{all}%</span>
+          </span>
+        {:else}
+          <span class="dim">no counts yet</span>
+        {/if}
       </div>
+      {#if totals.known && totals.known < rows.length}
+        <div class="sub dim">{totals.known} of {rows.length} players known</div>
+      {/if}
     </div>
     <div class="scroll">
       {#each rows as r (r.key)}
         {@const known = r.done !== null && r.total !== null}
         {@const p = known ? pct(r.done!, r.total!) : 0}
-        <div class="row" class:goal={r.status === 30}>
-          <span class="big num">{r.status === 30 ? "Goal" : known ? `${p}%` : "—"}</span>
-          <div class="body">
-            <div class="line">
-              <span class="who">
-                <span class="player" class:me={r.me}>{r.name}</span>
-                <span class="dim">· {r.game}</span>
-                {#if r.status !== null && r.status !== 30}
-                  <span class="status s{r.status}">· {CLIENT_STATUS_LABEL[r.status] ?? r.status}</span>
-                {/if}
-                {#if r.activity}<span class="dim">· {ago(r.activity)}</span>{/if}
-              </span>
-              {#if known}<span class="dim num count">{r.done} / {r.total}</span>{/if}
-            </div>
+        <div class="row" class:goal={r.status === 30} style:--c={known ? progressColor(p) : null}>
+          <div class="fill" class:edge={p > 0} style:width="{p}%"></div>
+          <div class="line">
+            <span class="who">
+              <span class="player name" class:me={r.me}>{r.name}</span>
+              <span class="dim game">{r.game}</span>
+              {#if r.activity}<span class="dim">· {ago(r.activity)}</span>{/if}
+            </span>
             {#if known}
-              <div class="bar"><div style:width="{p}%"></div></div>
+              <span class="right">
+                <span class="dim num">{r.done} / {r.total}</span>
+                <span class="pct num">{r.status === 30 ? "Goal" : `${p}%`}</span>
+              </span>
             {:else}
-              <span class="dim note">{r.note ?? "No count yet"}</span>
+              <span class="dim note" title={r.note ?? undefined}>{r.note ?? "No count yet"}</span>
             {/if}
           </div>
         </div>
@@ -173,46 +180,53 @@
     flex-direction: column;
     font-size: var(--text-md);
   }
-  .overall,
-  .row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2) var(--space-3);
-  }
-  .overall {
-    flex: none;
-    padding-block: var(--space-3);
-    border-bottom: 1px solid var(--border);
-  }
-  .row {
-    border-bottom: 1px solid var(--border);
-  }
+  /* Rows are separate bars with the panel showing between them. */
   .scroll {
     flex: 1;
     overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2) var(--space-2);
   }
-  /* The percent leads each row, in a fixed column so the bars line up. */
-  .big {
+  /* --c is the row's color: set from its progress (progressColor), blue once
+     a player has reached their goal, the accent until there is a count. */
+  .row {
+    --c: var(--accent);
+    position: relative;
     flex: none;
-    width: 3.2rem;
-    font-size: 1.05rem;
-    font-weight: 600;
+    padding: var(--space-2) var(--space-3);
+    background: var(--bg-hover);
   }
-  .overall .big {
-    width: 3.2rem;
-    font-size: 1.4rem;
+  .row.goal {
+    --c: var(--pin-inspect) !important;
   }
-  .body {
-    flex: 1;
-    min-width: 0;
+  .overall {
+    flex: none;
+    margin: var(--space-2) var(--space-2) var(--space-1);
+    padding-block: var(--space-3);
+  }
+  .fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    box-sizing: border-box;
+    max-width: 100%;
+    background: color-mix(in srgb, var(--c) 18%, transparent);
+    transition: width 500ms ease-out;
+    pointer-events: none;
+  }
+  .fill.edge {
+    border-right: 2px solid var(--c);
+  }
+  .overall .fill {
+    background: color-mix(in srgb, var(--c) 24%, transparent);
   }
   .line {
+    position: relative;
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     gap: var(--space-4);
-    margin-bottom: var(--space-1);
   }
   .who {
     min-width: 0;
@@ -220,42 +234,42 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .count {
+  .right {
     flex: none;
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+  }
+  .pct {
+    min-width: 3.2rem;
+    text-align: right;
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--c);
+  }
+  .pct.big {
+    min-width: 3.6rem;
+    font-size: 1.3rem;
   }
   .title {
+    font-size: 1rem;
     font-weight: 600;
   }
-  .bar {
-    /* Square, like the In Logic bar. */
-    height: 5px;
-    background: var(--bg-hover);
-    overflow: hidden;
+  .name {
+    font-size: 1.05rem;
   }
-  .overall-bar {
-    height: 7px;
+  .game {
+    margin-left: var(--space-2);
   }
-  .bar div {
-    height: 100%;
-    background: var(--accent);
-  }
-  .row.goal .big {
-    color: var(--pin-inspect);
-  }
-  .row.goal .bar div {
-    background: var(--pin-inspect);
-  }
-  .note {
+  .sub {
+    position: relative;
     font-size: var(--text-sm);
   }
-  .status {
-    color: var(--text-dim);
-  }
-  .status.s20 {
-    color: var(--pin-normal);
-  }
-  .player.me {
-    font-weight: 600;
+  .note {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .dim {
     color: var(--text-dim);
