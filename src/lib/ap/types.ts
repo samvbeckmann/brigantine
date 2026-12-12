@@ -40,6 +40,8 @@ export interface SlotView {
   hint_points: number;
   checked: number;
   total: number;
+  /** The user plays this slot; other connected slots are only tracked. */
+  me: boolean;
 }
 
 export interface PlayerView {

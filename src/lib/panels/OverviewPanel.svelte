@@ -132,7 +132,14 @@
     <div class="row overall" style:--c={totals.known ? progressColor(all) : null}>
       <div class="fill" class:edge={all > 0} style:width="{all}%"></div>
       <div class="line">
-        <span class="title">All Checks</span>
+        <span class="who">
+          <span class="title">All Checks</span>
+          <!-- On the title line, not a line of its own, so the row keeps
+               one height however many players are known. -->
+          {#if totals.known && totals.known < rows.length}
+            <span class="dim small">{totals.known} of {rows.length} players</span>
+          {/if}
+        </span>
         {#if totals.known}
           <span class="right">
             <span class="dim num">{totals.done} / {totals.total}</span>
@@ -142,9 +149,6 @@
           <span class="dim">no counts yet</span>
         {/if}
       </div>
-      {#if totals.known && totals.known < rows.length}
-        <div class="sub dim">{totals.known} of {rows.length} players known</div>
-      {/if}
     </div>
     <div class="scroll">
       {#each rows as r (r.key)}
@@ -261,8 +265,8 @@
   .game {
     margin-left: var(--space-2);
   }
-  .sub {
-    position: relative;
+  .small {
+    margin-left: var(--space-2);
     font-size: var(--text-sm);
   }
   .note {

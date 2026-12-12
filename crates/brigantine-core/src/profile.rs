@@ -341,6 +341,7 @@ mod tests {
             connections: vec![SavedConnection {
                 slot: "Lemur".into(),
                 auto_connect: false,
+                me: false,
             }],
             pack: Some(crate::PackChoice { path: "C:/packs/x.zip".into(), variant: "map".into() }),
             archipelago_dir: "D:/Games/Archipelago".into(),

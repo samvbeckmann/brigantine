@@ -11,7 +11,9 @@ import { createDemoClient } from "./demo";
 export interface ApClient {
   snapshot(): Promise<Snapshot>;
   subscribe(onEvent: (e: UiEvent) => void): Promise<() => void>;
-  connect(server: string, slot: string, password: string): Promise<SlotId>;
+  connect(server: string, slot: string, password: string, me: boolean): Promise<SlotId>;
+  /** Marks a slot as the user's own or only tracked; returns a fresh snapshot. */
+  setMe(id: SlotId, me: boolean): Promise<Snapshot>;
   disconnect(id: SlotId): Promise<void>;
   reconnect(id: SlotId): Promise<void>;
   /** Moves every slot to this server address and connects them again. */
@@ -24,7 +26,8 @@ export interface ApClient {
 const tauriClient: ApClient = {
   snapshot: () => invoke("ap_snapshot"),
   subscribe: (onEvent) => listen<UiEvent>("ap-event", (e) => onEvent(e.payload)),
-  connect: (server, slot, password) => invoke("ap_connect", { server, slot, password }),
+  connect: (server, slot, password, me) => invoke("ap_connect", { server, slot, password, me }),
+  setMe: (id, me) => invoke("ap_set_me", { id, me }),
   disconnect: (id) => invoke("ap_disconnect", { id }),
   reconnect: (id) => invoke("ap_reconnect", { id }),
   setServer: (server) => invoke("ap_set_server", { server }),

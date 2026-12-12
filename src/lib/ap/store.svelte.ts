@@ -2,7 +2,7 @@
 // snapshot at startup, then kept current from `ap-event`s.
 
 import { apClient } from "./client";
-import type { HintView, LogEntry, ReceivedView, RoomView, SlotId, SlotView, UiEvent } from "./types";
+import type { HintView, LogEntry, ReceivedView, RoomView, SlotId, SlotView, Snapshot, UiEvent } from "./types";
 
 const LOG_LIMIT = 5000;
 
@@ -40,7 +40,16 @@ class ApStore {
     // Subscribe first so nothing between the snapshot and the subscription is lost;
     // events that duplicate the snapshot are harmless.
     await apClient.subscribe((e) => this.apply(e));
-    const snap = await apClient.snapshot();
+    this.load(await apClient.snapshot());
+  }
+
+  /** Marks a slot as the user's own or only tracked. Past messages are
+   *  marked again too, so everything is reloaded. */
+  async setMe(id: SlotId, me: boolean) {
+    this.load(await apClient.setMe(id, me));
+  }
+
+  private load(snap: Snapshot) {
     this.slots = snap.slots;
     this.room = snap.room;
     this.log = snap.log;

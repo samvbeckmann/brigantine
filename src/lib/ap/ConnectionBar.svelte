@@ -35,12 +35,14 @@
   async function connect(name: string, pass: string) {
     try {
       error = null;
-      await apClient.connect(server, name, pass);
-      const known = settings.connections.some((c) => c.slot.toLowerCase() === name.toLowerCase());
+      const known = settings.connections.find((c) => c.slot.toLowerCase() === name.trim().toLowerCase());
+      // A new slot is yours if you have none yet; later ones are tracked.
+      const me = known ? known.me : !settings.connections.some((c) => c.me);
+      await apClient.connect(server, name, pass, me);
       onsettings({
         ...settings,
         server: server.trim(),
-        connections: known ? settings.connections : [...settings.connections, { slot: name.trim(), auto_connect: true }],
+        connections: known ? settings.connections : [...settings.connections, { slot: name.trim(), auto_connect: true, me }],
       });
       return true;
     } catch (e) {
@@ -70,6 +72,25 @@
       slot = "";
       password = "";
     }
+  }
+
+  async function toggleMe(s: SlotView) {
+    const me = !s.me;
+    try {
+      error = null;
+      await ap.setMe(s.id, me);
+    } catch (e) {
+      error = String(e);
+      return;
+    }
+    const lower = s.name.toLowerCase();
+    const known = settings.connections.some((c) => c.slot.toLowerCase() === lower);
+    onsettings({
+      ...settings,
+      connections: known
+        ? settings.connections.map((c) => (c.slot.toLowerCase() === lower ? { ...c, me } : c))
+        : [...settings.connections, { slot: s.name, auto_connect: true, me }],
+    });
   }
 
   function forget(name: string) {
@@ -132,13 +153,17 @@
       <div class="chip state-{s.status.state}" title={statusText(s)}>
         <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu">
           <span class="dot" aria-hidden="true"></span>
-          <span class="name">{s.name}</span>
+          <span class="name" class:me={s.me}>{s.name}</span>
           {#if s.total}<span class="progress num">{s.checked}/{s.total}</span>{/if}
         </button>
         {#if menuFor === s.id}
           <div class="menu" role="menu">
             <p class="status">{statusText(s)}</p>
             {#if s.slot !== null}<p class="detail">Slot {s.slot} · {s.hint_points} hint points</p>{/if}
+            <label class="me-toggle" title="Your slots' names are marked in teal, and their items and hints go in the Personal Feed. Other slots are still tracked in full.">
+              <input type="checkbox" checked={s.me} onchange={() => toggleMe(s)} />
+              This is me
+            </label>
             <!-- Not connected: try again now (also mid-attempt, which starts it over). -->
             {#if s.status.state !== "connected"}
               <button role="menuitem" onclick={() => act(s, "reconnect")}
@@ -254,6 +279,17 @@
   }
   .menu .detail {
     color: var(--text-dim);
+  }
+  .me-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    cursor: pointer;
+  }
+  .chip .name.me {
+    color: var(--accent);
+    font-weight: 600;
   }
   /* Hangs under the connect form rather than taking room in the bar. */
   .error {

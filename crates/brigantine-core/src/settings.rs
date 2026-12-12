@@ -42,6 +42,10 @@ pub struct SavedConnection {
     pub slot: String,
     #[serde(default = "default_true")]
     pub auto_connect: bool,
+    /// The user plays this slot (see SlotView::me). Profiles saved before
+    /// this existed treated every slot as theirs.
+    #[serde(default = "default_true")]
+    pub me: bool,
 }
 
 fn default_true() -> bool {

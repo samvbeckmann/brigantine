@@ -9,6 +9,8 @@ import { invoke } from "@tauri-apps/api/core";
 export interface SavedConnection {
   slot: string;
   auto_connect: boolean;
+  /** The user plays this slot, rather than only tracking it. */
+  me: boolean;
 }
 
 export interface PackChoice {

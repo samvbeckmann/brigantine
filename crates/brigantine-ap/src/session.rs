@@ -88,6 +88,10 @@ pub struct SlotView {
     pub hint_points: i64,
     pub checked: usize,
     pub total: usize,
+    /// The user plays this slot: its name is marked as theirs and its
+    /// messages go in the personal feed. Other connected slots are tracked
+    /// the same way, just not marked.
+    pub me: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -250,6 +254,7 @@ struct SlotState {
     hints: Vec<Hint>,
     hint_points: i64,
     slot_data: serde_json::Value,
+    me: bool,
 }
 
 /// Counts how often each message was seen per connection, so a message
@@ -331,7 +336,7 @@ impl Session {
     }
 
     /// Registers a slot connection that is about to start.
-    pub fn add_slot(&mut self, id: SlotId, name: &str) -> UiEvent {
+    pub fn add_slot(&mut self, id: SlotId, name: &str, me: bool) -> UiEvent {
         self.slots.insert(
             id,
             SlotState {
@@ -345,6 +350,7 @@ impl Session {
                 hints: Vec::new(),
                 hint_points: 0,
                 slot_data: serde_json::Value::Null,
+                me,
             },
         );
         UiEvent::Slot(self.slot_view(id).expect("just inserted"))
@@ -383,7 +389,7 @@ impl Session {
         let mut out: Vec<_> = self
             .players
             .values()
-            .filter(|p| !self.is_me(p.team, p.slot))
+            .filter(|p| self.connection_for(p.team, p.slot).is_none())
             .filter(|p| self.slot_info.get(&p.slot).is_none_or(|i| i.slot_type & 2 == 0))
             .map(|p| (p.team, p.slot, p.name.clone()))
             .collect();
@@ -391,8 +397,42 @@ impl Session {
         out
     }
 
+    /// Whether (team, slot) is one the user marked as theirs.
     fn is_me(&self, team: i64, slot: i64) -> bool {
-        self.connection_for(team, slot).is_some()
+        self.connection_for(team, slot).is_some_and(|id| self.slots[&id].me)
+    }
+
+    /// Whether a player named in a message is one of the user's own slots.
+    fn name_is_me(&self, name: &str) -> bool {
+        self.slots.values().filter(|s| s.me).any(|s| {
+            s.name.eq_ignore_ascii_case(name)
+                || s.slot.is_some_and(|n| self.player_name(s.team.unwrap_or(0), n) == name)
+        })
+    }
+
+    /// Marks a slot as the user's own or not. Past messages are marked
+    /// again to match, so take a fresh snapshot afterwards.
+    pub fn set_me(&mut self, id: SlotId, me: bool) {
+        let Some(s) = self.slots.get_mut(&id) else { return };
+        if s.me == me {
+            return;
+        }
+        s.me = me;
+        let mut log = std::mem::take(&mut self.log);
+        for entry in &mut log {
+            let mut any = false;
+            for part in &mut entry.parts {
+                if let Part::Player { text, me } = part {
+                    *me = self.name_is_me(text);
+                    any |= *me;
+                }
+            }
+            // Items, hints and deaths name the players they involve.
+            if matches!(entry.kind, MessageKind::Item | MessageKind::Hint | MessageKind::DeathLink) {
+                entry.personal = any;
+            }
+        }
+        self.log = log;
     }
 
     fn team_of(&self, id: SlotId) -> i64 {
@@ -449,6 +489,7 @@ impl Session {
             hint_points: s.hint_points,
             checked: s.checked.len(),
             total: s.checked.len() + s.missing.len(),
+            me: s.me,
         })
     }
 
@@ -931,7 +972,7 @@ impl Session {
         if !self.dedup.is_new(format!("deathlink:{time}:{source}"), id) {
             return;
         }
-        let me = self.slots.values().any(|s| s.name.eq_ignore_ascii_case(source));
+        let me = self.name_is_me(source);
         let mut parts = vec![
             Part::Text { text: "☠ ".into() },
             Part::Player { text: source.to_owned(), me },
@@ -980,7 +1021,7 @@ impl Session {
                 None => Part::Text { text },
             },
             Some("player_name") => {
-                let me = self.slots.values().any(|s| s.name == text);
+                let me = self.name_is_me(&text);
                 Part::Player { text, me }
             }
             Some("item_id") => Part::Item {
@@ -1083,7 +1124,7 @@ mod tests {
     fn session_with(slots: &[(SlotId, i64)]) -> Session {
         let mut s = Session::new(cache());
         for (id, slot) in slots {
-            s.add_slot(*id, if *slot == 3 { "Mal" } else { "Cassian" });
+            s.add_slot(*id, if *slot == 3 { "Mal" } else { "Cassian" }, true);
             s.apply(*id, connected(*slot));
         }
         s
@@ -1137,6 +1178,28 @@ mod tests {
 
     fn death(tags: &[&str], data: serde_json::Value) -> ConnEvent {
         ConnEvent::Message(ServerMessage::Bounced { tags: tags.iter().map(|t| t.to_string()).collect(), data })
+    }
+
+    #[test]
+    fn slots_not_marked_as_me_are_tracked_but_not_personal() {
+        // Mal (connection 1, slot 3) is the user's; Cassian (connection 2,
+        // slot 1) is connected only to track.
+        let mut s = session_with(&[(1, 3), (2, 1)]);
+        s.set_me(2, false);
+        let a = s.apply(2, item_send(7, 4, 1, 500));
+        let m = messages(&a)[0];
+        assert!(!m.personal, "an item for a tracked slot is not personal");
+        assert!(!m.parts.iter().any(|p| matches!(p, Part::Player { me: true, .. })));
+        let snap = s.snapshot();
+        assert!(snap.slots.iter().any(|v| v.id == 1 && v.me));
+        assert!(snap.slots.iter().any(|v| v.id == 2 && !v.me));
+        // Marking it as the user's again marks past messages too.
+        s.set_me(2, true);
+        let m = s.snapshot().log.into_iter().rev().find(|m| m.kind == MessageKind::Item).unwrap();
+        assert!(m.personal);
+        assert!(m.parts.iter().any(|p| matches!(p, Part::Player { me: true, .. })));
+        // Tracked slots still aren't read with a tracker login.
+        assert!(s.other_players().iter().all(|(_, slot, _)| *slot != 1));
     }
 
     #[test]
@@ -1323,7 +1386,7 @@ mod tracker_tests {
     #[test]
     fn tracker_events_for_connect_items_and_checks() {
         let mut s = Session::new(cache());
-        s.add_slot(1, "Mal");
+        s.add_slot(1, "Mal", true);
         s.apply(1, ConnEvent::Status(ConnStatus::Connected));
         let a = s.apply(1, connected(3));
         let Some(TrackerEvent::Connected { slot, game, checked, missing, location_names, players, slot_data, .. }) = a.tracker.first() else {

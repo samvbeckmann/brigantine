@@ -150,8 +150,10 @@ button.primary:not(:disabled):hover {
 .player {
   color: #f5e3a3;
 }
+/* Your own slots: the app's accent, not Archipelago's magenta, which sat
+   too close to the hint pink. */
 .player.me {
-  color: #ee77ee;
+  color: var(--accent);
   font-weight: 600;
 }
 .item-progression {

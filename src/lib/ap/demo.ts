@@ -41,7 +41,7 @@ export function createDemoClient(): ApClient {
 
   const emit = (e: UiEvent) => listener?.(e);
   const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
-  const mySlots = () => new Set([...slots.values()].map((s) => s.slot));
+  const mySlots = () => new Set([...slots.values()].filter((s) => s.me).map((s) => s.slot));
   const player = (slot: number): Part => {
     const p = PLAYERS[slot - 1];
     return { type: "player", text: p.name, me: mySlots().has(slot) };
@@ -107,11 +107,16 @@ export function createDemoClient(): ApClient {
       listener = onEvent;
       return () => (listener = null);
     },
-    async connect(server, name, _password) {
+    async setMe(id, me) {
+      const s = slots.get(id);
+      if (s) s.me = me;
+      return this.snapshot();
+    },
+    async connect(server, name, _password, me) {
       if (!server.trim() || !name.trim()) throw new Error("enter a server address and a slot name");
       const p = PLAYERS.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
       const id = nextId++;
-      const view: SlotView = { id, name, status: { state: "connecting" }, team: null, slot: null, game: null, hint_points: 0, checked: 0, total: 0 };
+      const view: SlotView = { id, name, status: { state: "connecting" }, team: null, slot: null, game: null, hint_points: 0, checked: 0, total: 0, me };
       slots.set(id, view);
       emit({ kind: "slot", ...view });
       setTimeout(() => {

@@ -48,7 +48,7 @@ async fn main() {
     let mut handles = Vec::new();
     for (i, slot) in slots.iter().enumerate() {
         let id = i as u32 + 1;
-        session.add_slot(id, slot);
+        session.add_slot(id, slot, true);
         let params = ConnectParams {
             server: server.clone(),
             slot: slot.clone(),

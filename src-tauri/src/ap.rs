@@ -210,8 +210,18 @@ pub async fn ap_connect(
     server: String,
     slot: String,
     password: String,
+    me: bool,
 ) -> Result<SlotId, CommandError> {
-    add_slot(&app, &state, server, slot, password)
+    add_slot(&app, &state, server, slot, password, me)
+}
+
+/// Marks a slot as one the user plays, or not. Returns a fresh snapshot,
+/// since past messages are marked again to match.
+#[tauri::command]
+pub fn ap_set_me(state: State<'_, AppState>, id: SlotId, me: bool) -> Snapshot {
+    let mut session = state.ap.session.lock().unwrap();
+    session.set_me(id, me);
+    session.snapshot()
 }
 
 /// Connects the profile's saved slots marked auto-connect, once at startup.
@@ -232,15 +242,15 @@ pub fn auto_connect(app: AppHandle) {
     if settings.server.trim().is_empty() {
         return;
     }
-    let slots: Vec<String> = settings.connections.into_iter().filter(|c| c.auto_connect).map(|c| c.slot).collect();
+    let slots: Vec<(String, bool)> = settings.connections.into_iter().filter(|c| c.auto_connect).map(|c| (c.slot, c.me)).collect();
     if slots.is_empty() {
         return;
     }
     // On the async runtime, where the connections run.
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        for slot in slots {
-            if let Err(e) = add_slot(&app, &state, settings.server.clone(), slot.clone(), String::new()) {
+        for (slot, me) in slots {
+            if let Err(e) = add_slot(&app, &state, settings.server.clone(), slot.clone(), String::new(), me) {
                 log::warn!("auto-connect {slot}: {e:?}");
             }
         }
@@ -253,6 +263,7 @@ fn add_slot(
     server: String,
     slot: String,
     password: String,
+    me: bool,
 ) -> Result<SlotId, CommandError> {
     let (server, slot) = (server.trim().to_owned(), slot.trim().to_owned());
     if server.is_empty() || slot.is_empty() {
@@ -293,7 +304,7 @@ fn add_slot(
             generation: 0,
         },
     );
-    let added = state.ap.session.lock().unwrap().add_slot(id, &slot);
+    let added = state.ap.session.lock().unwrap().add_slot(id, &slot, me);
     emit_all(app, [added]);
     state.ap.start(id);
     Ok(id)

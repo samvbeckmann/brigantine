@@ -86,6 +86,7 @@ pub fn run() {
             commands::switch_profile,
             commands::delete_profile,
             ap::ap_snapshot,
+            ap::ap_set_me,
             ap::ap_connect,
             ap::ap_disconnect,
             ap::ap_reconnect,
