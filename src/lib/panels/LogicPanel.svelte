@@ -35,6 +35,8 @@
   let filter = $state("");
   let showBreaks = $state(true);
   let showOut = $state(false);
+  /** Also list checked locations, grayed and struck through as on the map. */
+  let showChecked = $state(false);
   /** The location whose explanation is open. */
   // Open rows: any number can be open at once.
   const explaining = new SvelteSet<number>();
@@ -127,7 +129,12 @@
   }
 
   /** Every unchecked location with its standing, from the map's logic. */
-  const entries = $derived.by((): Entry[] => {
+  const entries = $derived.by((): Entry[] => [...openEntries, ...doneEntries]);
+  /** Checked locations, from Universal Tracker, which knows their regions. */
+  const doneEntries = $derived(
+    (result?.checked ?? []).map((l): Entry => ({ ...l, glitched: false, hinted: false, out: false, done: true })),
+  );
+  const openEntries = $derived.by((): Entry[] => {
     const sections = new Map((packLocs?.locations ?? []).map((p) => [p.id, p.section]));
     if (!packMode) {
       return [
@@ -178,6 +185,8 @@
     for (const l of entries) {
       if (showingDiffs) {
         if (!diffs.has(l.id)) continue;
+      } else if (l.done) {
+        if (!showChecked) continue;
       } else {
         if (l.out && !showOut) continue;
         if (l.glitched && !showBreaks) continue;
@@ -190,23 +199,23 @@
     }
     // In logic first, then sequence breaks, then out of logic; regions
     // with something in logic before those without.
-    const order = (l: Entry) => (l.out ? 2 : l.glitched ? 1 : 0);
+    const order = (l: Entry) => (l.done ? 3 : l.out ? 2 : l.glitched ? 1 : 0);
     return [...m.entries()]
       .map(([region, list]) => ({
         region,
         list: list.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)),
-        inLogic: list.filter((l) => !l.glitched && !l.out).length,
-        reachable: list.filter((l) => !l.out).length,
-        tally: (["in", "break", "out"] as const)
+        inLogic: list.filter((l) => !l.glitched && !l.out && !l.done).length,
+        reachable: list.filter((l) => !l.out && !l.done).length,
+        tally: (["in", "break", "out", "done"] as const)
           .map((k) => ({ k, n: list.filter((l) => standKind(l) === k).length }))
           .filter((t) => t.n > 0),
       }))
       .sort((a, b) => Number(!a.reachable) - Number(!b.reachable) || a.region.localeCompare(b.region));
   });
-  type Entry = UtLocation & { out: boolean; section?: number; unmapped?: boolean };
+  type Entry = UtLocation & { out: boolean; section?: number; unmapped?: boolean; done?: boolean };
   type Stand = "in" | "break" | "out";
-  const standKind = (l: Entry) => (l.out ? "out" : l.glitched ? "break" : "in");
-  const KIND_LABEL = { in: "in logic", break: "sequence break", out: "out of logic" } as const;
+  const standKind = (l: Entry) => (l.done ? "done" : l.out ? "out" : l.glitched ? "break" : "in");
+  const KIND_LABEL = { in: "in logic", break: "sequence break", out: "out of logic", done: "checked" } as const;
 
   // A hint mark's color by the hint's priority, as the map's pin glows.
   const HINT_MARK: Record<number, { color: string; label: string }> = {
@@ -233,7 +242,7 @@
 
   const counts = $derived.by(() => {
     // Not the unmapped extras listed only when showing differences.
-    const list = entries.filter((l) => !l.unmapped);
+    const list = openEntries.filter((l) => !l.unmapped);
     const out = list.filter((l) => l.out).length;
     const breaks = list.filter((l) => l.glitched && !l.out).length;
     return { inLogic: list.length - out - breaks, breaks, out };
@@ -285,6 +294,7 @@
     <OptionsMenu label="Which locations to list">
       <label class="toggle" title="Reachable only by skipping something the logic expects (the pack's optional requirements, or Universal Tracker's glitch logic)"><input type="checkbox" bind:checked={showBreaks} /> Sequence breaks</label>
       <label class="toggle" title="Also list unchecked locations that are not in logic"><input type="checkbox" bind:checked={showOut} /> Out of logic</label>
+      <label class="toggle" title="Also list locations already checked (needs Universal Tracker, which knows their regions)"><input type="checkbox" bind:checked={showChecked} /> Checked</label>
     </OptionsMenu>
     <!-- On its own line, under the slot and the list's options. -->
     <input class="filter" placeholder="Filter" bind:value={filter} aria-label="Filter locations" />
@@ -393,7 +403,7 @@
         {#if !collapsed[g.region]}
           <ul>
             {#each g.list as l (l.id)}
-              <li class:break={l.glitched} class:out={l.out} class:excluded={l.excluded}>
+              <li class:break={l.glitched} class:out={l.out} class:excluded={l.excluded} class:done={l.done}>
                 <button
                   class="loc"
                   aria-expanded={explaining.has(l.id)}
@@ -427,7 +437,7 @@
                     <!-- Only what is not in logic needs explaining. -->
                     {#if packMode && l.section !== undefined}<PackExplain section={l.section} />{:else}<Explain slot={slotId} location={l.id} />{/if}
                   {/if}
-                  {#if !l.hinted && slotView}<AskHint slot={slotView} location={l.name} />{/if}
+                  {#if !l.hinted && !l.done && slotView}<AskHint slot={slotView} location={l.name} />{/if}
                   </div>
                 {/if}
               </li>
@@ -562,6 +572,14 @@
   li.out {
     --dot: var(--pin-none);
   }
+  /* Checked: gray and struck through, as on the map. */
+  li.done {
+    --dot: var(--pin-cleared);
+  }
+  li.done .loc {
+    color: var(--text-dim);
+    text-decoration: line-through;
+  }
   .excl-mark {
     color: var(--excluded);
     margin-right: var(--space-1);
@@ -586,6 +604,9 @@
   }
   .t-out {
     color: var(--pin-none);
+  }
+  .t-done {
+    color: var(--text-dim);
   }
   .stand {
     color: var(--dot);

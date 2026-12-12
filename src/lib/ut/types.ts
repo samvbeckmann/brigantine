@@ -33,6 +33,8 @@ export interface SlotLogic {
   locations: UtLocation[];
   /** Unchecked locations UT can't reach yet. */
   out_of_logic: UtLocation[];
+  /** Locations already checked. */
+  checked: UtLocation[];
   events: string[];
   regions: string[];
   unconnected: [string, string][];

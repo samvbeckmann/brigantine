@@ -224,6 +224,8 @@ pub struct UtInput {
     /// Received items as `[item, location, player, flags]`.
     pub items: Vec<[i64; 4]>,
     pub missing: Vec<i64>,
+    /// Locations the server says are checked, sorted.
+    pub checked: Vec<i64>,
     /// Location → hint status, for hints on this slot's own locations that
     /// are neither found nor marked "avoid".
     pub hints: BTreeMap<i64, u8>,
@@ -686,6 +688,11 @@ impl Session {
             slot_data: s.slot_data.clone(),
             items: s.received.iter().map(|i| [i.item, i.location, i.player, i64::from(i.flags)]).collect(),
             missing,
+            checked: {
+                let mut c: Vec<i64> = s.checked.iter().copied().collect();
+                c.sort_unstable();
+                c
+            },
             hints,
         })
     }

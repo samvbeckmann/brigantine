@@ -101,6 +101,8 @@ pub struct SlotLogic {
     pub locations: Vec<UtLocation>,
     /// Unchecked locations UT can't reach yet.
     pub out_of_logic: Vec<UtLocation>,
+    /// Locations already checked.
+    pub checked: Vec<UtLocation>,
     pub events: Vec<String>,
     pub regions: Vec<String>,
     /// (entrance, region) pairs leading somewhere not yet known.
@@ -526,6 +528,7 @@ impl Worker {
             needs_yaml: false,
             locations: serde_json::from_value(reply["locations"].clone()).unwrap_or_default(),
             out_of_logic: serde_json::from_value(reply["out_of_logic"].clone()).unwrap_or_default(),
+            checked: serde_json::from_value(reply["checked"].clone()).unwrap_or_default(),
             events: strings(&reply["events"]),
             regions: strings(&reply["regions"]),
             unconnected: serde_json::from_value(reply["unconnected"].clone()).unwrap_or_default(),
@@ -680,6 +683,7 @@ fn update_request(id: SlotId, input: &UtInput) -> Value {
         "key": id.to_string(),
         "items": input.items,
         "missing": input.missing,
+        "checked": input.checked,
         "hints": input.hints.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
     })
 }

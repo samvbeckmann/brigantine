@@ -167,6 +167,9 @@ class Bridge:
             for a in sorted(set(req.get("missing", [])) - reachable)
             if a in world.location_id_to_name
         ]
+        # Checked locations too, with their regions, for listing them done:
+        # the ones the server says are checked.
+        checked = [entry(a, False) for a in req.get("checked", []) if a in world.location_id_to_name]
         # Go mode: the world's completion condition holds with what the slot
         # has, in logic ("in") or only with sequence breaks ("break").
         def goal_met(s) -> bool:
@@ -181,6 +184,7 @@ class Bridge:
             "goal": goal,
             "locations": locations,
             "out_of_logic": out_of_logic,
+            "checked": checked,
             "events": list(ret.events),
             "regions": list(ret.in_logic_regions),
             "unconnected": [[e.name, e.parent_region.name if e.parent_region else ""] for e in ret.unconnected_entrances],
