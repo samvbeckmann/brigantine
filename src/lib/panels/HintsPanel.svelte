@@ -1,33 +1,48 @@
 <script lang="ts">
   // Hints for all connected slots in one sortable table, plus every other
   // player's when the room's web tracker is set. The receiving slot can set
-  // a hint's status (priority, avoid, …) from the status column.
+  // a hint's status (priority, avoid, …) from the status column. Columns can
+  // be resized, hidden and reordered.
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
-  import Select from "../ui/Select.svelte";
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
+  import Select from "../ui/Select.svelte";
+  import OptionsMenu from "../ui/OptionsMenu.svelte";
+  import ColumnOptions from "../ui/ColumnOptions.svelte";
+  import { ColumnLayout } from "../ui/columns.svelte";
   import { ap } from "../ap/store.svelte";
   import type { PanelDef } from "../panels";
   import { apClient } from "../ap/client";
   import { webTracker } from "../overview/store.svelte";
-  import { HINT_STATUS, HINT_STATUS_LABEL, itemClass, type HintView, type SlotId } from "../ap/types";
+  import { HINT_STATUS, HINT_STATUS_LABEL, ITEM_FLAGS, itemClass, type HintView, type SlotId } from "../ap/types";
 
   type Col = "item" | "receiving" | "location" | "finding" | "entrance" | "status";
-  const COLS: { key: Col; label: string }[] = [
-    { key: "item", label: "Item" },
-    { key: "receiving", label: "Receiving" },
-    { key: "location", label: "Location" },
-    { key: "finding", label: "Finding" },
-    { key: "entrance", label: "Entrance" },
-    { key: "status", label: "Status" },
-  ];
+  const layout = new ColumnLayout<Col>("hints", [
+    { key: "item", label: "Item", width: 190 },
+    { key: "receiving", label: "Receiving", width: 110 },
+    { key: "location", label: "Location", width: 230 },
+    { key: "finding", label: "Finding", width: 110 },
+    { key: "entrance", label: "Entrance", width: 120 },
+    { key: "status", label: "Status", width: 120, min: 90 },
+  ]);
+  const cols = $derived(layout.visible());
+
   // Unfound, wanted hints first when sorting by status.
   const STATUS_ORDER: Record<number, number> = { 30: 0, 0: 1, 10: 2, 20: 3, 40: 4 };
   const SETTABLE = [HINT_STATUS.priority, HINT_STATUS.unspecified, HINT_STATUS.no_priority, HINT_STATUS.avoid];
+  /** Items sort by importance: progression (and useful too), progression,
+   *  useful, filler, then traps. */
+  function importance(flags: number): number {
+    if (flags & ITEM_FLAGS.trap) return 4;
+    const prog = flags & ITEM_FLAGS.progression;
+    const useful = flags & ITEM_FLAGS.useful;
+    return prog && useful ? 0 : prog ? 1 : useful ? 2 : 3;
+  }
 
   let filter = $state("");
-  let hideFound = $state(true);
+  let hideFound = $state(localStorage.getItem("brigantine.hints.hideFound") !== "false");
   let everyone = $state(localStorage.getItem("brigantine.hints.everyone") !== "false");
   $effect(() => localStorage.setItem("brigantine.hints.everyone", String(everyone)));
+  $effect(() => localStorage.setItem("brigantine.hints.hideFound", String(hideFound)));
 
   const key = (h: HintView) => `${h.finding_player}:${h.location_id}`;
   // Our own connections' hints, then the web tracker's for everyone else.
@@ -50,7 +65,11 @@
         (!needle || [h.item, h.receiving, h.location, h.finding, h.entrance].some((v) => v.toLowerCase().includes(needle))),
     );
     const sortKey = (h: HintView) =>
-      sortBy === "status" ? String(STATUS_ORDER[h.status] ?? 9) : String(h[sortBy]).toLowerCase();
+      sortBy === "status"
+        ? String(STATUS_ORDER[h.status] ?? 9)
+        : sortBy === "item"
+          ? `${importance(h.item_flags)}${h.item.toLowerCase()}`
+          : String(h[sortBy]).toLowerCase();
     list.sort((a, b) => sortKey(a.hint).localeCompare(sortKey(b.hint)) * (asc ? 1 : -1) || a.hint.item.localeCompare(b.hint.item));
     return list;
   });
@@ -76,53 +95,87 @@
   let { def: _def }: { def: PanelDef } = $props();
 </script>
 
+{#snippet cell(c: Col, h: HintView, slot: SlotId)}
+  {#if c === "item"}
+    <td class={itemClass(h.item_flags)}>{h.item}</td>
+  {:else if c === "receiving"}
+    <td><span class="player" class:me={h.receiving_me}>{h.receiving}</span></td>
+  {:else if c === "location"}
+    <td class="location">{h.location}</td>
+  {:else if c === "finding"}
+    <td><span class="player" class:me={h.finding_me}>{h.finding}</span></td>
+  {:else if c === "entrance"}
+    <td class="entrance">{h.entrance}</td>
+  {:else}
+    <td class="status-cell">
+      {#if h.can_update}
+        <Select
+          compact
+          label="Hint status for {h.item}"
+          value={h.status}
+          options={SETTABLE.map((s) => ({ value: s, label: HINT_STATUS_LABEL[s], cls: `status s${s}` }))}
+          onchange={(v) => setStatus(slot, h, v)}
+        />
+      {:else}
+        <span class="status s{h.status}">{HINT_STATUS_LABEL[h.status] ?? h.status}</span>
+      {/if}
+    </td>
+  {/if}
+{/snippet}
+
 <div class="hints">
   <div class="toolbar">
     <input placeholder="Filter" bind:value={filter} aria-label="Filter hints" />
-    <label><input type="checkbox" bind:checked={hideFound} /> Hide found</label>
-    {#if webTracker.data}
-      <label title="Include every player's hints from the room's web tracker">
-        <input type="checkbox" bind:checked={everyone} /> All players
-      </label>
-    {/if}
     <span class="count">{rows.length} hint{rows.length === 1 ? "" : "s"}</span>
+    <OptionsMenu label="Hint options and columns">
+      <label class="toggle"><input type="checkbox" bind:checked={hideFound} /> Hide found</label>
+      {#if webTracker.data}
+        <label class="toggle" title="Include every player's hints from the room's web tracker">
+          <input type="checkbox" bind:checked={everyone} /> All players
+        </label>
+      {/if}
+      <ColumnOptions {layout} />
+    </OptionsMenu>
   </div>
   {#if error}<p class="error">{error}</p>{/if}
   <div class="scroll">
-    <table>
+    <table class="cols" style:min-width="{layout.total()}px">
+      <colgroup>
+        {#each cols as c (c.key)}<col style:width="{layout.width(c.key)}px" />{/each}
+        <col />
+      </colgroup>
       <thead>
         <tr>
-          {#each COLS as c (c.key)}
+          {#each cols as c (c.key)}
             <th aria-sort={sortBy === c.key ? (asc ? "ascending" : "descending") : "none"}>
-              <button onclick={() => sort(c.key)}>{c.label}{#if sortBy === c.key}{#if asc}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}{/if}</button>
+              <button
+                class="sort"
+                onclick={() => sort(c.key)}
+                title={c.key === "item" ? "Sort by importance (progression, useful, filler, trap), then name" : `Sort by ${c.label.toLowerCase()}`}
+                ><span class="th-label">{c.label}{#if sortBy === c.key}{#if asc}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}{/if}</span></button
+              >
+              <span
+                class="col-resize"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize {c.label}"
+                title="Drag to resize; double-click to reset"
+                onpointerdown={(e) => layout.startResize(e, c.key)}
+                ondblclick={() => layout.resetWidth(c.key)}
+              ></span>
             </th>
           {/each}
+          <th aria-hidden="true"></th>
         </tr>
       </thead>
       <tbody>
         {#each rows as { hint: h, slot } (key(h))}
           <tr class:found={h.found}>
-            <td class={itemClass(h.item_flags)}>{h.item}</td>
-            <td><span class="player" class:me={h.receiving_me}>{h.receiving}</span></td>
-            <td class="location">{h.location}</td>
-            <td><span class="player" class:me={h.finding_me}>{h.finding}</span></td>
-            <td class="entrance">{h.entrance}</td>
-            <td>
-              {#if h.can_update}
-                <Select
-                  compact
-                  label="Hint status for {h.item}"
-                  value={h.status}
-                  options={SETTABLE.map((s) => ({ value: s, label: HINT_STATUS_LABEL[s], cls: `status s${s}` }))}
-                  onchange={(v) => setStatus(slot, h, v)}
-                />
-              {:else}
-                <span class="status s{h.status}">{HINT_STATUS_LABEL[h.status] ?? h.status}</span>
-              {/if}
-            </td>
+            {#each cols as c (c.key)}{@render cell(c.key, h, slot)}{/each}
+            <td></td>
           </tr>
         {:else}
-          <tr><td colspan="6" class="empty">{ap.slots.length ? "No hints." : "Connect a slot to see hints."}</td></tr>
+          <tr><td colspan={cols.length + 1} class="empty">{ap.slots.length ? "No hints." : "Connect a slot to see hints."}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -144,30 +197,19 @@
     flex: 1;
     overflow: auto;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-  th {
-    position: sticky;
-    top: 0;
-    background: var(--bg-bar);
-    text-align: left;
-    padding: 0;
-  }
-  th button {
+  .sort {
     width: 100%;
     text-align: left;
     border: none;
     border-radius: 0;
     background: none;
-    font-weight: 600;
-    padding: var(--space-2) var(--space-3);
+    padding: 0;
   }
   td {
-    padding: var(--space-1) var(--space-3);
-    border-bottom: 1px solid var(--border);
     vertical-align: top;
+  }
+  .status-cell {
+    overflow: visible;
   }
   tr.found td {
     opacity: 0.55;

@@ -102,3 +102,63 @@ svg.lucide {
   vertical-align: -0.15em;
   flex-shrink: 0;
 }
+
+/* Tables with columns the user can resize (see ui/columns.svelte.ts). The
+   columns keep their set widths; an empty last column takes what's left. */
+table.cols {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+table.cols th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-bar);
+  text-align: left;
+  padding: 0;
+}
+table.cols th .th-label {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+table.cols td {
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+/* The grab strip on a header's right edge. */
+.col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+.col-resize::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 25%;
+  bottom: 25%;
+  width: 1px;
+  background: var(--border);
+}
+.col-resize:hover::after,
+.col-resize:active::after {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+}
+body.col-resizing {
+  cursor: col-resize;
+  user-select: none;
+}

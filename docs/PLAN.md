@@ -261,3 +261,5 @@ Notes from milestone 6 (so far):
 
 
 - **Your slots vs tracked slots:** each slot chip's menu has "This is me". Your slots' names show in the app's teal (not Archipelago's magenta, which clashed with the hint pink), and only their items, hints and deaths go in the Personal Feed. Other connected slots are tracked in full. A new slot is yours only if you have none yet; profiles from before this treat every saved slot as yours. Changing it re-marks past messages.
+
+- **Tables:** Hints and Received Items columns can be resized by dragging the edge of a header (double-click resets one). Hints has a filter button (the same popup as In Logic's, ui/OptionsMenu.svelte) with Hide found, All players, and which columns show and in what order. Sorting Hints by Item sorts by importance: progression, useful, filler, then traps, then by name. Column layouts are saved per table in the browser storage.

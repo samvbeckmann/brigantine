@@ -12,7 +12,7 @@
   import OutIcon from "@lucide/svelte/icons/circle-slash";
   import ExcludedIcon from "@lucide/svelte/icons/package-x";
   import GoalIcon from "@lucide/svelte/icons/trophy";
-  import FilterIcon from "@lucide/svelte/icons/list-filter";
+  import OptionsMenu from "../ui/OptionsMenu.svelte";
   import Count from "../ui/Count.svelte";
   import { ap } from "../ap/store.svelte";
   import { pack } from "../pack/store.svelte";
@@ -35,11 +35,6 @@
   let filter = $state("");
   let showBreaks = $state(true);
   let showOut = $state(false);
-  /** The popup with the list's options, under the filter button. */
-  let optionsOpen = $state(false);
-  function closeOptions(e: Event) {
-    if (optionsOpen && !(e.target as Element).closest(".list-options")) optionsOpen = false;
-  }
   /** The location whose explanation is open. */
   // Open rows: any number can be open at once.
   const explaining = new SvelteSet<number>();
@@ -277,8 +272,6 @@
   <span class="stand" title={KIND_LABEL[k][0].toUpperCase() + KIND_LABEL[k].slice(1)}>{@render kindIcon(k)}</span>{#if l.excluded}<span class="excl-mark" title="Excluded: will not hold progression"><ExcludedIcon size={13} /></span>{/if}
 {/snippet}
 
-<svelte:window onclick={closeOptions} onkeydown={(e) => e.key === "Escape" && optionsOpen && (optionsOpen = false)} />
-
 <div class="logic">
   <div class="toolbar">
     <Select
@@ -289,24 +282,10 @@
       disabled={!ap.connected.length}
       placeholder="No connected slot"
     />
-    <div class="menu-root list-options">
-      <button
-        class="options-button"
-        onclick={() => (optionsOpen = !optionsOpen)}
-        aria-expanded={optionsOpen}
-        aria-haspopup="true"
-        aria-label="Which locations to list"
-        title="Which locations to list"
-      >
-        <FilterIcon size={16} aria-hidden="true" />
-      </button>
-      {#if optionsOpen}
-        <div class="menu options-menu">
-          <label class="toggle" title="Reachable only by skipping something the logic expects (the pack's optional requirements, or Universal Tracker's glitch logic)"><input type="checkbox" bind:checked={showBreaks} /> Sequence breaks</label>
-          <label class="toggle" title="Also list unchecked locations that are not in logic"><input type="checkbox" bind:checked={showOut} /> Out of logic</label>
-        </div>
-      {/if}
-    </div>
+    <OptionsMenu label="Which locations to list">
+      <label class="toggle" title="Reachable only by skipping something the logic expects (the pack's optional requirements, or Universal Tracker's glitch logic)"><input type="checkbox" bind:checked={showBreaks} /> Sequence breaks</label>
+      <label class="toggle" title="Also list unchecked locations that are not in logic"><input type="checkbox" bind:checked={showOut} /> Out of logic</label>
+    </OptionsMenu>
     <!-- On its own line, under the slot and the list's options. -->
     <input class="filter" placeholder="Filter" bind:value={filter} aria-label="Filter locations" />
   </div>
@@ -499,28 +478,7 @@
     flex: 0 1 12rem;
     min-width: 4.5rem;
   }
-  /* The list's options sit at the right end of the slot's line. */
-  .list-options {
-    margin-left: auto;
-  }
-  .options-button {
-    display: flex;
-    align-items: center;
-    padding: var(--space-1) var(--space-2);
-    color: var(--text-dim);
-  }
-  .options-button:hover,
-  .options-button[aria-expanded="true"] {
-    color: var(--text);
-  }
-  .options-menu {
-    right: 0;
-    min-width: 11rem;
-  }
-  .options-menu .toggle {
-    color: var(--text);
-    cursor: pointer;
-  }
+
   .status {
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
