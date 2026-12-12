@@ -116,51 +116,52 @@
     <p class="empty">Connect a slot to see the multiworld.</p>
   {:else}
     {#if error}<p class="error">{error}</p>{/if}
+    <!-- Percent first, then the label and count over the bar; every player
+         row below has the same shape. -->
     <div class="overall">
-      <div class="overall-head">
-        <span class="title">All checks</span>
-        {#if totals.known}
-          <span
-            ><span class="num strong">{totals.done}</span> / <span class="num">{totals.total}</span>
-            <span class="dim">· <span class="num">{pct(totals.done, totals.total)}</span>%{totals.known < rows.length ? ` · ${totals.known} of ${rows.length} players known` : ""}</span></span
-          >
-        {:else}
-          <span class="dim">no counts yet</span>
-        {/if}
+      <span class="big num">{totals.known ? `${pct(totals.done, totals.total)}%` : "—"}</span>
+      <div class="body">
+        <div class="line">
+          <span class="title">All checks</span>
+          {#if totals.known}
+            <span class="dim"
+              ><span class="num">{totals.done}</span> / <span class="num">{totals.total}</span>{totals.known < rows.length
+                ? ` · ${totals.known} of ${rows.length} players known`
+                : ""}</span
+            >
+          {:else}
+            <span class="dim">no counts yet</span>
+          {/if}
+        </div>
+        <div class="bar overall-bar"><div style:width="{pct(totals.done, totals.total)}%"></div></div>
       </div>
     </div>
-    <!-- Edge to edge and square, like the In Logic bar: the line under the head. -->
-    <div class="bar big"><div style:width="{pct(totals.done, totals.total)}%"></div></div>
     <div class="scroll">
-      <table>
-        <thead>
-          <tr><th>Player</th><th>Game</th><th>Status</th><th class="progress">Checks</th><th>Last activity</th></tr>
-        </thead>
-        <tbody>
-          {#each rows as r (r.key)}
-            <tr class:goal={r.status === 30}>
-              <td><span class="player" class:me={r.me}>{r.name}</span></td>
-              <td class="dim">{r.game}</td>
-              <td class="status s{r.status ?? 0}">{r.status === null ? "—" : (CLIENT_STATUS_LABEL[r.status] ?? r.status)}</td>
-              <td class="progress">
-                {#if r.done !== null && r.total !== null}
-                  {@const p = pct(r.done, r.total)}
-                  <div class="cell">
-                    <div class="bar"><div style:width="{p}%"></div></div>
-                    <span class="count num">{r.done} / {r.total}</span>
-                    <span class="pct num">{p}%</span>
-                  </div>
-                {:else if r.note}
-                  <span class="dim">{r.note}</span>
-                {:else}
-                  <span class="dim">—</span>
+      {#each rows as r (r.key)}
+        {@const known = r.done !== null && r.total !== null}
+        {@const p = known ? pct(r.done!, r.total!) : 0}
+        <div class="row" class:goal={r.status === 30}>
+          <span class="big num">{r.status === 30 ? "Goal" : known ? `${p}%` : "—"}</span>
+          <div class="body">
+            <div class="line">
+              <span class="who">
+                <span class="player" class:me={r.me}>{r.name}</span>
+                <span class="dim">· {r.game}</span>
+                {#if r.status !== null && r.status !== 30}
+                  <span class="status s{r.status}">· {CLIENT_STATUS_LABEL[r.status] ?? r.status}</span>
                 {/if}
-              </td>
-              <td class="dim">{ago(r.activity)}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+                {#if r.activity}<span class="dim">· {ago(r.activity)}</span>{/if}
+              </span>
+              {#if known}<span class="dim num count">{r.done} / {r.total}</span>{/if}
+            </div>
+            {#if known}
+              <div class="bar"><div style:width="{p}%"></div></div>
+            {:else}
+              <span class="dim note">{r.note ?? "No count yet"}</span>
+            {/if}
+          </div>
+        </div>
+      {/each}
     </div>
   {/if}
 </div>
@@ -172,89 +173,86 @@
     flex-direction: column;
     font-size: var(--text-md);
   }
-  .overall {
+  .overall,
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
   }
-  .overall-head {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-5);
-  }
-  .strong {
-    font-weight: 600;
-  }
-  .overall .title {
-    font-weight: 600;
-  }
-  .bar.big {
+  .overall {
     flex: none;
-    height: 5px;
-    min-width: 0;
-    border-radius: 0;
+    padding-block: var(--space-3);
+    border-bottom: 1px solid var(--border);
+  }
+  .row {
+    border-bottom: 1px solid var(--border);
   }
   .scroll {
     flex: 1;
     overflow: auto;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-  th {
-    position: sticky;
-    top: 0;
-    background: var(--bg-bar);
-    text-align: left;
+  /* The percent leads each row, in a fixed column so the bars line up. */
+  .big {
+    flex: none;
+    width: 3.2rem;
+    font-size: 1.05rem;
     font-weight: 600;
-    padding: var(--space-2) var(--space-3);
   }
-  td {
-    padding: var(--space-1) var(--space-3);
-    border-bottom: 1px solid var(--border);
+  .overall .big {
+    width: 3.2rem;
+    font-size: 1.4rem;
+  }
+  .body {
+    flex: 1;
+    min-width: 0;
+  }
+  .line {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-4);
+    margin-bottom: var(--space-1);
+  }
+  .who {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .progress {
-    width: 40%;
+  .count {
+    flex: none;
   }
-  .cell {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
+  .title {
+    font-weight: 600;
   }
-  /* Progress in the accent on a quiet track; square, like the In Logic bar. */
   .bar {
-    flex: 1;
+    /* Square, like the In Logic bar. */
     height: 5px;
-    min-width: 3rem;
     background: var(--bg-hover);
     overflow: hidden;
+  }
+  .overall-bar {
+    height: 7px;
   }
   .bar div {
     height: 100%;
     background: var(--accent);
   }
-  .count,
-  .pct {
-    text-align: right;
+  .row.goal .big {
+    color: var(--pin-inspect);
   }
-  .count {
-    min-width: 4.5rem;
-  }
-  .pct {
-    min-width: 2.8rem;
-    color: var(--text-dim);
-  }
-  tr.goal .bar div {
+  .row.goal .bar div {
     background: var(--pin-inspect);
   }
-  .status.s30 {
-    color: var(--pin-inspect);
+  .note {
+    font-size: var(--text-sm);
+  }
+  .status {
+    color: var(--text-dim);
   }
   .status.s20 {
     color: var(--pin-normal);
-  }
-  .status.s0 {
-    color: var(--text-dim);
   }
   .player.me {
     font-weight: 600;
@@ -262,9 +260,12 @@
   .dim {
     color: var(--text-dim);
   }
-  .hint,
   .error {
     margin: var(--space-2) var(--space-3);
     color: var(--danger);
+  }
+  .empty {
+    margin: var(--space-4);
+    color: var(--text-dim);
   }
 </style>

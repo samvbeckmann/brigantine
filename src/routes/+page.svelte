@@ -3,6 +3,7 @@
   import type { DockviewApi } from "dockview-core";
   import Dock from "$lib/Dock.svelte";
   import TopBar from "$lib/TopBar.svelte";
+  import PackDrop from "$lib/pack/PackDrop.svelte";
   import { addPanel } from "$lib/panels";
   import { backend, type SessionInfo, type Settings } from "$lib/backend";
   import { ap } from "$lib/ap/store.svelte";
@@ -87,6 +88,7 @@
       onpack={choosePack}
     />
     <Dock bind:this={dock} onready={(a) => (api = a)} />
+    <PackDrop onopen={choosePack} />
   {:else if error}
     <p class="fatal">Brigantine could not start: {error}</p>
   {/if}

@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
-import type { DynState, Library, LogicSource, PackLocationLevels, PackView, RuleExplain, SectionLocations } from "./types";
+import type { DynState, Library, PackInfo, LogicSource, PackLocationLevels, PackView, RuleExplain, SectionLocations } from "./types";
 
 export interface UiHint {
   name: string;
@@ -14,6 +14,8 @@ export interface UiHint {
 
 export interface PackClient {
   library(): Promise<Library>;
+  /** Saves a pack zip into Brigantine's own pack folder. */
+  importZip(file: File): Promise<PackInfo>;
   open(path: string, variant: string): Promise<PackView>;
   current(): Promise<PackView | null>;
   close(): Promise<void>;
@@ -41,6 +43,8 @@ const base = windows ? "http://pack.localhost" : "pack://localhost";
 
 const tauriClient: PackClient = {
   library: () => invoke("pack_library"),
+  importZip: async (file) =>
+    invoke("pack_import", new Uint8Array(await file.arrayBuffer()), { headers: { "x-name": encodeURIComponent(file.name) } }),
   open: (path, variant) => invoke("pack_open", { path, variant }),
   current: () => invoke("pack_current"),
   close: () => invoke("pack_close"),
@@ -58,6 +62,7 @@ const tauriClient: PackClient = {
 const unsupported = () => Promise.reject(new Error("Packs need the desktop app."));
 const browserClient: PackClient = {
   library: async () => ({ packs: [], broken: [], dirs: [] }),
+  importZip: unsupported,
   open: unsupported,
   current: async () => null,
   close: async () => {},

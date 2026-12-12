@@ -94,6 +94,7 @@ pub fn run() {
             ap::ap_update_hint,
             ap::ap_observe,
             pack::pack_library,
+            pack::pack_import,
             pack::pack_open,
             pack::pack_current,
             pack::pack_close,

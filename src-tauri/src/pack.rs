@@ -364,6 +364,58 @@ pub async fn pack_library(state: State<'_, AppState>) -> CmdResult<Library> {
         .map_err(|e| CommandError::msg(e.to_string()))
 }
 
+/// Saves a pack zip dropped on the window into Brigantine's own pack folder.
+/// The bytes are the request body and the file name the `x-name` header
+/// (URI-encoded). The zip is checked to be a pack before it takes its name,
+/// so a file that is not one leaves nothing behind; one of the same name is
+/// replaced, as dropping a pack again is how to update it.
+#[tauri::command]
+pub async fn pack_import(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<PackInfo> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(CommandError::msg("expected the pack's bytes"));
+    };
+    let bytes = bytes.clone();
+    let raw = request.headers().get("x-name").and_then(|v| v.to_str().ok()).unwrap_or("pack.zip");
+    let decoded = percent_decode(raw);
+    // Only the last part of the name, so it cannot point outside the folder.
+    let name = std::path::Path::new(&decoded)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.'))
+        .unwrap_or_else(|| "pack.zip".into());
+    if !name.to_lowercase().ends_with(".zip") {
+        return Err(CommandError::msg("only a pack's .zip file can be added this way"));
+    }
+    let dir = state.packs.own_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || -> CmdResult<PackInfo> {
+        std::fs::create_dir_all(&dir).map_err(|e| CommandError::msg(format!("could not create {}: {e}", dir.display())))?;
+        let part = dir.join(format!(".{name}.part"));
+        std::fs::write(&part, &bytes).map_err(|e| CommandError::msg(format!("could not save the pack: {e}")))?;
+        let info = brigantine_pack::source::PackSource::open(&part).and_then(|s| PackInfo::read(&s));
+        if let Err(e) = info {
+            let _ = std::fs::remove_file(&part);
+            use brigantine_pack::PackError as E;
+            let why = match e {
+                E::NoManifest(_) => "it has no manifest.json".to_string(),
+                E::Zip(_, z) => format!("it isn't a readable zip ({z})"),
+                E::Json(f, j) => format!("its {f} isn't valid JSON ({j})"),
+                other => other.to_string(),
+            };
+            return Err(CommandError::msg(format!("{name} is not a PopTracker pack: {why}")));
+        }
+        let dest = dir.join(&name);
+        std::fs::rename(&part, &dest).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            CommandError::msg(format!("could not save the pack: {e}"))
+        })?;
+        brigantine_pack::source::PackSource::open(&dest)
+            .and_then(|s| PackInfo::read(&s))
+            .map_err(|e| CommandError::msg(e.to_string()))
+    })
+    .await
+    .map_err(|e| CommandError::msg(e.to_string()))?
+}
+
 #[tauri::command]
 pub async fn pack_open(state: State<'_, AppState>, path: String, variant: String) -> CmdResult<Value> {
     let generation = state.packs.generation.fetch_add(1, Ordering::Relaxed) + 1;
