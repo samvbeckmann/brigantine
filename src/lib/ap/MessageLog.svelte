@@ -31,13 +31,26 @@
   const fmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
   function onScroll() {
-    if (!list) return;
+    // A hidden tab has no height; ignore it so it stays pinned to the newest.
+    if (!list || list.clientHeight === 0) return;
     pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
   }
 
   $effect(() => {
     void shown.length;
     if (pinned && list) tick().then(() => list && (list.scrollTop = list.scrollHeight));
+  });
+
+  // A tab hidden behind another can't scroll, so it would open at the top.
+  // When the list gets its size back (or is resized), go to the newest again.
+  $effect(() => {
+    if (!list) return;
+    const el = list;
+    const ro = new ResizeObserver(() => {
+      if (pinned && el.clientHeight > 0) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   });
 
   function jump() {
