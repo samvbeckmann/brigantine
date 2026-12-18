@@ -178,7 +178,7 @@
   onkeydown={keydown}
 >
   <span class="value" class:placeholder={!shown}>{shown?.label ?? placeholder}</span>
-  <ChevronDown size={14} aria-hidden="true" />
+  <ChevronDown class="chevron" size={14} aria-hidden="true" />
 </button>
 
 {#if open}
@@ -265,8 +265,12 @@
     font-size: var(--text-md);
     color: var(--text);
   }
+  .select-list {
+    animation: pop-in var(--motion-fast) var(--ease-out);
+  }
   .select-list.up {
     transform: translateY(-100%);
+    animation-name: pop-up;
   }
   li {
     display: flex;

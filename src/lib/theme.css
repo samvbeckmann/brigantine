@@ -1,6 +1,10 @@
 /* App-wide dark theme. Panels use these variables; dockview's own colors
    come from its "abyss" theme, nudged below to match. */
 :root {
+  /* Motion: short and eased out, so things arrive quickly and settle. */
+  --motion-fast: 120ms;
+  --motion: 180ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* "Night watch": near-black, quiet, data first; teal is the one accent. */
   --bg: #0b0f14;
   --bg-bar: #0d1217;
@@ -233,4 +237,16 @@ button.primary:not(:disabled):hover {
 }
 ::-webkit-scrollbar-thumb:active {
   background-color: var(--text-dim);
+}
+
+/* Windows' "Animation effects" off: no motion anywhere. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

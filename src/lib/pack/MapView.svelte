@@ -179,11 +179,11 @@
     const pw = 300;
     const maxHeight = boxH - 8;
     const h = Math.min(popupH, maxHeight);
-    return {
-      left: Math.max(4, Math.min(x, boxW - pw - 4)),
-      top: Math.max(4, Math.min(y, boxH - h - 4)),
-      maxHeight,
-    };
+    const left = Math.max(4, Math.min(x, boxW - pw - 4));
+    const top = Math.max(4, Math.min(y, boxH - h - 4));
+    // Where the pin is, seen from the popup, so it grows out of the pin.
+    const origin = `${tx + popup.pin.x * k - left}px ${ty + popup.pin.y * k - top}px`;
+    return { left, top, maxHeight, origin };
   });
 
   // The tracked slot's AP locations behind the open popup's sections, for
@@ -433,7 +433,8 @@
 
     {#if popup && popupPos && pack.view}
       {@const loc = pack.view.locations[popup.pin.location]}
-      <div class="popup" bind:offsetHeight={popupH} style:left="{popupPos.left}px" style:top="{popupPos.top}px" style:max-height="{popupPos.maxHeight}px">
+      {#key popup.index}
+      <div class="popup" bind:offsetHeight={popupH} style:left="{popupPos.left}px" style:top="{popupPos.top}px" style:max-height="{popupPos.maxHeight}px" style:transform-origin={popupPos.origin}>
         <div class="title">
           <strong>{loc.name}</strong>
           <button class="x" onclick={() => (popup = null)} aria-label="Close"><X size={14} /></button>
@@ -475,6 +476,7 @@
           </div>
         {/each}
       </div>
+      {/key}
     {/if}
   </div>
 </div>
@@ -677,6 +679,7 @@
     color: var(--text-dim);
   }
   .popup {
+    animation: grow-in var(--motion) var(--ease-out);
     position: absolute;
     z-index: 10;
     box-sizing: border-box;

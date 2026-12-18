@@ -129,8 +129,10 @@
     justify-content: center;
     background: rgb(0 0 0 / 0.45);
     pointer-events: none;
+    animation: fade-in var(--motion) var(--ease-out);
   }
   .drop-box {
+    animation: grow-in var(--motion) var(--ease-out);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -151,6 +153,7 @@
     max-width: 24rem;
   }
   .notice {
+    animation: pop-up var(--motion) var(--ease-out);
     display: flex;
     align-items: flex-start;
     gap: var(--space-3);

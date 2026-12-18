@@ -162,3 +162,58 @@ body.col-resizing {
   cursor: col-resize;
   user-select: none;
 }
+
+/* ---- Motion ---- */
+
+/* Hover and press: colors fade instead of snapping. */
+button,
+input,
+textarea,
+select,
+a,
+.dv-tab {
+  transition:
+    background-color var(--motion-fast) ease-out,
+    border-color var(--motion-fast) ease-out,
+    color var(--motion-fast) ease-out,
+    box-shadow var(--motion-fast) ease-out;
+}
+
+/* Menus and popups fade in and drop a few pixels into place. They use
+   translate and scale, not transform, so they combine with a transform a
+   popup already has (a list opening upward). */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+@keyframes pop-up {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+@keyframes grow-in {
+  from {
+    opacity: 0;
+    scale: 0.92;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.menu {
+  animation: pop-in var(--motion-fast) var(--ease-out);
+}
+
+/* Chevrons on things that open turn to show it. */
+.chevron {
+  transition: rotate var(--motion) var(--ease-out);
+}
+[aria-expanded="true"] > .chevron {
+  rotate: 180deg;
+}
+

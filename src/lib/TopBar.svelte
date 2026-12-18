@@ -68,7 +68,7 @@
         title={webTracker.error ?? "The room's web tracker address"}
       >
         <span class="wt-dot" class:on={!!webTracker.data} class:bad={!!webTracker.error} aria-hidden="true"></span>
-        Web tracker <ChevronDown size={14} aria-hidden="true" />
+        Web tracker <ChevronDown class="chevron" size={14} aria-hidden="true" />
       </button>
       {#if openMenu === "room"}
         <div class="menu room" role="menu">
@@ -113,7 +113,7 @@
       aria-expanded={openMenu === "pack"}
       title={pack.view?.info.name}
     >
-      Pack: <strong>{pack.loading ? "loading…" : (pack.view?.info.name ?? "none")}</strong> <ChevronDown size={14} aria-hidden="true" />
+      Pack: <strong>{pack.loading ? "loading…" : (pack.view?.info.name ?? "none")}</strong> <ChevronDown class="chevron" size={14} aria-hidden="true" />
     </button>
     {#if openMenu === "pack"}
       <div class="menu packs" role="menu">
@@ -196,7 +196,7 @@
   </div>
 
   <div class="menu-root">
-    <button class="menu-button" onclick={() => toggle("panels")} aria-expanded={openMenu === "panels"}>Panels <ChevronDown size={14} aria-hidden="true" /></button>
+    <button class="menu-button" onclick={() => toggle("panels")} aria-expanded={openMenu === "panels"}>Panels <ChevronDown class="chevron" size={14} aria-hidden="true" /></button>
     {#if openMenu === "panels"}
       <div class="menu" role="menu">
         {#each PANELS as p (p.id)}

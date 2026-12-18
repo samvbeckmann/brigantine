@@ -115,13 +115,43 @@
     background: var(--bg-panel);
     color: var(--text);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+    /* Opens by rising and fading in over the darkening scrim, and closes
+       the same way in reverse. display and overlay are animated as
+       discrete steps so the dialog stays shown until it has faded out. */
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.97);
+    transition:
+      opacity var(--motion) var(--ease-out),
+      transform var(--motion) var(--ease-out),
+      overlay var(--motion) allow-discrete,
+      display var(--motion) allow-discrete;
   }
   dialog[open] {
     display: flex;
     flex-direction: column;
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    dialog[open] {
+      opacity: 0;
+      transform: translateY(0.5rem) scale(0.97);
+    }
   }
   dialog::backdrop {
+    background: rgb(0 0 0 / 0);
+    transition:
+      background var(--motion) var(--ease-out),
+      overlay var(--motion) allow-discrete,
+      display var(--motion) allow-discrete;
+  }
+  dialog[open]::backdrop {
     background: rgb(0 0 0 / 0.45);
+  }
+  @starting-style {
+    dialog[open]::backdrop {
+      background: rgb(0 0 0 / 0);
+    }
   }
   .head {
     display: flex;

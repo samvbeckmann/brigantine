@@ -3,7 +3,6 @@
   // region, with sequence breaks marked. It uses the same logic as the map:
   // Universal Tracker's, or the pack's own rules when the map is colored
   // by them (for the slot the pack tracks).
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { SvelteSet } from "svelte/reactivity";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import HintIcon from "@lucide/svelte/icons/message-circle-question-mark";
@@ -407,7 +406,7 @@
     {#each groups as g (g.region)}
       <section>
         <button class="region" aria-expanded={!collapsed[g.region]} onclick={() => (collapsed[g.region] = !collapsed[g.region])}>
-          <span class="caret">{#if collapsed[g.region]}<ChevronRight size={14} />{:else}<ChevronDown size={14} />{/if}</span>
+          <span class="caret"><ChevronDown size={14} /></span>
           <span class="name">{g.region}</span>
           <span class="tally">
             {#each g.tally as t (t.k)}
@@ -573,8 +572,14 @@
     flex: 1;
   }
   .caret {
+    display: inline-flex;
     color: var(--text-dim);
     font-weight: normal;
+    transition: rotate var(--motion) var(--ease-out);
+  }
+  /* Points right when the region is folded, down when open. */
+  .region[aria-expanded="false"] .caret {
+    rotate: -90deg;
   }
   ul {
     list-style: none;

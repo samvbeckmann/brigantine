@@ -284,10 +284,18 @@
   .state-connected .dot {
     background: #4caf7a;
   }
+  /* Still trying: the dot breathes so it reads as in progress. */
   .state-connecting .dot,
   .state-authenticating .dot,
   .state-reconnecting .dot {
     background: #e0b341;
+    animation: trying 1.4s ease-in-out infinite;
+  }
+  @keyframes trying {
+    50% {
+      opacity: 0.35;
+      scale: 0.8;
+    }
   }
   .state-disconnected .dot {
     background: var(--danger);
