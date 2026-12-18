@@ -3,6 +3,7 @@
   // Wheel zooms around the cursor, dragging pans, double-click refits.
   // Clicking a pin opens its sections. What is checked comes from the AP
   // connection only; nothing here marks locations by hand.
+  import { prefs } from "../prefs.svelte";
   import X from "@lucide/svelte/icons/x";
   import HintIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import { pack, type IndexedPin } from "./store.svelte";
@@ -212,6 +213,17 @@
    *  closes them when already open. */
   function toggle(id: number) {
     openLoc = openLoc === id ? null : id;
+  }
+  /** Whether a check's details would show anything: its hint, why it is not
+   *  in logic, or the button to ask for a hint. Checks with nothing to show
+   *  are not clickable. */
+  function hasDetails(id: number, s: number): boolean {
+    const hinted = !!hintSlot && !!ap.hints[hintSlot.id]?.some((x) => x.finding_me && x.location_id === id);
+    return (
+      hinted ||
+      (pack.levels.sections[s] ?? Level.Normal) !== Level.Normal ||
+      (!!hintSlot && (pack.highlights[s] ?? 0) === Highlight.None && prefs.askHints)
+    );
   }
 
   // A new popup starts clean; the old one's locations and open
@@ -444,14 +456,20 @@
               <span class="name">{shownName}</span>
               {#if def.item_count > 1 && !done}<span class="left">{left}/{def.item_count} left</span>{/if}
             {/snippet}
-            {#if one}
+            {#if one && hasDetails(one.id, s)}
               <button class="sname open" aria-expanded={openLoc === one.id} onclick={() => toggle(one.id)}>{@render label()}</button>
               {#if openLoc === one.id}{@render details(one, s)}{/if}
+            {:else if one}
+              <div class="sname">{@render label()}</div>
             {:else}
               <div class="sname">{@render label()}</div>
               {#each locs as l (l.id)}
-                <button class="lname" aria-expanded={openLoc === l.id} onclick={() => toggle(l.id)}>{l.name}</button>
-                {#if openLoc === l.id}{@render details(l, s)}{/if}
+                {#if hasDetails(l.id, s)}
+                  <button class="lname" aria-expanded={openLoc === l.id} onclick={() => toggle(l.id)}>{l.name}</button>
+                  {#if openLoc === l.id}{@render details(l, s)}{/if}
+                {:else}
+                  <div class="lname static">{l.name}</div>
+                {/if}
               {/each}
             {/if}
           </div>
@@ -708,8 +726,12 @@
     cursor: pointer;
     border-radius: var(--radius-sm);
   }
+  /* Nothing to open: plain text, not a button. */
+  .lname.static {
+    cursor: default;
+  }
   button.sname:hover,
-  .lname:hover,
+  button.lname:hover,
   button[aria-expanded="true"] {
     background: var(--bg-hover);
   }

@@ -8,8 +8,8 @@ interface Stored {
 }
 
 class Prefs {
-  /** Offer "Ask for a hint" on expanded checks. */
-  askHints = $state(true);
+  /** Offer "Ask for a hint" on expanded checks. Off unless turned on. */
+  askHints = $state(false);
 
   constructor() {
     try {

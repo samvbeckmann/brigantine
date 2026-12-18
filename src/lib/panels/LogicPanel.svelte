@@ -24,6 +24,7 @@
   import Explain from "../ut/Explain.svelte";
   import HintNote from "../ap/HintNote.svelte";
   import AskHint from "../ap/AskHint.svelte";
+  import { prefs } from "../prefs.svelte";
   import Select from "../ui/Select.svelte";
   import StateIcon from "../ui/StateIcon.svelte";
   import type { PanelDef } from "../panels";
@@ -40,6 +41,20 @@
   /** The location whose explanation is open. */
   // Open rows: any number can be open at once.
   const explaining = new SvelteSet<number>();
+  /** Whether opening a row would show anything: its hint, a note, why it is
+   *  not in logic, or the button to ask for a hint. Rows with nothing to
+   *  show are not clickable. */
+  function hasDetails(l: { id: number; excluded?: boolean; glitched?: boolean; out?: boolean; hinted?: boolean; done?: boolean }): boolean {
+    if (slotId === null) return false;
+    return (
+      hintAt.has(l.id) ||
+      !!l.excluded ||
+      diffs.has(l.id) ||
+      !!l.glitched ||
+      !!l.out ||
+      (!l.hinted && !l.done && !!slotView && prefs.askHints)
+    );
+  }
   let collapsed: Record<string, boolean> = $state({});
   /** Lists only the locations where the pack and Universal Tracker disagree. */
   let onlyDiff = $state(false);
@@ -404,16 +419,20 @@
           <ul>
             {#each g.list as l (l.id)}
               <li class:break={l.glitched} class:out={l.out} class:excluded={l.excluded} class:done={l.done}>
-                <button
-                  class="loc"
-                  aria-expanded={explaining.has(l.id)}
-                  onclick={() => (explaining.has(l.id) ? explaining.delete(l.id) : explaining.add(l.id))}
-                >{@render standIcon(l)}{#if l.hinted}<span class="hint-mark" style:color={hintMark(l.id).color} title={hintMark(l.id).label}><HintIcon size={13} /></span>{/if}{short(l)}</button>
+                {#if hasDetails(l)}
+                  <button
+                    class="loc"
+                    aria-expanded={explaining.has(l.id)}
+                    onclick={() => (explaining.has(l.id) ? explaining.delete(l.id) : explaining.add(l.id))}
+                  >{@render standIcon(l)}{#if l.hinted}<span class="hint-mark" style:color={hintMark(l.id).color} title={hintMark(l.id).label}><HintIcon size={13} /></span>{/if}{short(l)}</button>
+                {:else}
+                  <div class="loc static">{@render standIcon(l)}{#if l.hinted}<span class="hint-mark" style:color={hintMark(l.id).color} title={hintMark(l.id).label}><HintIcon size={13} /></span>{/if}{short(l)}</div>
+                {/if}
                 {#if diffs.get(l.id)}
                   {@const [u, p] = diffs.get(l.id)!}
                   <span class="diff" title="The pack's rules and Universal Tracker disagree here">UT: {u ? STAND_LABEL[u] : "not listed"} · Pack: {p ? STAND_LABEL[p] : "no section"}</span>
                 {/if}
-                {#if explaining.has(l.id) && slotId !== null}
+                {#if explaining.has(l.id) && slotId !== null && hasDetails(l)}
                   {@const h = hintAt.get(l.id)}
                   <div class="details">
                   {#if h}
@@ -650,6 +669,13 @@
   .loc:hover,
   .loc[aria-expanded="true"] {
     background: var(--bg-hover);
+  }
+  /* Nothing to open: plain text, not a button. */
+  .loc.static {
+    cursor: default;
+  }
+  .loc.static:hover {
+    background: none;
   }
   .summary .none {
     color: var(--pin-none);
