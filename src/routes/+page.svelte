@@ -27,41 +27,55 @@
     }
   }
 
-  async function switchProfile(name: string) {
-    const next = await run(() => backend.switchProfile(name));
-    if (next) {
-      session = next;
-      await dock?.loadLayout();
-      await run(() => pack.show(next.settings.pack ?? null));
-    }
-  }
-
-  async function createProfile(name: string, forkFrom: string | undefined) {
-    if (await run(() => backend.createProfile(name, forkFrom))) await switchProfile(name);
-  }
-
-  async function deleteProfile(name: string) {
-    if (!confirm(`Delete profile "${name}"? Its settings and layout are removed and cannot be recovered.`)) return;
-    const next = await run(() => backend.deleteProfile(name));
-    if (next) session = next;
-  }
-
   async function saveSettings(settings: Settings) {
     if (!session) return;
     session = { ...session, settings };
     await run(() => backend.saveSettings(settings));
   }
 
+  /** Packs are remembered by their game's name, as the slots report it. */
+  const gameKey = (game: string) => game.trim().toLowerCase();
+
   async function choosePack(choice: { path: string; variant: string } | null) {
     if (!session) return;
     if (choice) {
       const saved = await pack.open(choice.path, choice.variant);
-      if (saved) await saveSettings({ ...session.settings, pack: saved });
+      if (!saved) return;
+      const game = pack.view?.info.game_name ?? "";
+      const packs_by_game = game.trim()
+        ? { ...session.settings.packs_by_game, [gameKey(game)]: saved }
+        : session.settings.packs_by_game;
+      await saveSettings({ ...session.settings, pack: saved, packs_by_game });
     } else {
       await run(() => pack.close());
       await saveSettings({ ...session.settings, pack: null });
     }
   }
+
+  // When one of your slots connects and the open pack is for none of the
+  // connected games, reopen the pack last used for that slot's game.
+  const myGames = $derived(
+    ap.connected
+      .filter((s) => s.me && s.game)
+      .map((s) => s.game!)
+      .join("\n"),
+  );
+  /** Packs already reopened this way, so a pack that fails to load is not
+   *  tried again and again. */
+  const reopened = new Set<string>();
+  $effect(() => {
+    const games = myGames.split("\n").filter(Boolean);
+    if (!session || pack.loading || games.length === 0) return;
+    const open = gameKey(pack.view?.info.game_name ?? "");
+    const playing = ap.connected.map((s) => gameKey(s.game ?? ""));
+    if (open && playing.includes(open)) return;
+    const choice = games.map((g) => session!.settings.packs_by_game[gameKey(g)]).find(Boolean);
+    if (!choice) return;
+    const key = `${myGames}\n${choice.path}\n${choice.variant}`;
+    if (reopened.has(key)) return;
+    reopened.add(key);
+    void choosePack(choice);
+  });
 
   onMount(() => {
     run(async () => {
@@ -81,9 +95,6 @@
       {error}
       onaddpanel={(id) => api && addPanel(api, id)}
       onresetlayout={() => run(() => dock!.resetLayout())}
-      onswitch={switchProfile}
-      oncreate={createProfile}
-      ondelete={deleteProfile}
       onsettings={saveSettings}
       onpack={choosePack}
     />

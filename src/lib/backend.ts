@@ -18,6 +18,12 @@ export interface PackChoice {
   variant: string;
 }
 
+/** A room connected to before: its address and the slots used there. */
+export interface SavedRoom {
+  server: string;
+  connections: SavedConnection[];
+}
+
 export interface Settings {
   ui_scale: number;
   streamer_mode: boolean;
@@ -26,6 +32,10 @@ export interface Settings {
   pack: PackChoice | null;
   /** Archipelago install for Universal Tracker logic; "" finds it. */
   archipelago_dir: string;
+  /** Other rooms connected to before, most recent first. */
+  rooms: SavedRoom[];
+  /** The pack last opened for each game, keyed by lower-case game name. */
+  packs_by_game: Record<string, PackChoice>;
 }
 
 export interface ProfileInfo {
@@ -71,6 +81,8 @@ export const defaultSettings = (): Settings => ({
   connections: [],
   pack: null,
   archipelago_dir: "",
+  rooms: [],
+  packs_by_game: {},
 });
 
 /** Browser-only stand-in with the same behavior, for UI development. */

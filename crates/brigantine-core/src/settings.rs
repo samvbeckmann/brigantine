@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Per-profile user settings, stored as `settings.toml`.
@@ -20,6 +22,12 @@ pub struct Settings {
     /// The Archipelago install used for Universal Tracker logic; empty
     /// means find it automatically.
     pub archipelago_dir: String,
+    /// Other rooms connected to before, most recent first, with their
+    /// slots, so switching back brings the slots back.
+    pub rooms: Vec<SavedRoom>,
+    /// The pack last opened for each game, keyed by the game's name in
+    /// lower case, so connecting a slot of that game reopens it.
+    pub packs_by_game: BTreeMap<String, PackChoice>,
 }
 
 impl Default for Settings {
@@ -31,6 +39,8 @@ impl Default for Settings {
             connections: Vec::new(),
             pack: None,
             archipelago_dir: String::new(),
+            rooms: Vec::new(),
+            packs_by_game: BTreeMap::new(),
         }
     }
 }
@@ -46,6 +56,14 @@ pub struct SavedConnection {
     /// this existed treated every slot as theirs.
     #[serde(default = "default_true")]
     pub me: bool,
+}
+
+/// A room connected to before: its address and the slots used there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRoom {
+    pub server: String,
+    #[serde(default)]
+    pub connections: Vec<SavedConnection>,
 }
 
 fn default_true() -> bool {

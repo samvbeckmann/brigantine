@@ -345,6 +345,16 @@ mod tests {
             }],
             pack: Some(crate::PackChoice { path: "C:/packs/x.zip".into(), variant: "map".into() }),
             archipelago_dir: "D:/Games/Archipelago".into(),
+            rooms: vec![crate::settings::SavedRoom {
+                server: "localhost:38281".into(),
+                connections: vec![SavedConnection { slot: "Mal".into(), auto_connect: true, me: true }],
+            }],
+            packs_by_game: [(
+                "clair obscur".to_string(),
+                crate::PackChoice { path: "C:/packs/co.zip".into(), variant: "standard".into() },
+            )]
+            .into_iter()
+            .collect(),
         };
         p.save_settings(&settings).unwrap();
         assert_eq!(p.load_settings().unwrap(), settings);

@@ -1,8 +1,7 @@
 <script lang="ts">
-  // Connection bar, view menu and profile menu.
+  // Connection bar, pack, room and panel menus, and Options.
   import Anchor from "@lucide/svelte/icons/anchor";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
-  import X from "@lucide/svelte/icons/x";
   import type { SessionInfo, Settings } from "./backend";
   import { PANELS } from "./panels";
   import ConnectionBar from "./ap/ConnectionBar.svelte";
@@ -20,9 +19,6 @@
     error,
     onaddpanel,
     onresetlayout,
-    onswitch,
-    oncreate,
-    ondelete,
     onsettings,
     onpack,
   }: {
@@ -30,32 +26,18 @@
     error: string | null;
     onaddpanel: (id: string) => void;
     onresetlayout: () => void;
-    onswitch: (name: string) => void;
-    oncreate: (name: string, forkFrom: string | undefined) => void;
-    ondelete: (name: string) => void;
     onsettings: (s: Settings) => void | Promise<void>;
     /** Load a pack (path and variant), or close it with null. */
     onpack: (choice: { path: string; variant: string } | null) => void;
   } = $props();
 
-  type Menu = "panels" | "profiles" | "pack" | "room";
+  type Menu = "panels" | "pack" | "room";
   let openMenu: Menu | null = $state(null);
   let optionsOpen = $state(false);
-  let newName = $state("");
-  let forkCurrent = $state(true);
 
   function toggle(menu: Menu) {
     openMenu = openMenu === menu ? null : menu;
     if (openMenu === "pack") pack.refreshLibrary();
-  }
-
-  function create(e: Event) {
-    e.preventDefault();
-    const name = newName.trim();
-    if (!name) return;
-    oncreate(name, forkCurrent ? session.profile : undefined);
-    newName = "";
-    openMenu = null;
   }
 
   // The web tracker follows whichever seed is connected.
@@ -226,34 +208,6 @@
     {/if}
   </div>
 
-  <div class="menu-root">
-    <button class="menu-button" onclick={() => toggle("profiles")} aria-expanded={openMenu === "profiles"}>
-      Profile: <strong>{session.profile}</strong> <ChevronDown size={14} aria-hidden="true" />
-    </button>
-    {#if openMenu === "profiles"}
-      <div class="menu profiles" role="menu">
-        {#each session.profiles as p (p.name)}
-          <div class="profile-row">
-            <button
-              role="menuitem"
-              class:active={p.name === session.profile}
-              onclick={() => { if (p.name !== session.profile) onswitch(p.name); openMenu = null; }}
-            >{p.name}</button>
-            {#if p.name !== session.profile}
-              <button class="delete" title="Delete profile {p.name}" aria-label="Delete profile {p.name}" onclick={() => ondelete(p.name)}><X size={14} /></button>
-            {/if}
-          </div>
-        {/each}
-        <hr />
-        <form onsubmit={create}>
-          <input placeholder="New profile name" bind:value={newName} maxlength="64" />
-          <label><input type="checkbox" bind:checked={forkCurrent} /> Copy current settings and layout</label>
-          <button type="submit" disabled={!newName.trim()}>Create</button>
-        </form>
-      </div>
-    {/if}
-  </div>
-
   <button class="options" title="Options" aria-label="Options" onclick={() => { openMenu = null; optionsOpen = true; }}><SettingsIcon size={16} /></button>
 </header>
 
@@ -326,9 +280,6 @@
   }
   .menu {
     right: 0;
-  }
-  .profiles {
-    min-width: 16rem;
   }
   .room {
     min-width: 22rem;
@@ -414,32 +365,5 @@
     overflow: auto;
     font-size: var(--text-sm);
     word-break: break-word;
-  }
-  .profile-row {
-    display: flex;
-  }
-  .profile-row .active {
-    font-weight: 700;
-    color: var(--accent);
-  }
-  .delete {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-  }
-  .delete:hover {
-    color: var(--danger);
-  }
-  .profiles form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-1);
-  }
-  .profiles label {
-    display: flex;
-    gap: var(--space-2);
-    align-items: center;
-    color: var(--text-dim);
   }
 </style>

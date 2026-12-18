@@ -1,7 +1,7 @@
 <script lang="ts">
   // Server address and slot entry, plus one chip per slot showing its
-  // connection state and check progress. Saved slots from the profile appear
-  // as dashed chips for one-click reconnecting.
+  // connection state. Saved slots for the address appear as dashed chips for
+  // one-click reconnecting, and earlier rooms are offered in the address box.
   import X from "@lucide/svelte/icons/x";
   import { ap } from "./store.svelte";
   import { apClient } from "./client";
@@ -28,21 +28,40 @@
   });
 
   const streamer = $derived(settings.streamer_mode);
+  const MAX_ROOMS = 5;
+  /** With no slots in the bar, a different address is another room. */
+  const otherRoom = $derived(ap.slots.length === 0 && server.trim() !== "" && server.trim() !== settings.server.trim());
+  /** The saved slots for the address in the box. */
+  const roomConnections = $derived(
+    otherRoom ? (settings.rooms.find((r) => r.server === server.trim())?.connections ?? []) : settings.connections,
+  );
   const saved = $derived(
-    settings.connections.filter((c) => !ap.slots.some((s) => s.name.toLowerCase() === c.slot.toLowerCase())),
+    roomConnections.filter((c) => !ap.slots.some((s) => s.name.toLowerCase() === c.slot.toLowerCase())),
   );
 
   async function connect(name: string, pass: string) {
     try {
       error = null;
-      const known = settings.connections.find((c) => c.slot.toLowerCase() === name.trim().toLowerCase());
+      const conns = roomConnections;
+      const known = conns.find((c) => c.slot.toLowerCase() === name.trim().toLowerCase());
       // A new slot is yours if you have none yet; later ones are tracked.
-      const me = known ? known.me : !settings.connections.some((c) => c.me);
+      const me = known ? known.me : !conns.some((c) => c.me);
+      const switching = otherRoom;
       await apClient.connect(server, name, pass, me);
+      const typed = server.trim();
+      const current = settings.server.trim();
+      // Switching rooms keeps the one being left, most recent first.
+      const rooms = switching
+        ? [
+            ...(current ? [{ server: current, connections: settings.connections }] : []),
+            ...settings.rooms.filter((r) => r.server !== typed && r.server !== current),
+          ].slice(0, MAX_ROOMS)
+        : settings.rooms;
       onsettings({
         ...settings,
-        server: server.trim(),
-        connections: known ? settings.connections : [...settings.connections, { slot: name.trim(), auto_connect: true, me }],
+        server: typed,
+        connections: known ? conns : [...conns, { slot: name.trim(), auto_connect: true, me }],
+        rooms,
       });
       return true;
     } catch (e) {
@@ -94,7 +113,15 @@
   }
 
   function forget(name: string) {
-    onsettings({ ...settings, connections: settings.connections.filter((c) => c.slot !== name) });
+    if (otherRoom) {
+      const typed = server.trim();
+      onsettings({
+        ...settings,
+        rooms: settings.rooms.map((r) => (r.server === typed ? { ...r, connections: r.connections.filter((c) => c.slot !== name) } : r)),
+      });
+    } else {
+      onsettings({ ...settings, connections: settings.connections.filter((c) => c.slot !== name) });
+    }
   }
 
   async function act(s: SlotView, what: "disconnect" | "reconnect" | "remove") {
@@ -138,9 +165,17 @@
       type={streamer ? "password" : "text"}
       placeholder="archipelago.gg:38281"
       bind:value={server}
+      list={streamer ? undefined : "recent-rooms"}
       title={ap.slots.length > 0 ? "Server address. Change it to move every slot to the new address." : "Server address"}
       aria-label="Server address"
     />
+    {#if !streamer}
+      <datalist id="recent-rooms">
+        {#each settings.rooms as r (r.server)}
+          <option value={r.server}>{r.connections.map((c) => c.slot).join(", ")}</option>
+        {/each}
+      </datalist>
+    {/if}
     <input placeholder="Slot name" bind:value={slot} aria-label="Slot name" />
     <input type="password" placeholder="Password" bind:value={password} class="password" aria-label="Room password" />
     <button type="submit" class="primary" disabled={!server.trim() || (!slot.trim() && !moving)}
@@ -154,7 +189,6 @@
         <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu">
           <span class="dot" aria-hidden="true"></span>
           <span class="name" class:me={s.me}>{s.name}</span>
-          {#if s.total}<span class="progress num">{s.checked}/{s.total}</span>{/if}
         </button>
         {#if menuFor === s.id}
           <div class="menu" role="menu">
@@ -257,10 +291,6 @@
   }
   .state-disconnected .dot {
     background: var(--danger);
-  }
-  .progress {
-    color: var(--text-dim);
-    font-variant-numeric: tabular-nums;
   }
   .saved {
     border-style: dashed;
