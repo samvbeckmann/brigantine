@@ -1,0 +1,420 @@
+<script lang="ts">
+  // Checks over time, a line per player, from the room's relay. A skull on a
+  // line is a deathlink that player sent; shaded spans are when the relay was
+  // away, so checks made then show up at the end of the span.
+  import { onMount } from "svelte";
+  import { ap } from "../ap/store.svelte";
+  import { relay } from "../relay/store.svelte";
+  import { at, readHistory, timeTicks, valueTicks } from "../relay/graph";
+  import OptionsMenu from "../ui/OptionsMenu.svelte";
+  import Select from "../ui/Select.svelte";
+  import Toggle from "../ui/Toggle.svelte";
+  import type { PanelDef } from "../panels";
+
+  let { def: _def }: { def: PanelDef } = $props();
+
+  // A color per player, by their place in the room, so hiding one never
+  // recolors the rest. The order keeps neighbors apart for colorblind
+  // readers. Players past the eighth are gray and told apart by name.
+  const COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+  const OTHER = "#8b8b93";
+
+  const HOUR = 3_600_000;
+  const RANGES = [
+    { value: 0, label: "All time" },
+    { value: 7 * 24 * HOUR, label: "Last 7 days" },
+    { value: 24 * HOUR, label: "Last 24 hours" },
+    { value: 3 * HOUR, label: "Last 3 hours" },
+  ];
+
+  const KEY = "brigantine.graph";
+  type Prefs = { range: number; unit: "percent" | "count"; deaths: boolean };
+  let prefs: Prefs = $state({ range: 0, unit: "percent", deaths: true });
+  try {
+    Object.assign(prefs, JSON.parse(localStorage.getItem(KEY) ?? "{}"));
+  } catch {
+    // Unreadable: the defaults.
+  }
+  function set(p: Partial<Prefs>) {
+    Object.assign(prefs, p);
+    localStorage.setItem(KEY, JSON.stringify(prefs));
+  }
+
+  let hidden: Record<string, boolean> = $state({});
+
+  let now = $state(Date.now());
+  onMount(() => {
+    const t = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(t);
+  });
+
+  const history = $derived(readHistory(relay.history));
+
+  const players = $derived(
+    relay.players.map((p, i) => {
+      const key = `${p.team}:${p.slot}`;
+      const known = ap.room?.players.find((r) => r.team === p.team && r.slot === p.slot);
+      return {
+        key,
+        name: known?.name ?? p.name,
+        me: known?.me ?? false,
+        color: COLORS[i] ?? OTHER,
+        total: p.total,
+        steps: history.steps.get(key) ?? [],
+      };
+    }),
+  );
+  const shown = $derived(players.filter((p) => !hidden[p.key]));
+  type Player = (typeof players)[number];
+
+  // -- scales --
+
+  let width = $state(0);
+  let height = $state(0);
+  const pad = { top: 10, bottom: 22, left: 44 };
+
+  /** The newest moment: now, unless the room is over. */
+  const to = $derived(relay.status?.state === "archived" ? (relay.history.at(-1)?.time ?? now) : Math.max(now, relay.history.at(-1)?.time ?? 0));
+  const from = $derived.by(() => {
+    const first = history.start ?? to - HOUR;
+    // At least ten minutes, so a new room does not fill the width with seconds.
+    return Math.min(prefs.range ? Math.max(first, to - prefs.range) : first, to - HOUR / 6);
+  });
+
+  const value = (p: Player, n: number) => (prefs.unit === "count" ? n : p.total ? (n / p.total) * 100 : 0);
+
+  const ticks = $derived(valueTicks(Math.max(...shown.map((p) => value(p, p.steps.at(-1)?.n ?? 0)), prefs.unit === "percent" ? 4 : 5), Math.floor((height - pad.top - pad.bottom) / 40)));
+  const top = $derived(ticks.at(-1)!);
+
+  /** Names at the line ends, when there are few and they do not collide. */
+  const labels = $derived.by(() => {
+    if (shown.length > 4 || width < 420) return [];
+    const list = shown
+      .filter((p) => p.steps.length)
+      .map((p) => ({ p, y: y(value(p, p.steps.at(-1)!.n)) }))
+      .sort((a, b) => a.y - b.y);
+    return list.every((l, i) => !i || l.y - list[i - 1].y >= 15) ? list : [];
+  });
+  const right = $derived(shown.length <= 4 && width >= 420 ? 96 : 14);
+
+  const x = (t: number) => pad.left + ((t - from) / (to - from)) * Math.max(width - pad.left - right, 1);
+  const y = (v: number) => height - pad.bottom - (v / top) * Math.max(height - pad.top - pad.bottom, 1);
+  const times = $derived(timeTicks(from, to, Math.floor((width - pad.left - right) / 90)));
+
+  function path(p: Player): string {
+    const start = at(p.steps, from);
+    let d = `M${x(Math.max(from, p.steps[0].t)).toFixed(1)},${y(value(p, p.steps[0].t > from ? p.steps[0].n : start)).toFixed(1)}`;
+    for (const s of p.steps) if (s.t > from) d += `H${x(s.t).toFixed(1)}V${y(value(p, s.n)).toFixed(1)}`;
+    return `${d}H${x(to).toFixed(1)}`;
+  }
+
+  /** Deaths of one player closer together than a marker share it. */
+  const marks = $derived.by(() => {
+    if (!prefs.deaths) return [];
+    const last = new Map<string, number>();
+    const out: { x: number; y: number; color: string }[] = [];
+    for (const d of history.deaths) {
+      const p = shown.find((s) => s.key === d.key);
+      if (!p || d.t < from) continue;
+      const px = x(d.t);
+      if (px - (last.get(d.key) ?? -99) < 13) continue;
+      last.set(d.key, px);
+      out.push({ x: px, y: y(value(p, at(p.steps, d.t))), color: p.color });
+    }
+    return out;
+  });
+
+  // -- readout --
+
+  let cursor: number | null = $state(null);
+  const span = $derived(to - from);
+
+  function point(e: PointerEvent) {
+    const box = (e.currentTarget as Element).getBoundingClientRect();
+    // The app can be zoomed, so go by proportion, not pixels.
+    const px = ((e.clientX - box.left) / box.width) * width;
+    const t = from + ((px - pad.left) / Math.max(width - pad.left - right, 1)) * span;
+    cursor = Math.min(Math.max(t, from), to);
+  }
+
+  function key(e: KeyboardEvent) {
+    const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+    if (e.key === "Escape") cursor = null;
+    if (!dir) return;
+    e.preventDefault();
+    cursor = Math.min(Math.max((cursor ?? to) + (dir * span) / 40, from), to);
+  }
+
+  const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+  const readout = $derived.by(() => {
+    if (cursor === null) return null;
+    const t = cursor;
+    const near = (8 / Math.max(width - pad.left - right, 1)) * span;
+    const deaths = prefs.deaths ? history.deaths.filter((d) => Math.abs(d.t - t) <= near && !hidden[d.key]) : [];
+    return {
+      t,
+      away: history.gaps.some((g) => t >= g.start && t <= g.end),
+      rows: shown
+        .map((p) => ({ p, n: at(p.steps, t) }))
+        .sort((a, b) => value(b.p, b.n) - value(a.p, a.n)),
+      deaths: deaths.slice(-4).map((d) => ({ ...d, name: players.find((p) => p.key === d.key)?.name ?? "" })),
+      more: Math.max(deaths.length - 4, 0),
+    };
+  });
+  const pct = (p: Player, n: number) => (p.total ? `${Math.round((n / p.total) * 100)}%` : "–");
+</script>
+
+<div class="graph">
+  {#if !relay.link}
+    <p class="empty">The graph comes from a Brigantine Relay, which records the room around the clock. {ap.room ? "Add the room's link" : "Connect a slot, then add the room's link"} under <strong>Options ▸ Relay</strong>.</p>
+  {:else if !relay.players.length}
+    <p class="empty" class:bad={!!relay.error}>{relay.error ?? "Reading the room's history…"}</p>
+  {:else}
+    <div class="toolbar">
+      <Select label="Time range" value={prefs.range} options={RANGES} onchange={(v) => set({ range: v })} />
+      <div class="legend">
+        {#each players as p (p.key)}
+          <button class="key" class:off={hidden[p.key]} aria-pressed={!hidden[p.key]} title={hidden[p.key] ? "Show" : "Hide"} onclick={() => (hidden[p.key] = !hidden[p.key])}>
+            <span class="line" style:background={p.color}></span>{p.name}
+          </button>
+        {/each}
+      </div>
+      <OptionsMenu label="Graph options">
+        <Toggle checked={prefs.unit === "percent"} onchange={(on) => set({ unit: on ? "percent" : "count" })} title="Off: the number of checks, so bigger games rise higher">Percent of each game</Toggle>
+        <Toggle checked={prefs.deaths} onchange={(on) => set({ deaths: on })}>Deathlinks</Toggle>
+      </OptionsMenu>
+    </div>
+    <div class="plot" bind:clientWidth={width} bind:clientHeight={height}>
+      {#if width && height}
+        <!-- Focusable so the arrow keys can move the readout. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+        <svg
+          viewBox="0 0 {width} {height}"
+          role="img"
+          tabindex="0"
+          aria-label="Checks over time. Left and right arrow keys read values along it."
+          onpointermove={point}
+          onpointerleave={() => (cursor = null)}
+          onkeydown={key}
+          onblur={() => (cursor = null)}
+        >
+          <defs>
+            <clipPath id="graph-clip"><rect x={pad.left} y="0" width={Math.max(width - pad.left - right + 1, 0)} height={height} /></clipPath>
+          </defs>
+          <g clip-path="url(#graph-clip)">
+            {#each history.gaps as g (g.start)}
+              {#if g.end > from}
+                <rect class="gap" x={x(g.start)} y={pad.top} width={Math.max(x(g.end) - x(g.start), 1)} height={Math.max(height - pad.top - pad.bottom, 0)} />
+              {/if}
+            {/each}
+          </g>
+          {#each ticks as v (v)}
+            <line class="grid" x1={pad.left} x2={width - right} y1={y(v)} y2={y(v)} />
+            <text class="tick" x={pad.left - 8} y={y(v)} dy="0.32em" text-anchor="end">{v}{prefs.unit === "percent" ? "%" : ""}</text>
+          {/each}
+          {#each times as t (t.t)}
+            <text class="tick" x={x(t.t)} y={height - 6} text-anchor="middle">{t.label}</text>
+          {/each}
+          <g clip-path="url(#graph-clip)">
+            {#each shown as p (p.key)}
+              {#if p.steps.length}<path class="series" d={path(p)} stroke={p.color} />{/if}
+            {/each}
+          </g>
+          {#each marks as m, i (i)}
+            <g class="skull" transform="translate({m.x - 7} {m.y - 7})">
+              <circle cx="7" cy="7" r="8.5" />
+              <!-- Lucide's skull, at 14px. -->
+              <g transform="scale(0.583)" stroke={m.color}>
+                <path d="m12.5 17-.5-1-.5 1h1z" /><path d="M15 22a1 1 0 0 0 1-1v-1a2 2 0 0 0 1.56-3.25 8 8 0 1 0-11.12 0A2 2 0 0 0 8 20v1a1 1 0 0 0 1 1z" /><path d="M15 12h.01M9 12h.01" />
+              </g>
+            </g>
+          {/each}
+          {#each labels as l (l.p.key)}
+            <text class="name" x={width - right + 8} y={l.y} dy="0.32em">{l.p.name.length > 12 ? `${l.p.name.slice(0, 11)}…` : l.p.name}</text>
+          {/each}
+          {#if readout}
+            <line class="cross" x1={x(readout.t)} x2={x(readout.t)} y1={pad.top} y2={height - pad.bottom} />
+            {#each readout.rows as r (r.p.key)}
+              {#if r.p.steps.length}<circle class="dot" cx={x(readout.t)} cy={y(value(r.p, r.n))} r="4" fill={r.p.color} />{/if}
+            {/each}
+          {/if}
+        </svg>
+        {#if !history.steps.size}<p class="none">No checks yet.</p>{/if}
+        {#if readout}
+          <div
+            class="tip"
+            role="status"
+            style:left={x(readout.t) < width / 2 ? `${x(readout.t) + 12}px` : null}
+            style:right={x(readout.t) < width / 2 ? null : `${width - x(readout.t) + 12}px`}
+          >
+            <div class="when">{stamp.format(readout.t)}</div>
+            {#each readout.rows as r (r.p.key)}
+              <div class="r"><span class="line" style:background={r.p.color}></span><strong>{prefs.unit === "percent" ? pct(r.p, r.n) : r.n}</strong><span class="who">{r.p.name}</span><span class="alt">{prefs.unit === "percent" ? `${r.n} / ${r.p.total ?? "?"}` : pct(r.p, r.n)}</span></div>
+            {/each}
+            {#each readout.deaths as d, i (i)}
+              <div class="death">{d.name} died{d.cause ? `: ${d.cause}` : ""}</div>
+            {/each}
+            {#if readout.more}<div class="death">and {readout.more} more</div>{/if}
+            {#if readout.away}<div class="away">The relay was away</div>{/if}
+          </div>
+        {/if}
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .graph {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    font-size: var(--text-sm);
+  }
+  .toolbar {
+    align-items: center;
+  }
+  .legend {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+  .key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-0) var(--space-2);
+    background: none;
+    border-color: transparent;
+    font-size: var(--text-sm);
+  }
+  .key:hover {
+    background: var(--bg-hover);
+  }
+  .key.off {
+    color: var(--text-dim);
+    text-decoration: line-through;
+  }
+  .key.off .line {
+    opacity: 0.3;
+  }
+  .line {
+    flex: none;
+    width: 14px;
+    height: 2px;
+    border-radius: 1px;
+  }
+  .plot {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  svg:focus {
+    outline: none;
+  }
+  svg:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+  .grid {
+    stroke: var(--border);
+  }
+  .gap {
+    fill: var(--text-dim);
+    opacity: 0.12;
+  }
+  .tick {
+    fill: var(--text-dim);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .name {
+    fill: var(--text);
+    font-size: var(--text-sm);
+  }
+  .series {
+    fill: none;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .skull circle {
+    fill: var(--bg-panel);
+  }
+  .skull path {
+    fill: none;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .cross {
+    stroke: var(--text-dim);
+    opacity: 0.6;
+  }
+  .dot {
+    stroke: var(--bg-panel);
+    stroke-width: 2;
+  }
+  .tip {
+    position: absolute;
+    top: 10px;
+    max-width: 18rem;
+    padding: var(--space-2) var(--space-3);
+    background: var(--bg-float, var(--bg-panel));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.4);
+    pointer-events: none;
+  }
+  .when,
+  .alt,
+  .away {
+    color: var(--text-dim);
+  }
+  .r {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .r strong {
+    min-width: 2.4rem;
+  }
+  .who {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .alt {
+    margin-left: var(--space-3);
+  }
+  .death {
+    color: #e2847a;
+  }
+  .none {
+    position: absolute;
+    inset: 40% 0 auto;
+    text-align: center;
+    color: var(--text-dim);
+    pointer-events: none;
+  }
+  .empty {
+    margin: var(--space-4);
+    font-size: var(--text-md);
+    color: var(--text-dim);
+  }
+  .empty.bad {
+    color: var(--danger);
+  }
+</style>

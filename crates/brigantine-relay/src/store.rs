@@ -89,6 +89,9 @@ pub struct EventQuery {
     pub since: i64,
     pub kinds: Vec<String>,
     pub limit: usize,
+    /// Feed lines only after this event, apart from the other kinds: they
+    /// are most of a long history, and an app wants just the recent ones.
+    pub messages_after: i64,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
@@ -159,9 +162,10 @@ impl Store {
             .prepare(
                 "SELECT id, time, kind, team, slot, data FROM events
                  WHERE room = ?1 AND id > ?2 AND (?3 = '[]' OR kind IN (SELECT value FROM json_each(?3)))
+                   AND (kind <> 'message' OR id > ?5)
                  ORDER BY id LIMIT ?4",
             )?
-            .query_map(params![room, q.since, kinds, q.limit as i64], |r| {
+            .query_map(params![room, q.since, kinds, q.limit as i64, q.messages_after], |r| {
                 Ok(Event {
                     id: r.get(0)?,
                     time: r.get(1)?,
@@ -174,14 +178,13 @@ impl Store {
             .collect()
     }
 
-    /// The `since` that leaves the last `n` events of the kinds.
-    pub fn tail(&self, room: i64, kinds: &[String], n: usize) -> Result<i64> {
+    /// The event after which there are `n` feed lines.
+    pub fn message_tail(&self, room: i64, n: usize) -> Result<i64> {
         self.db
             .query_row(
                 "SELECT id FROM events
-                 WHERE room = ?1 AND (?2 = '[]' OR kind IN (SELECT value FROM json_each(?2)))
-                 ORDER BY id DESC LIMIT 1 OFFSET ?3",
-                params![room, json!(kinds).to_string(), n as i64],
+                 WHERE room = ?1 AND kind = 'message' ORDER BY id DESC LIMIT 1 OFFSET ?2",
+                params![room, n as i64],
                 |r| r.get(0),
             )
             .optional()
@@ -357,14 +360,16 @@ mod tests {
         s.add_event(other, 9, "message", None, &json!({})).unwrap();
         let get = |since, kinds: &[&str], limit| {
             let kinds = kinds.iter().map(|k| k.to_string()).collect();
-            s.events(r, &EventQuery { since, kinds, limit }).unwrap().iter().map(|e| e.time).collect::<Vec<_>>()
+            s.events(r, &EventQuery { since, kinds, limit, messages_after: 0 }).unwrap().iter().map(|e| e.time).collect::<Vec<_>>()
         };
         assert_eq!(get(0, &[], 10), [0, 1, 2, 3, 4, 5]);
         assert_eq!(get(0, &["message"], 2), [0, 2]);
         assert_eq!(get(3, &["message", "check"], 10), [3, 4, 5]);
-        let messages = ["message".to_string()];
-        assert_eq!(get(s.tail(r, &messages, 2).unwrap(), &["message"], 10), [2, 4]);
-        assert_eq!(s.tail(r, &messages, 3).unwrap(), 0);
+        // The last two feed lines, and every check.
+        let messages_after = s.message_tail(r, 2).unwrap();
+        let q = EventQuery { limit: 10, messages_after, ..Default::default() };
+        assert_eq!(s.events(r, &q).unwrap().iter().map(|e| e.time).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+        assert_eq!(s.message_tail(r, 3).unwrap(), 0);
         assert_eq!(s.last_event(r).unwrap(), 6);
     }
 

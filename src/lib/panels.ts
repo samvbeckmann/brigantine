@@ -10,6 +10,7 @@ import ReceivedPanel from "./panels/ReceivedPanel.svelte";
 import MapPanel from "./panels/MapPanel.svelte";
 import ItemsPanel from "./panels/ItemsPanel.svelte";
 import LogicPanel from "./panels/LogicPanel.svelte";
+import GraphPanel from "./panels/GraphPanel.svelte";
 import OverviewPanel from "./panels/OverviewPanel.svelte";
 
 export interface PanelDef {
@@ -31,6 +32,7 @@ export const PANELS: PanelDef[] = [
   { id: "hints", title: "Hints", blurb: "Sortable table of hints for your slots, with hint status.", milestone: 1, component: HintsPanel },
   { id: "received", title: "Received Items", blurb: "Everything your slots have received, with counts.", milestone: 1, component: ReceivedPanel },
   { id: "overview", title: "Tracker", blurb: "Progress bars for every player and the whole multiworld.", milestone: 5, component: OverviewPanel },
+  { id: "graph", title: "Graph", blurb: "Every player's checks over time, from the room's relay.", milestone: 5, component: GraphPanel },
 ];
 
 export const panelById = new Map(PANELS.map((p) => [p.id, p]));
@@ -58,6 +60,7 @@ const HOME: Record<string, string> = {
   personal: "chat",
   received: "chat",
   overview: "chat",
+  graph: "overview",
 };
 
 export function addPanel(api: DockviewApi, id: string, position?: AddPanelOptions["position"]) {

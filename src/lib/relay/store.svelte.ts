@@ -26,12 +26,23 @@ export interface RelayStatus {
   error?: string;
 }
 
-interface RelayEvent {
+interface RelayLine {
   id: number;
   time: number;
-  kind: string;
+  kind: "message";
   data: { kind: MessageKind; parts: Part[] };
 }
+
+/** What the graph is drawn from. */
+export type HistoryEvent = { id: number; time: number; team?: number; slot?: number } & (
+  | { kind: "check"; data: { list: { id: number; name: string }[]; late?: boolean } }
+  | { kind: "deathlink"; data: { source: string | null; cause: string | null } }
+  | { kind: "goal"; data: { late?: boolean } }
+  /** The relay was away, in milliseconds. */
+  | { kind: "gap"; data: { start: number; end: number } }
+);
+
+type RelayEvent = RelayLine | HistoryEvent;
 
 type FromRelay =
   | { type: "hello"; room: { id: number; seed: string }; status: RelayStatus; players: RelayPlayer[]; now: number }
@@ -79,7 +90,10 @@ class RelayStore {
   );
 
   /** Lines only the relay has, oldest first. */
-  #lines: RelayEvent[] = $state.raw([]);
+  #lines: RelayLine[] = $state.raw([]);
+
+  /** Every check, deathlink, goal and gap so far, in order. */
+  history: HistoryEvent[] = $state.raw([]);
 
   /** The app's own log with the relay's lines put in by time. */
   feed: FeedEntry[] = $derived.by(() => {
@@ -111,7 +125,7 @@ class RelayStore {
   /** This clock minus the relay's. */
   #skew = 0;
   /** Lines too new to say yet whether the app has them itself. */
-  #fresh: RelayEvent[] = [];
+  #fresh: RelayLine[] = [];
   /** The app's own lines already paired with one of the relay's. */
   #paired = new Set<number>();
 
@@ -141,6 +155,7 @@ class RelayStore {
     this.#fresh = [];
     this.#paired.clear();
     this.#lines = [];
+    this.history = [];
     this.players = [];
     this.status = null;
     this.error = null;
@@ -170,7 +185,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message"] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "check", "deathlink", "goal", "gap"] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();
@@ -222,13 +237,24 @@ class RelayStore {
         break;
       case "events":
         this.#cursor = m.events.at(-1)?.id ?? this.#cursor;
-        this.#fresh.push(...m.events.map((e) => ({ ...e, time: e.time + this.#skew })));
-        this.#settle();
+        this.#take(m.events);
         break;
       case "error":
         if (m.denied) this.#stop("This relay link is not valid any more. Ask for a new one.");
         break;
     }
+  }
+
+  #take(events: RelayEvent[]) {
+    const news: HistoryEvent[] = [];
+    for (const e of events) {
+      const time = e.time + this.#skew;
+      if (e.kind === "message") this.#fresh.push({ ...e, time });
+      else if (e.kind === "gap") news.push({ ...e, time, data: { start: e.data.start + this.#skew, end: e.data.end + this.#skew } });
+      else news.push({ ...e, time });
+    }
+    if (news.length) this.history = this.history.concat(news);
+    this.#settle();
   }
 
   /** Keeps the lines the app does not have itself. Lines newer than

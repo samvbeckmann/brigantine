@@ -1,6 +1,6 @@
 # Brigantine Relay: Design
 
-**Status:** design agreed in outline, steps 1 to 3 of the build order are built.
+**Status:** design agreed in outline, steps 1 to 4 of the build order are built.
 
 **Scope:** one room at a time. The relay follows one active room. Finished rooms stay readable as history until they're deleted.
 
@@ -159,7 +159,7 @@ All routes are under `/v1`, over HTTPS only.
 | --- | --- | --- |
 | `GET /rooms/{room}` | room token | Summary: players, check counts, in-logic counts, deathlinks per player, goals, relay status |
 | `GET /rooms/{room}/events?since={id}&kinds=…&limit=…` | room token | Event history, paged by cursor |
-| `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`since` or `tail`, and `kinds`), so the token never appears in an address |
+| `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`kinds`, and either `since` or `tail`, how many earlier feed lines; the other kinds come whole), so the token never appears in an address |
 | `POST /rooms` | admin | Set a new active room: URL or address, password. Archives the current one |
 | `PATCH /rooms/{room}` / `DELETE` | admin | Change, pause or delete a room |
 | `PUT /rooms/{room}/yamls/{file}` | admin | Upload a YAML for logic |
@@ -182,10 +182,10 @@ All routes are under `/v1`, over HTTPS only.
    - In-logic count for every player.
    - Deathlinks sent, per player.
    - Time since each player's last check.
-5. **Graph panel.**
-   - Checks over time per player, in the same progress colors as the Tracker panel.
-   - Deathlinks as markers.
-   - Gaps shaded.
+5. **Graph panel.** *Built.*
+   - Checks over time, a line per player, as a percent of their game or a count.
+   - Each player has a color of their own. The Tracker's progress colors would give players at a similar percent the same line.
+   - Deathlinks as skulls on the line of the player who sent them. Gaps shaded.
 6. **Your own slots only.** *Built.* If the relay can't be reached, the app goes back to its own tracker logins until it can. With a relay attached, the app connects only the slots you add, as it does now, and stops its background tracker logins to everyone else's slots. Everyone's progress, check times, deathlinks and in-logic counts come from the relay instead. That also means fewer join messages in the room's chat.
 7. **Logic without a local install.** The relay serves each slot's full logic results: the lists of checks in logic, sequence breaks and out of logic. A player without Archipelago and Universal Tracker installed then gets a working In Logic panel and map colors from the relay. Players with a local install keep using it, since it updates instantly. "Why isn't this in logic?" explanations can also be asked of the relay.
 8. **Announcements.** While a relay is attached, the app's own announcements turn off and the relay's `announce` events show in the feed instead, so nothing posts twice. Without a relay, the app behaves as it does today.
@@ -291,7 +291,7 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
 3. **API and app integration.** *Built.* `brigantine-relay relay.toml link` makes the room's link.
    - Room tokens, events, summary and live WebSocket.
    - In Brigantine: the Relay option, feed backlog, and deathlink counts in the Tracker panel.
-4. **Graph panel** in Brigantine.
+4. **Graph panel** in Brigantine. *Built.*
 5. **Logic and Discord.**
    - The bridge on the relay, in-logic counts for everyone, and the Linux launch verified.
    - Logic from the apps, for slots the relay can't do.

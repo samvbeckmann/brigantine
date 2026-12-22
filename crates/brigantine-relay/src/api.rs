@@ -100,7 +100,8 @@ struct EventParams {
 #[derive(Deserialize)]
 struct Hello {
     token: String,
-    /// Continue after this event; without it, start with the last `tail`.
+    /// Continue after this event; without it, start from the beginning, but
+    /// with only the last `tail` feed lines.
     since: Option<i64>,
     #[serde(default)]
     tail: usize,
@@ -184,7 +185,7 @@ async fn events(
 ) -> Result<Json<Value>, ApiError> {
     let room = api.room(id, bearer(&headers)).await?.id;
     let kinds = p.kinds.split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect();
-    let query = EventQuery { since: p.since, kinds, limit: p.limit.unwrap_or(PAGE).clamp(1, PAGE) };
+    let query = EventQuery { since: p.since, kinds, limit: p.limit.unwrap_or(PAGE).clamp(1, PAGE), messages_after: 0 };
     let limit = query.limit;
     let list = api.read(move |i| i.store.events(room, &query)).await?;
     Ok(Json(json!({"more": list.len() == limit, "events": list})))
@@ -224,14 +225,10 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
     let token_hash = hash(&hello.token);
 
     let (mut added, mut status) = (api.events.clone(), api.status.clone());
-    let mut query = EventQuery { since: 0, kinds: hello.kinds, limit: PAGE };
-    query.since = match hello.since {
-        Some(id) => id,
-        None => {
-            let (kinds, tail) = (query.kinds.clone(), hello.tail);
-            api.read(move |i| i.store.tail(room.id, &kinds, tail)).await?
-        }
-    };
+    let mut query = EventQuery { since: hello.since.unwrap_or(0), kinds: hello.kinds, limit: PAGE, messages_after: 0 };
+    if hello.since.is_none() {
+        query.messages_after = api.read(move |i| i.store.message_tail(room.id, hello.tail)).await?;
+    }
     let mut players = api.players(room.id).await?;
     let mut greeting = api.hello(&room).await?;
     greeting["type"] = json!("hello");
