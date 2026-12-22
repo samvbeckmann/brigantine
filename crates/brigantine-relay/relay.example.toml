@@ -1,0 +1,20 @@
+# Copy to relay.toml and run: brigantine-relay relay.toml
+
+# Where the history database and cached game data go, relative to this file.
+data_dir = "relay-data"
+
+[server]
+# Where the relay listens for Brigantine. Keep it on this machine and put a
+# web server with HTTPS in front to reach it from outside.
+listen = "127.0.0.1:8787"
+# How players reach it; used to make the room's link.
+public_url = "http://localhost:8787"
+
+[room]
+# The room's page on archipelago.gg, or any server as "host:port".
+address = "https://archipelago.gg/room/XXXXXXXX"
+# Any slot name in the room, to log in with first; the relay learns the rest.
+# Not needed for a room page, which lists the names.
+# slot = "Mal"
+# The room's password, if it has one.
+# password = ""

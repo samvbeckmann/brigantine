@@ -1,6 +1,6 @@
 # Brigantine Relay: Design
 
-**Status:** design agreed in outline, nothing built yet.
+**Status:** design agreed in outline, steps 1 to 3 of the build order are built.
 
 **Scope:** one room at a time. The relay follows one active room. Finished rooms stay readable as history until they're deleted.
 
@@ -74,41 +74,41 @@ Most of the hard parts already exist in this repo.
 ### Connections to the room
 
 - **Full tracker logins.** The relay logs in to every slot in the room as a tracker. These are full logins: tags `Tracker` and `BrigantineRelay`, all items, slot data. That's what Brigantine's own slot connections do today, and it's what Universal Tracker needs: each slot's received items, missing locations and slot data. The lighter observer logins in `observe.rs` don't carry items or slot data, so they aren't enough.
-- **Deathlinks.** Exactly one of these connections also carries the `DeathLink` tag. Each death is then recorded once. Brigantine's app does the same today.
+- **Deathlinks.** Every connection carries the `DeathLink` tag, so one dropped login doesn't lose deaths. `Session` reports each death once, as it does in the app.
 - **Room-wide messages.** Every connection receives them, and `Session` already deduplicates them.
-- **Slot passwords.** Slots with a password need it in the room's config. Otherwise the relay records that slot as unreadable.
-- **No player account needed.** Archipelago logins are by slot name, so the relay logs in to each slot directly, the way a tracker app would. It never checks locations or sends anything to the game, and needs no one's game running. It only needs the slot names and passwords for slots that have one. On archipelago.gg the names come from the room page; elsewhere you give one slot name and it learns the rest from that first login.
+- **Password.** Archipelago has one password for the whole room, not one per slot. It goes in the room's config.
+- **No player account needed.** Archipelago logins are by slot name, so the relay logs in to each slot directly, the way a tracker app would. It never checks locations or sends anything to the game, and needs no one's game running. It only needs the slot names, and the room's password if there is one. On archipelago.gg the names come from the room page; elsewhere you give one slot name and it learns the rest from that first login.
 - **Why every slot, not one.** A single login would get the room-wide feed and deathlinks. But the server only tells a login about its own slot's checks and received items, and those are what the per-player stats, check times and logic need.
 - **Login announcements.** The server announces each tracker login in chat. The relay keeps its connections open and backs off on reconnect, so this happens once per slot, not repeatedly.
 
 ### Finding and keeping the room (archipelago.gg)
 
 - **Setting the room.** The room is set by its URL, `https://archipelago.gg/room/<id>`. The relay looks up the room's current port from archipelago.gg's room status API and connects to `archipelago.gg:<port>`.
-- **Room shutdowns.** archipelago.gg stops idle rooms, and a woken room can come back on a different port. When it loses the connection, the relay looks up the room again, which also wakes it, then reconnects with backoff (a few seconds, rising to about a minute).
+- **Room shutdowns.** archipelago.gg stops a room two hours after its last check, and a woken room can come back on a different port. When the relay loses its last connection it looks the room up again every few seconds, slowing to once a minute.
+- **Sleeping rooms.** Looking a room up doesn't wake it; only opening the room's page does. The relay never opens the page. Nobody is playing while a room sleeps, so it checks once a minute and reconnects after a player wakes it.
+- **Trackers don't keep a room awake.** Only new checks count as activity, so the relay doesn't hold idle rooms open.
+- **Wrong room.** Hosts reuse ports. The relay compares the seed before logging in, so it never joins someone else's room on an old port.
 - **Gaps.** While disconnected, the relay records a gap event. Graphs then show the unknown stretch honestly instead of a false flat line.
 - **Self-hosted servers** are added as plain `host:port`.
 
-To check before building:
-
-- the exact archipelago.gg room status endpoint and its fields
-- whether looking a room up wakes it
-- whether a connected tracker keeps a room from going idle
+The room behavior comes from reading Archipelago's published source: `/api/room_status/<id>` gives `last_port`, `last_activity`, `timeout` and `players`. Still to confirm with a real room on archipelago.gg, which may run a different version: following it through a shutdown and back.
 
 ### Recording
 
 All data lives in one SQLite file (via `rusqlite`) on the server's disk.
 
-- `rooms`: id, server or room URL, seed, slot passwords, Discord webhook, hash of the read token, created and finished times. At most one room is active; the rest are archived.
-- `slots`: room, slot number, name, game, total locations.
+- `rooms`: id, server or room URL, seed, room password, Discord webhook, hash of the read token, created and finished times. At most one room is active; the rest are archived.
+- `slots`: room, team, slot number, name, game, total locations.
 - `discord_links`: slot name → Discord user ID, label, and whether to tag. Kept across rooms.
-- `events`, append-only: `id` (the cursor clients page by), room, time, kind, slot, and JSON data. The kinds:
-  - `check`: a slot's newly checked locations. These come from the slot's own connection, so every check has a time.
+- `events`, append-only: `id` (the cursor clients page by), room, time, kind, team, slot, and JSON data. The kinds:
+  - `check`: a slot's newly checked locations. These come from the slot's own connection, so every check has a time. Checks made while the relay was away are marked `late`: only the time it learned of them is known. Items and goals are marked the same way.
   - `item`: an item a slot received, with sender, location and flags.
   - `deathlink`: who died and the cause, from the death notice's source and cause.
   - `message`: a feed line, as the parts `Session` already produces.
   - `logic`: a slot's in-logic, sequence-break and out-of-logic counts after each logic update.
   - `announce`: "N new checks in logic", tied to the pickup that caused it.
-  - `goal`, `hint`, `join`, `part`.
+  - `goal`: a player reached their goal.
+  - `hint`, `join`, `part`: for now these are recorded only as `message` lines.
   - `gap`: start and end of a relay outage.
 
 Stats are derived from events, either in queries or in a small in-memory summary of the active room that's rebuilt at startup. Nothing derived is stored, so new stats can be computed back over archived rooms.
@@ -159,25 +159,26 @@ All routes are under `/v1`, over HTTPS only.
 | --- | --- | --- |
 | `GET /rooms/{room}` | room token | Summary: players, check counts, in-logic counts, deathlinks per player, goals, relay status |
 | `GET /rooms/{room}/events?since={id}&kinds=…&limit=…` | room token | Event history, paged by cursor |
-| `GET /rooms/{room}/live?since={id}` | room token | WebSocket: the backlog after `since`, then live events |
-| `POST /rooms` | admin | Set a new active room: URL or address, slot passwords. Archives the current one |
+| `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`since` or `tail`, and `kinds`), so the token never appears in an address |
+| `POST /rooms` | admin | Set a new active room: URL or address, password. Archives the current one |
 | `PATCH /rooms/{room}` / `DELETE` | admin | Change, pause or delete a room |
 | `PUT /rooms/{room}/yamls/{file}` | admin | Upload a YAML for logic |
 | `GET /rooms/{room}/logic/{slot}` | room token | A slot's full logic results: checks in logic, sequence breaks and out of logic |
 | `GET /rooms/{room}/logic/{slot}/explain/{location}` | room token | Why a check isn't in logic |
 | `GET /health` | none | For monitoring |
 
-- **Room tokens.** Each room has a random read token. Only its hash is stored. You share one link per room, `https://brigantine.gmscreen.org/r/{room}#{token}`, which players paste into Brigantine. A new room gets a new link, so players of one room can't read another.
+- **Room tokens.** Each room has a random read token. Only its hash is stored. You share one link per room, `https://brigantine.gmscreen.org/r/{room}#{token}`, which players paste into Brigantine. A new room gets a new link, so players of one room can't read another. Making a new link for a room ends the old one, including sockets already open on it.
 - **Admin password.** Management routes need the admin password, set in the relay's environment. The admin UI is the main way to use them; a CLI can come later.
 
 ## Changes in the Brigantine app
 
-1. **Options ▸ Relay.** Paste a room link, stored per seed. A room can have one relay.
-2. **Matching the room.** When a connected room's seed matches the relay room, the app opens the live WebSocket.
-3. **Feed backlog.**
+1. **Options ▸ Relay.** *Built.* Paste a room link, stored per seed. A room can have one relay.
+2. **Matching the room.** *Built.* When a connected room's seed matches the relay room, the app opens the live WebSocket.
+3. **Feed backlog.** *Built.*
    - Earlier messages fill the Full Feed and your personal feeds, with real times.
-   - Lines from before you connected are marked, for example dimmed or under a divider.
-4. **Tracker panel.**
+   - Lines from before you connected are dimmed, above a "You connected" divider. Each new day gets a heading.
+   - Lines the app also received itself are shown once.
+4. **Tracker panel.** *Built, except in-logic counts.*
    - In-logic count for every player.
    - Deathlinks sent, per player.
    - Time since each player's last check.
@@ -185,7 +186,7 @@ All routes are under `/v1`, over HTTPS only.
    - Checks over time per player, in the same progress colors as the Tracker panel.
    - Deathlinks as markers.
    - Gaps shaded.
-6. **Your own slots only.** With a relay attached, the app connects only the slots you add, as it does now, and stops its background tracker logins to everyone else's slots. Everyone's progress, check times, deathlinks and in-logic counts come from the relay instead. That also means fewer join messages in the room's chat.
+6. **Your own slots only.** *Built.* If the relay can't be reached, the app goes back to its own tracker logins until it can. With a relay attached, the app connects only the slots you add, as it does now, and stops its background tracker logins to everyone else's slots. Everyone's progress, check times, deathlinks and in-logic counts come from the relay instead. That also means fewer join messages in the room's chat.
 7. **Logic without a local install.** The relay serves each slot's full logic results: the lists of checks in logic, sequence breaks and out of logic. A player without Archipelago and Universal Tracker installed then gets a working In Logic panel and map colors from the relay. Players with a local install keep using it, since it updates instantly. "Why isn't this in logic?" explanations can also be asked of the relay.
 8. **Announcements.** While a relay is attached, the app's own announcements turn off and the relay's `announce` events show in the feed instead, so nothing posts twice. Without a relay, the app behaves as it does today.
 
@@ -203,7 +204,7 @@ Being a web page, it works from any browser, including a phone. Whoever hosts th
 **New room:**
 1. Paste an archipelago.gg room URL or a `host:port`.
 2. The relay looks the room up and connects once to read the slot list.
-3. Enter passwords for any slots that need them.
+3. Enter the room's password, if it has one.
 4. Confirm. The current room is archived and the relay switches over.
 
 **Archived rooms:** a list with dates and final stats, each with its share link and a Delete button.
@@ -272,10 +273,10 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
 
 ## Security and privacy
 
-- **Stored secrets.** The relay stores chat, slot passwords and the Discord webhook URLs.
+- **Stored secrets.** The relay stores chat, the room password and the Discord webhook URLs.
   - Room tokens are hashed.
   - The database is readable only by the relay's container user.
-  - Slot passwords are kept in plain text, because the relay needs them to log in. If that matters, encrypt them with a key from the environment.
+  - The room password is kept in plain text, because the relay needs it to log in. If that matters, encrypt it with a key from the environment.
 - **Retention.** An archived room is deleted a set number of days after it's archived, 30 by default.
 - **Isolation.** Each room's data is only served to holders of that room's token.
 - **Etiquette.** The relay appears as tracker logins for every slot, so tell the group before adding their room.
@@ -283,11 +284,11 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
 ## Build order
 
 1. **Extract the Universal Tracker driver.** *Done.* Move the bridge driver out of `src-tauri/src/ut.rs` into a new crate, `crates/brigantine-ut`, with no Tauri dependency. Make the launch command configurable, `ArchipelagoLauncher.exe` on Windows or `python Launcher.py` on Linux. The app keeps working unchanged.
-2. **Relay core, run locally.**
+2. **Relay core, run locally.** *Built, in `crates/brigantine-relay`; tested against a local server.* Copy `relay.example.toml` to `relay.toml`, then `cargo run -p brigantine-relay -- relay.toml`. Add `stats` to print what's recorded.
    - The room from a config file, full tracker logins and reconnects.
    - SQLite recording of checks, items, deathlinks, feed lines and gaps.
-   - Verify the archipelago.gg room behavior here.
-3. **API and app integration.**
+   - Still to do: try it on a real archipelago.gg room.
+3. **API and app integration.** *Built.* `brigantine-relay relay.toml link` makes the room's link.
    - Room tokens, events, summary and live WebSocket.
    - In Brigantine: the Relay option, feed backlog, and deathlink counts in the Tracker panel.
 4. **Graph panel** in Brigantine.

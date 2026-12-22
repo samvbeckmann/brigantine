@@ -14,7 +14,7 @@ use brigantine_ap::{
     ConnEvent, ConnHandle, ConnectParams, DataPackageCache, Session, SlotId, Snapshot, TrackerEvent, UiEvent,
     connection,
     observe::{self, ObserveHandle, Progress},
-    protocol::{ClientMessage, HintStatus},
+    protocol::{ClientMessage, HintStatus, client_tags},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::mpsc;
@@ -295,6 +295,8 @@ fn add_slot(
         slot: slot.clone(),
         password,
         uuid: state.ap.uuid.clone(),
+        tags: client_tags(),
+        expected_seed: None,
     };
     state.ap.conns.lock().unwrap().insert(
         id,

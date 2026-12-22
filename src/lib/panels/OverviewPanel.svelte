@@ -2,9 +2,12 @@
   // The Tracker: everyone in the multiworld with a progress bar each, and the
   // whole multiworld's checks on top. Status comes from the server's data
   // storage. Checks: the user's own slots know theirs; other players' come
-  // from read-only tracker logins to their slots, else from the web host's
+  // from the room's relay when it has one, else from read-only tracker logins
+  // to their slots, else from the web host's
   // tracker when the room's address is set in the top bar.
   import { onDestroy, onMount } from "svelte";
+  import Skull from "@lucide/svelte/icons/skull";
+  import { relay } from "../relay/store.svelte";
   import { ap } from "../ap/store.svelte";
   import { observe, onProgress, type SlotProgress } from "../overview/client";
   import { webTracker } from "../overview/store.svelte";
@@ -30,7 +33,7 @@
   // Follow every other player while a slot is connected; asking again when
   // players join picks up the new ones.
   $effect(() => {
-    const on = ap.connected.length > 0 && !!ap.room;
+    const on = ap.connected.length > 0 && !!ap.room && !relay.covers;
     void ap.room?.players.length;
     void ap.connected.length;
     if (!on) observed = {};
@@ -55,7 +58,10 @@
     status: number | null;
     done: number | null;
     total: number | null;
-    activity: string | null;
+    /** When they last did something, in milliseconds. */
+    activity: number | null;
+    /** Deathlinks sent, which only a relay counts. */
+    deaths: number;
     /** Why live counts are missing for this player. */
     note: string | null;
   };
@@ -64,11 +70,14 @@
     const room = ap.room;
     if (!room) return [];
     const webBy = new Map((webTracker.data?.players ?? []).map((p) => [`${p.team}:${p.player}`, p]));
+    const relayBy = new Map(relay.players.map((p) => [`${p.team}:${p.slot}`, p]));
     return room.players.map((p) => {
       const key = `${p.team}:${p.slot}`;
       const w = webBy.get(key);
+      const r = relayBy.get(key);
+      const relayOk = relay.covers && !!r && r.total !== null;
       // Our own slots know their progress exactly, without the web host;
-      // then a live tracker login; then the web host.
+      // then the relay; then a live tracker login; then the web host.
       const own = ap.connected.find((s) => s.team === p.team && s.slot === p.slot);
       const o = observed[key];
       const liveOk = !!o && o.total > 0;
@@ -77,11 +86,12 @@
         name: p.name,
         game: p.game,
         me: p.me,
-        status: p.status ?? w?.status ?? null,
-        done: own ? own.checked : liveOk ? o.checked : (w?.checks_done ?? null),
-        total: own ? own.total : liveOk ? o.total : (w?.total ?? null),
-        activity: w?.last_activity ?? null,
-        note: !own && o?.error ? o.error : null,
+        status: r?.goal ? 30 : (p.status ?? w?.status ?? null),
+        done: own ? own.checked : relayOk ? r.checks : liveOk ? o.checked : (w?.checks_done ?? null),
+        total: own ? own.total : relayOk ? r.total : liveOk ? o.total : (w?.total ?? null),
+        activity: r?.last_check ?? (w?.last_activity ? new Date(w.last_activity).getTime() : null),
+        deaths: r?.deaths ?? 0,
+        note: !own && !relayOk && o?.error ? o.error : null,
       };
     });
   });
@@ -95,9 +105,16 @@
     };
   });
 
-  function ago(t: string | null): string {
+  // Ticks so "5 min ago" stays right between updates.
+  let now = $state(Date.now());
+  onMount(() => {
+    const t = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(t);
+  });
+
+  function ago(t: number | null): string {
     if (!t) return "";
-    const ms = Date.now() - new Date(t).getTime();
+    const ms = Math.max(now - t, 0);
     if (!Number.isFinite(ms)) return "";
     const m = Math.round(ms / 60_000);
     if (m < 1) return "just now";
@@ -164,6 +181,9 @@
             </span>
             {#if known}
               <span class="right">
+                {#if r.deaths}
+                  <span class="deaths num" title="{r.deaths} deathlink{r.deaths === 1 ? '' : 's'} sent"><Skull size={12} aria-label="Deathlinks sent" /> {r.deaths}</span>
+                {/if}
                 <span class="dim num">{r.done} / {r.total}</span>
                 <span class="pct num">{r.status === 30 ? "Goal" : `${p}%`}</span>
               </span>
@@ -243,6 +263,12 @@
     display: flex;
     align-items: baseline;
     gap: var(--space-3);
+  }
+  .deaths {
+    color: #e2847a;
+  }
+  .deaths :global(svg) {
+    vertical-align: -0.1em;
   }
   .pct {
     min-width: 3.2rem;

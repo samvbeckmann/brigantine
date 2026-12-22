@@ -3,8 +3,8 @@
   // message unless the user has scrolled up.
   import { tick } from "svelte";
   import Parts from "./Parts.svelte";
-  import { ap } from "./store.svelte";
   import { partsText, type LogEntry } from "./types";
+  import { relay } from "../relay/store.svelte";
 
   let {
     include,
@@ -24,9 +24,18 @@
 
   let shown = $derived.by(() => {
     const needle = filter.trim().toLowerCase();
-    const rows = ap.log.filter((e) => include(e) && (!needle || partsText(e.parts).toLowerCase().includes(needle)));
+    const rows = relay.feed.filter((e) => include(e) && (!needle || partsText(e.parts).toLowerCase().includes(needle)));
     return rows.length > RENDER_LIMIT ? rows.slice(-RENDER_LIMIT) : rows;
   });
+
+  // With a relay the list can reach back days, so each new day is named.
+  const day = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
+  function heading(i: number): string | null {
+    const e = shown[i];
+    const before = shown[i - 1];
+    if (!before) return e.past ? day.format(e.time) : null;
+    return new Date(before.time).toDateString() !== new Date(e.time).toDateString() ? day.format(e.time) : null;
+  }
 
   const fmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
@@ -64,8 +73,11 @@
     <input class="filter" placeholder="Filter" bind:value={filter} aria-label="Filter messages" />
   </div>
   <div class="list" bind:this={list} onscroll={onScroll} role="log" aria-live="polite">
-    {#each shown as e (e.id)}
-      <div class="row kind-{e.kind}">
+    {#each shown as e, i (e.id)}
+      {@const h = heading(i)}
+      {#if h}<div class="divider">{h}</div>{/if}
+      {#if !e.past && shown[i - 1]?.past}<div class="divider">You connected</div>{/if}
+      <div class="row kind-{e.kind}" class:past={e.past}>
         <span class="time num">{fmt.format(e.time)}</span>
         <span class="text"><Parts parts={e.parts} /></span>
       </div>
@@ -103,6 +115,24 @@
     gap: var(--space-3);
     padding: var(--space-0) var(--space-3);
     line-height: 1.35;
+  }
+  /* From the relay: what happened while this app was not connected. */
+  .row.past {
+    opacity: 0.7;
+  }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-xs);
+    color: var(--text-dim);
+  }
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--border);
   }
   .row:hover {
     background: var(--bg-hover);

@@ -5,6 +5,8 @@
   import { pack } from "./pack/store.svelte";
   import { ut } from "./ut/store.svelte";
   import { palette } from "./palette.svelte";
+  import { relay } from "./relay/store.svelte";
+  import { ap } from "./ap/store.svelte";
   import { prefs } from "./prefs.svelte";
   import Toggle from "./ui/Toggle.svelte";
 
@@ -19,6 +21,20 @@
     settings: Settings;
     onsettings: (s: Settings) => void | Promise<void>;
   } = $props();
+
+  const relayNote = $derived.by(() => {
+    if (!ap.room) return "Connect a slot first: each room has its own link.";
+    if (relay.error) return relay.error;
+    if (relay.state === "connecting") return "Connecting…";
+    if (relay.state === "live") {
+      const s = relay.status;
+      if (s?.state === "sleeping") return "Connected. The room is asleep; the relay rejoins when a player wakes it.";
+      if (s?.state === "reconnecting") return "Connected, but the relay has lost the room and is looking for it.";
+      if (s?.state === "archived") return "Connected. This room is archived, so nothing new is recorded.";
+      return `Connected. Recording ${relay.players.length} players.`;
+    }
+    return "Optional. An always-on Brigantine Relay fills in the feed from before you connected, and everyone's checks and deathlinks. Paste the room's link.";
+  });
 
   let dialog: HTMLDialogElement | undefined = $state();
   $effect(() => {
@@ -77,6 +93,25 @@
       <div class="opt">
         <Toggle checked={prefs.announceLogic} onchange={(on) => prefs.setAnnounceLogic(on)}>Announce new checks in chat</Toggle>
         <p>After a pickup puts checks in logic, say how many in the room's chat, so everyone sees it.</p>
+      </div>
+    </section>
+
+    <section>
+      <h3>Relay</h3>
+      <div class="opt">
+        <label class="field" for="relay-link">Room link</label>
+        <!-- The link holds the room's key, so it is hidden while streaming. -->
+        <input
+          id="relay-link"
+          type={settings.streamer_mode ? "password" : "text"}
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="https://…/r/1#…"
+          disabled={!ap.room}
+          value={relay.link}
+          onchange={(e) => relay.setLink((e.target as HTMLInputElement).value)}
+        />
+        <p class:bad={!!relay.error}>{relayNote}</p>
       </div>
     </section>
 
@@ -206,6 +241,9 @@
     margin: var(--space-1) 0 0 calc(13px + var(--space-2));
     font-size: var(--text-sm);
     color: var(--text-dim);
+  }
+  .opt p.bad {
+    color: var(--danger);
   }
   .opt .field {
     display: block;

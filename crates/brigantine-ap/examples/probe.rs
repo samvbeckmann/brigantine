@@ -7,7 +7,7 @@
 use std::{sync::Arc, time::Duration};
 
 use brigantine_ap::{
-    ConnectParams, DataPackageCache, Session, UiEvent, connection, protocol::ClientMessage,
+    ConnectParams, DataPackageCache, Session, UiEvent, connection, protocol::{ClientMessage, client_tags},
     session::Part,
 };
 use tokio::sync::mpsc;
@@ -54,6 +54,8 @@ async fn main() {
             slot: slot.clone(),
             password: String::new(),
             uuid: "brigantine-probe".into(),
+            tags: client_tags(),
+            expected_seed: None,
         };
         let tx = tx.clone();
         let sink: connection::EventSink = Arc::new(move |e| {

@@ -479,7 +479,7 @@ impl Session {
 
     // -- views ------------------------------------------------------------
 
-    fn slot_view(&self, id: SlotId) -> Option<SlotView> {
+    pub fn slot_view(&self, id: SlotId) -> Option<SlotView> {
         let s = self.slots.get(&id)?;
         Some(SlotView {
             id,
@@ -495,7 +495,7 @@ impl Session {
         })
     }
 
-    fn room_view(&self) -> Option<RoomView> {
+    pub fn room_view(&self) -> Option<RoomView> {
         let room = self.room.as_ref()?;
         let mut players: Vec<PlayerView> = self
             .players

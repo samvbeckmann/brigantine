@@ -12,3 +12,7 @@ vite.config.ts.timestamp-*
 # Rust build output (workspace root)
 /target/
 __pycache__/
+
+# Local relay config and history
+/relay.toml
+relay-data/

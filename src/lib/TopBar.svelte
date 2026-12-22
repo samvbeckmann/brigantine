@@ -11,6 +11,7 @@
   import OptionsDialog from "./OptionsDialog.svelte";
   import Select from "./ui/Select.svelte";
   import { webTracker } from "./overview/store.svelte";
+  import { relay } from "./relay/store.svelte";
   import { openExternal } from "./overview/client";
   import type { LogicSource } from "./pack/types";
 
@@ -40,8 +41,9 @@
     if (openMenu === "pack") pack.refreshLibrary();
   }
 
-  // The web tracker follows whichever seed is connected.
+  // The web tracker and the relay follow whichever seed is connected.
   $effect(() => webTracker.follow(ap.room?.seed ?? null));
+  $effect(() => relay.follow(ap.room?.seed ?? null));
 
   function closeOnOutside(e: MouseEvent) {
     if (openMenu && !(e.target as Element).closest(".menu-root")) openMenu = null;

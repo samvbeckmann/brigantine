@@ -19,7 +19,7 @@ use crate::{
     datapackage::DataPackageCache,
     protocol::{
         CLIENT_VERSION, ClientMessage, Connected, ITEMS_HANDLING_ALL, RoomInfo, ServerMessage,
-        client_tags, encode_frame, hints_key, parse_frame,
+        encode_frame, hints_key, parse_frame,
     },
 };
 
@@ -27,6 +27,11 @@ use crate::{
 pub type SlotId = u32;
 
 pub const DEFAULT_PORT: u16 = 38281;
+/// Starts the error of a login the server turned down (bad slot name or
+/// password), which retrying does not fix.
+pub const REFUSED: &str = "connection refused";
+/// The error when the address leads to a room with another seed.
+pub const OTHER_ROOM: &str = "a different room is running at this address";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BACKOFF_SECS: u64 = 30;
@@ -38,6 +43,11 @@ pub struct ConnectParams {
     pub slot: String,
     pub password: String,
     pub uuid: String,
+    /// What the login is for; the app uses [`crate::protocol::client_tags`].
+    pub tags: Vec<String>,
+    /// Log in only if the room has this seed. Hosts reuse ports, so an
+    /// address can lead to someone else's room later.
+    pub expected_seed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -302,6 +312,10 @@ async fn handshake(
         }
     };
 
+    if params.expected_seed.as_ref().is_some_and(|s| *s != room.seed_name) {
+        return Err(Failure::Fatal(OTHER_ROOM.into()));
+    }
+
     // 2. Data packages for games not cached at the announced checksum.
     let missing = cache.missing(&room.games, &room.datapackage_checksums);
     if !missing.is_empty() {
@@ -329,7 +343,7 @@ async fn handshake(
             uuid: params.uuid.clone(),
             version: CLIENT_VERSION,
             items_handling: ITEMS_HANDLING_ALL,
-            tags: client_tags(),
+            tags: params.tags.clone(),
             slot_data: true,
         }],
     )
@@ -365,9 +379,9 @@ pub(crate) fn refusal_text(errors: &[String], slot: &str) -> String {
         })
         .collect();
     if reasons.is_empty() {
-        "connection refused".into()
+        REFUSED.into()
     } else {
-        format!("connection refused: {}", reasons.join(", "))
+        format!("{REFUSED}: {}", reasons.join(", "))
     }
 }
 
