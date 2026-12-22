@@ -190,7 +190,7 @@ All routes are under `/v1`, over HTTPS only.
 
 ## Players' page
 
-*Built, in `src/room`.* A room link opened in a browser shows the app's own In Logic and Tracker panels, with the graph under the Tracker, for players without Brigantine. It is made for phones: one panel at a time with tabs at the bottom, or both side by side on a wide screen.
+*Built, in `src/room`.* A room link opened in a browser shows the app's own In Logic, Tracker and Full Feed panels, with the graph under the Tracker, for players without Brigantine. It is made for phones: one panel at a time with tabs at the bottom. A larger screen shows In Logic beside the Tracker or the feed, and a wide one all three.
 
 - The player picks who they are once. The browser remembers that, the link and any skipped checks, so `https://brigantine.gmscreen.org` alone works from then on.
 - It reads the same live socket as the app, with the same token, and can change nothing in the room.

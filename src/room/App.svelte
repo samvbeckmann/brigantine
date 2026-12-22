@@ -1,11 +1,14 @@
 <script lang="ts">
-  // What a room link opens in a browser: the In Logic and Tracker panels,
+  // What a room link opens in a browser: In Logic, the Tracker and the feed,
   // fed by the relay alone, for players without Brigantine. The link and who
   // is looking are remembered, so the bare address works from then on.
   import { onMount } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import Burger from "@lucide/svelte/icons/hamburger";
   import LogicIcon from "@lucide/svelte/icons/list-checks";
   import TrackerIcon from "@lucide/svelte/icons/users";
+  import FeedIcon from "@lucide/svelte/icons/scroll-text";
+  import FeedPanel from "../lib/panels/FeedPanel.svelte";
   import LogicPanel from "../lib/panels/LogicPanel.svelte";
   import OverviewPanel from "../lib/panels/OverviewPanel.svelte";
   import GraphPanel from "../lib/panels/GraphPanel.svelte";
@@ -20,7 +23,21 @@
   /** Who is looking, by slot name; null until they say. */
   let you: string | null = $state(null);
   let choosing = $state(false);
-  let tab: "logic" | "tracker" = $state("logic");
+
+  type View = "logic" | "tracker" | "feed";
+  const VIEWS = [
+    { id: "logic", title: "In Logic", icon: LogicIcon },
+    { id: "tracker", title: "Tracker", icon: TrackerIcon },
+    { id: "feed", title: "Feed", icon: FeedIcon },
+  ] as const;
+  let tab = $state<View>("logic");
+  // One panel at a time on a phone; In Logic beside one of the others where
+  // there is room for two; all three on a wide screen.
+  const two = new MediaQuery("width >= 56rem");
+  const three = new MediaQuery("width >= 84rem");
+  const beside = $derived(tab === "feed" ? "feed" : "tracker");
+  const views = $derived<View[]>(three.current ? ["logic", "tracker", "feed"] : two.current ? ["logic", beside] : [tab]);
+  const tabs = $derived(three.current ? [] : two.current ? VIEWS.filter((v) => v.id !== "logic") : VIEWS);
 
   function open() {
     const here = location.origin + location.pathname + location.hash;
@@ -33,6 +50,11 @@
     if (relay.state !== "live" || !relay.seed || !link) return;
     localStorage.setItem(LINK, link);
     you ??= localStorage.getItem(youKey(relay.seed));
+  });
+
+  // Your name in the feed takes your color.
+  $effect(() => {
+    relay.you = you;
   });
 
   function choose(name: string) {
@@ -119,22 +141,28 @@
     </main>
   {:else}
     <main class="panels">
-      <section class:off={tab !== "logic"} aria-label="In Logic">
+      <section class:off={!views.includes("logic")} aria-label="In Logic">
         {#if relay.hasLists}
           <LogicPanel def={def("logic", "In Logic")} slot={you} />
         {:else if relay.state === "live"}
           <p class="notice dim">This relay doesn't work out logic.</p>
         {/if}
       </section>
-      <section class:off={tab !== "tracker"} class="tracker" aria-label="Tracker">
+      <section class:off={!views.includes("tracker")} class="tracker" aria-label="Tracker">
         <OverviewPanel def={def("overview", "Tracker")} {you} />
         <div class="chart"><GraphPanel def={def("graph", "Graph")} /></div>
       </section>
+      <section class:off={!views.includes("feed")} aria-label="Feed">
+        <FeedPanel def={def("feed", "Full Feed")} />
+      </section>
     </main>
-    <nav>
-      <button aria-current={tab === "logic" ? "page" : undefined} onclick={() => (tab = "logic")}><LogicIcon size={20} aria-hidden="true" /> In Logic</button>
-      <button aria-current={tab === "tracker" ? "page" : undefined} onclick={() => (tab = "tracker")}><TrackerIcon size={20} aria-hidden="true" /> Tracker</button>
-    </nav>
+    {#if tabs.length}
+      <nav class:half={two.current}>
+        {#each tabs as v (v.id)}
+          <button aria-current={(two.current ? beside : tab) === v.id ? "page" : undefined} onclick={() => (tab = v.id)}><v.icon size={20} aria-hidden="true" /> {v.title}</button>
+        {/each}
+      </nav>
+    {/if}
   {/if}
 </div>
 
@@ -304,18 +332,14 @@
     background: var(--bg-selected);
     color: var(--text);
   }
-  /* One panel at a time on a phone; both where there is room. */
-  @media (width < 56rem) {
-    section.off {
-      display: none;
-    }
+  section.off {
+    display: none;
   }
-  @media (width >= 56rem) {
-    nav {
-      display: none;
-    }
-    .panels {
-      padding-bottom: var(--space-3);
-    }
+  /* Under the panel it switches. */
+  nav.half {
+    margin-left: 50%;
+  }
+  .panels:last-child {
+    padding-bottom: var(--space-3);
   }
 </style>

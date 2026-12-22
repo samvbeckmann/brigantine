@@ -34,11 +34,12 @@
   function heading(i: number): string | null {
     const e = shown[i];
     const before = shown[i - 1];
-    if (!before) return e.past ? day.format(e.time) : null;
+    if (!before) return e.past || relay.alone ? day.format(e.time) : null;
     return new Date(before.time).toDateString() !== new Date(e.time).toDateString() ? day.format(e.time) : null;
   }
 
-  const fmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  // The players' page is for phones, where seconds take room from the text.
+  const fmt = $derived(new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: relay.alone ? undefined : "2-digit" }));
 
   /** A death's text starts with a "☠", in the relay's records too; the
    *  graph's skull is drawn instead. */

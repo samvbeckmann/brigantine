@@ -190,13 +190,13 @@ class RelayStore {
   /** The app's own log with the relay's lines put in by time. */
   feed: FeedEntry[] = $derived.by(() => {
     if (!this.#lines.length) return ap.log;
-    const mine = new Set(ap.room?.players.filter((p) => p.me).map((p) => p.name));
+    const mine = new Set(this.alone ? [this.you] : ap.room?.players.filter((p) => p.me).map((p) => p.name));
     const start = ap.log[0]?.time ?? Infinity;
     const past = this.#lines.map((e): FeedEntry => {
       const parts = e.data.parts.map((p) => (p.type === "player" ? { ...p, me: mine.has(p.text) } : p));
       const personal = (e.data.kind === "item" || e.data.kind === "logic" || e.data.kind === "hint" || e.data.kind === "death_link") && parts.some((p) => p.type === "player" && p.me);
       // Far below the app's own ids, which are small in either direction.
-      return { id: -1e9 - e.id, time: e.time, kind: e.data.kind, parts, personal, slot: 0, past: e.data.kind !== "logic" || e.time < start };
+      return { id: -1e9 - e.id, time: e.time, kind: e.data.kind, parts, personal, slot: 0, past: !this.alone && (e.data.kind !== "logic" || e.time < start) };
     });
     const out: FeedEntry[] = [];
     let i = 0;
@@ -224,14 +224,16 @@ class RelayStore {
 
   /** The seed of the room connected to. */
   seed: string | null = $state(null);
-  /** Opened from a link alone: any room will do, and its feed is not
-   *  wanted. */
-  #bare = false;
+  /** Opened from a link alone: any room will do, and everything comes from
+   *  the relay. */
+  alone = $state(false);
+  /** Who is looking, by slot name, when `alone`. */
+  you: string | null = $state(null);
 
   /** Follows a link's room without being connected to it, as the relay's own
    *  web page does. */
   open(link: string) {
-    this.#bare = true;
+    this.alone = true;
     this.link = link;
     this.#restart();
   }
@@ -356,7 +358,7 @@ class RelayStore {
     this.seed = null;
     this.#denied = false;
     this.state = "off";
-    if ((this.#seed || this.#bare) && this.link) {
+    if ((this.#seed || this.alone) && this.link) {
       this.state = "connecting";
       this.#open();
     }
@@ -385,7 +387,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: [...(this.#bare ? [] : ["message", "announce"]), "check", "deathlink", "goal", "gap"] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap"] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();
@@ -422,7 +424,7 @@ class RelayStore {
   #receive(m: FromRelay) {
     switch (m.type) {
       case "hello":
-        if (!this.#bare && m.room.seed !== this.#seed) return this.#stop("That link is for a different room.");
+        if (!this.alone && m.room.seed !== this.#seed) return this.#stop("That link is for a different room.");
         this.#failures = 0;
         this.#skew = Date.now() - m.now;
         this.seed = m.room.seed;
@@ -483,9 +485,10 @@ class RelayStore {
   }
 
   /** Keeps the lines the app does not have itself. Lines newer than
-   *  FRESH_MS wait, since the app's own copy may arrive after the relay's. */
+   *  FRESH_MS wait, since the app's own copy may arrive after the relay's.
+   *  Alone, there is no other copy to wait for. */
   #settle() {
-    const now = Date.now();
+    const now = this.alone ? Infinity : Date.now();
     const old = this.#fresh.filter((e) => now - e.time >= FRESH_MS);
     this.#fresh = this.#fresh.filter((e) => now - e.time < FRESH_MS);
     if (this.#fresh.length && this.#settling === undefined) {
