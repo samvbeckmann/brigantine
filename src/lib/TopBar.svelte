@@ -275,6 +275,9 @@
     align-items: center;
     gap: var(--space-4);
     padding: var(--space-2) var(--space-3);
+    /* The title lines up with the first tab's text below it: the dock's gap,
+       the panel's edge, its tab strip's inset and the tab's own padding. */
+    padding-left: calc(6px + 1px + 5px + 10px);
     background: var(--bg-bar);
     font-size: var(--text-md);
   }
@@ -322,7 +325,6 @@
     align-items: center;
     gap: var(--space-2);
   }
-  /* The wordmark: small caps, spaced out, in the accent. */
   /* The wordmark: Libre Baskerville in the accent. */
   .brand {
     font-family: var(--font-serif);
