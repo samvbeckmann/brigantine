@@ -74,6 +74,10 @@
         <Toggle checked={prefs.askHints} onchange={(on) => prefs.setAskHints(on)}>Hint request buttons</Toggle>
         <p>Offer "Ask for a hint" when a check is expanded, in the In Logic list and map popups.</p>
       </div>
+      <div class="opt">
+        <Toggle checked={prefs.announceLogic} onchange={(on) => prefs.setAnnounceLogic(on)}>Announce new checks in chat</Toggle>
+        <p>After a pickup puts checks in logic, say how many in the room's chat, so everyone sees it.</p>
+      </div>
     </section>
 
     <section>

@@ -1,4 +1,11 @@
+<script lang="ts" module>
+  // Following is one switch for every map view: a pack can lay out each map
+  // tab as its own view, and switching tabs must not drop it.
+  const follow = $state({ on: false });
+</script>
+
 <script lang="ts">
+  import { untrack } from "svelte";
   // A pack map with its pins, colored by the pack's logic like PopTracker.
   // Wheel zooms around the cursor, dragging pans, double-click refits.
   // Clicking a pin opens its sections. What is checked comes from the AP
@@ -18,6 +25,12 @@
   import AskHint from "../ap/AskHint.svelte";
   import StateIcon, { type StateKind } from "../ui/StateIcon.svelte";
   import PackExplain from "./PackExplain.svelte";
+  import OptionsMenu from "../ui/OptionsMenu.svelte";
+  import LocateIcon from "@lucide/svelte/icons/locate";
+  import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
+  import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
+  import UndoIcon from "@lucide/svelte/icons/undo-2";
+  import { skips } from "../skips.svelte";
 
   let { maps }: { maps: string[] } = $props();
 
@@ -82,10 +95,113 @@
     fitted = true;
   }
 
+  // Following the player: the view stays centered on the "you are here"
+  // marker as it moves, switching map tabs when the player changes map.
+  // Panning, or double-clicking to refit, stops following.
+  let following = $derived(follow.on);
+  /** Whether the tracked slot's game reports the player's position. */
+  const canFollow = $derived(pack.bound != null && ut.positions[String(pack.bound)] !== undefined);
+  /** How far in following zooms, relative to the whole map fitting. */
+  const FOLLOW_ZOOM = 3;
+
+  /** A running glide's frame, so a new move or a drag can cancel it. */
+  let glide = 0;
+  /** Centers the view on a map point; `animate` glides there, moving the
+   *  map and its badges together. */
+  function centerOn(x: number, y: number, animate = false) {
+    if (!box) return;
+    viewTo(k, box.clientWidth / 2 - x * k, box.clientHeight / 2 - y * k, animate ? 400 : 0, easeOut);
+  }
+  const easeOut = (p: number) => 1 - (1 - p) ** 3;
+  const easeInOut = (p: number) => (p < 0.5 ? 4 * p ** 3 : 1 - (-2 * p + 2) ** 3 / 2);
+  /** Moves the view to a zoom and offset, over `ms` if given. Zoom and
+   *  offset ease together in screen space, so the map, pins and badges
+   *  all move as one. */
+  function viewTo(nk: number, nx: number, ny: number, ms: number, ease: (p: number) => number, zoom = false) {
+    cancelAnimationFrame(glide);
+    zooming = zoom;
+    fitted = false;
+    if (!ms || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      k = nk;
+      tx = nx;
+      ty = ny;
+      return;
+    }
+    const [sk, sx, sy] = [k, tx, ty];
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const p = Math.min(1, (t - t0) / ms);
+      const e = ease(p);
+      // Zoom eases by ratio, so it feels even at every scale; the offset
+      // follows so the target point slides steadily to the center.
+      const kk = sk * (nk / sk) ** e;
+      const f = nk === sk ? e : (kk - sk) / (nk - sk);
+      k = kk;
+      tx = sx + (nx - sx) * f;
+      ty = sy + (ny - sy) * f;
+      if (p < 1) glide = requestAnimationFrame(step);
+      else zooming = false;
+    };
+    glide = requestAnimationFrame(step);
+  }
+  /** Following's zoom-in is running: the player's moves wait for it. */
+  let zooming = false;
+  /** Zooms in to following's level and centers on the player; `animate`
+   *  eases in and out, for turning following on. */
+  function followView(animate = false) {
+    if (!box || natW <= 0 || !box.clientWidth) return;
+    const fitK = Math.min(box.clientWidth / natW, box.clientHeight / natH) || 1;
+    const nk = Math.max(k, fitK * FOLLOW_ZOOM);
+    const w = box.clientWidth / 2;
+    const h = box.clientHeight / 2;
+    // No marker on this map yet: zoom around the middle of the view.
+    const [x, y] = here.length ? [here[0].x, here[0].y] : [(w - tx) / k, (h - ty) / k];
+    viewTo(nk, w - x * nk, h - y * nk, animate ? 600 : 0, easeInOut, animate);
+  }
+
+  /** Switches to a map tab where the player is, if this one has no marker. */
+  async function findPlayer() {
+    const slot = pack.bound;
+    if (slot == null || here.length) return;
+    for (let i = 0; i < maps.length; i++) {
+      const index = pack.view?.maps.findIndex((m) => m.name === maps[i]) ?? -1;
+      if (index < 0 || i === chosen) continue;
+      const pts = await utClient.position(slot, index).catch(() => []);
+      if (!follow.on) return;
+      if (pts.length) {
+        chosen = i;
+        return;
+      }
+    }
+  }
+
+  function toggleFollow() {
+    follow.on = !follow.on;
+    if (!follow.on) return;
+    followView(true);
+    if (!here.length) void findPlayer();
+  }
+
+  // Keep the player centered as they move, or find them on another map.
+  $effect(() => {
+    // A position briefly missing (a reconnect, a map change) pauses
+    // following rather than turning it off.
+    if (!following || !canFollow) return;
+    const pts = here;
+    if (natW <= 0) return;
+    // Only the view on screen moves or switches tabs.
+    if (!box?.clientWidth) return;
+    if (pts.length) untrack(() => !zooming && centerOn(pts[0].x, pts[0].y, true));
+    else void findPlayer();
+  });
+
   $effect(() => {
     if (!box) return;
     const ro = new ResizeObserver(() => {
-      if (fitted) fit();
+      // A view shown again (its tab chosen) while following picks the
+      // player up; otherwise refit until the user has moved the map.
+      if (untrack(() => follow.on)) followView();
+      else if (fitted) fit();
     });
     ro.observe(box);
     return () => ro.disconnect();
@@ -102,17 +218,26 @@
     const img = e.target as HTMLImageElement;
     natW = img.naturalWidth;
     natH = img.naturalHeight;
-    fit();
+    if (following && box) {
+      // Changed map while following: zoom in on the player on this map.
+      k = (Math.min(box.clientWidth / natW, box.clientHeight / natH) || 1) * FOLLOW_ZOOM;
+      if (here.length) centerOn(here[0].x, here[0].y);
+      else if (box.clientWidth) void findPlayer();
+    } else {
+      fit();
+    }
   }
 
   function wheel(e: WheelEvent) {
     // Over the popup the wheel scrolls the popup, not the map.
     if ((e.target as Element).closest(".popup")) return;
     e.preventDefault();
+    cancelAnimationFrame(glide);
     if (!box) return;
     const r = box.getBoundingClientRect();
-    const mx = e.clientX - r.left;
-    const my = e.clientY - r.top;
+    // While following, zoom around the player so they stay centered.
+    const mx = following && here.length ? box.clientWidth / 2 : e.clientX - r.left;
+    const my = following && here.length ? box.clientHeight / 2 : e.clientY - r.top;
     const factor = Math.exp(-e.deltaY * 0.0015);
     const nk = Math.min(Math.max(k * factor, 0.05), 20);
     tx = mx - ((mx - tx) * nk) / k;
@@ -123,7 +248,8 @@
 
   let drag: { x: number; y: number; tx: number; ty: number; moved: boolean } | null = null;
   function down(e: PointerEvent) {
-    if (e.button !== 0 || (e.target as Element).closest(".pin, .popup")) return;
+    if (e.button !== 0 || (e.target as Element).closest(".pin, .popup, .map-controls")) return;
+    cancelAnimationFrame(glide);
     drag = { x: e.clientX, y: e.clientY, tx, ty, moved: false };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
@@ -138,9 +264,11 @@
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (!drag.moved) return;
+    follow.on = false;
     tx = drag.tx + dx;
     ty = drag.ty + dy;
-    if (drag.moved) fitted = false;
+    fitted = false;
   }
   function up() {
     if (drag && !drag.moved) popup = null;
@@ -202,6 +330,23 @@
     );
     return () => (stale = true);
   });
+  // Every section's locations, so skipped checks gray their pins.
+  $effect(() => {
+    void pack.sections; // fetch again when checks come in
+    const n = pack.view?.sections.length ?? 0;
+    if (!pack.bound || !n) {
+      pack.sectionLocs = null;
+      return;
+    }
+    let stale = false;
+    packClient.sectionLocations([...Array(n).keys()]).then(
+      (r) => {
+        if (!stale) pack.sectionLocs = r;
+      },
+      () => {},
+    );
+    return () => (stale = true);
+  });
   const hintSlot = $derived.by(() => {
     const id = (popupLocs as SectionLocations | null)?.slot;
     return id == null ? null : (ap.connected.find((s) => s.id === id) ?? null);
@@ -246,12 +391,42 @@
     if (l === Level.Inspect) return "inspect";
     return "out";
   }
+  // Which checks location popups list, as In Logic's filter. Everything by
+  // default, so a popup is never empty unless asked; remembered.
+  type PopupFilter = { breaks: boolean; out: boolean; skipped: boolean; checked: boolean };
+  const FILTER_KEY = "brigantine.map.popupFilter";
+  function loadPopupFilter(): PopupFilter {
+    const all = { breaks: true, out: true, skipped: true, checked: true };
+    try {
+      return { ...all, ...JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}") };
+    } catch {
+      return all;
+    }
+  }
+  let popupFilter: PopupFilter = $state(loadPopupFilter());
+  function setPopupFilter(key: keyof PopupFilter, on: boolean) {
+    popupFilter = { ...popupFilter, [key]: on };
+    localStorage.setItem(FILTER_KEY, JSON.stringify(popupFilter));
+  }
+  /** A pin's sections that the popup filter lets through. */
+  function shownSections(p: Pin) {
+    return pack.pinSections(p).filter(({ own, target }) => {
+      if (pack.sectionSkipped(target)) return popupFilter.skipped;
+      const kind = levelKind(pack.sectionDone(target) ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal));
+      if (kind === "done") return popupFilter.checked;
+      if (kind === "break") return popupFilter.breaks;
+      if (kind === "out") return popupFilter.out;
+      return true;
+    });
+  }
+
   const STATE_LABEL: Record<StateKind, string> = {
     in: "In logic",
     break: "Sequence break",
     out: "Out of logic",
     inspect: "Can be looked at",
     done: "Checked",
+    skipped: "Skipped",
   };
   function levelClass(l: number): string {
     switch (l) {
@@ -309,6 +484,17 @@
   }
 </script>
 
+{#snippet skipButton(l: { id: number; name: string })}
+  {#if hintSlot}
+    {@const off = skips.has(hintSlot.id, l.id)}
+    <button
+      class="skip-btn"
+      title={off ? "Unskip: back to its logic state" : "Skip this check"}
+      aria-label={off ? `Unskip ${l.name}` : `Skip ${l.name}`}
+      onclick={() => skips.set(hintSlot.id, l.id, !off)}
+    >{#if off}<UndoIcon size={13} aria-hidden="true" />{:else}<SkipIcon size={13} aria-hidden="true" />{/if}</button>
+  {/if}
+{/snippet}
 {#snippet details(l: { id: number; name: string }, s: number)}
   {@const h = hintSlot ? ap.hints[hintSlot.id]?.find((x) => x.finding_me && x.location_id === l.id) : undefined}
   <div class="details">
@@ -351,13 +537,34 @@
     onpointerup={up}
     onpointercancel={() => (drag = null)}
     onlostpointercapture={() => (drag = null)}
-    ondblclick={(e) => { if (!(e.target as Element).closest(".pin, .popup")) fit(); }}
+    ondblclick={(e) => { if (!(e.target as Element).closest(".pin, .popup, .map-controls")) { follow.on = false; fit(); } }}
   >
     {#if !map}
       <p class="empty">Map “{mapName}” is not in this pack.</p>
     {:else if !src}
       <p class="empty">Map “{mapName}” has no image.</p>
     {:else}
+      <div class="map-controls">
+        <button
+          class="follow"
+          class:on={following}
+          disabled={!canFollow && !following}
+          aria-pressed={following}
+          onclick={toggleFollow}
+          title={!canFollow
+            ? "Follow the player: needs Universal Tracker and a game that reports the player's position"
+            : following
+              ? "Following the player. Drag the map or click to stop"
+              : "Zoom in on the player and follow them"}
+          aria-label="Follow the player"
+        >{#if following}<LocateFixedIcon size={16} aria-hidden="true" />{:else}<LocateIcon size={16} aria-hidden="true" />{/if}</button>
+        <OptionsMenu label="Which checks location popups list">
+          <label class="toggle" title="Checks reachable only by skipping something the logic expects"><input type="checkbox" checked={popupFilter.breaks} onchange={(e) => setPopupFilter("breaks", e.currentTarget.checked)} /> Sequence breaks</label>
+          <label class="toggle" title="Checks that are not in logic"><input type="checkbox" checked={popupFilter.out} onchange={(e) => setPopupFilter("out", e.currentTarget.checked)} /> Out of logic</label>
+          <label class="toggle" title="Checks you marked as skipped"><input type="checkbox" checked={popupFilter.skipped} onchange={(e) => setPopupFilter("skipped", e.currentTarget.checked)} /> Skipped</label>
+          <label class="toggle" title="Checks already done"><input type="checkbox" checked={popupFilter.checked} onchange={(e) => setPopupFilter("checked", e.currentTarget.checked)} /> Checked</label>
+        </OptionsMenu>
+      </div>
       <div class="layer" style:transform="translate({tx}px, {ty}px) scale({k})" class:pixelated={!smooth}>
         <img {src} alt={mapName} onload={loaded} onerror={() => (natW = natH = -1)} draggable="false" />
         {#if natW > 0}
@@ -439,42 +646,56 @@
           <strong>{loc.name}</strong>
           <button class="x" onclick={() => (popup = null)} aria-label="Close"><X size={14} /></button>
         </div>
-        {#each pack.pinSections(popup.pin) as { own, target: s } (own)}
+        {#each shownSections(popup.pin) as { own, target: s } (own)}
           {@const def = pack.view.sections[s]}
           {@const left = pack.sections[s]}
           {@const shownName = pack.view.sections[own].name || def.name || loc.name}
           {@const done = pack.sectionDone(s)}
+          {@const skipped = pack.sectionSkipped(s)}
+          {@const kind = skipped ? "skipped" : levelKind(done ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal))}
           {@const locs = hintSlot && !done ? unchecked(s) : []}
           {@const one = locs.length === 1 ? locs[0] : null}
-          <div class="section {levelClass(pack.levels.sections[own] ?? Level.Normal)}" class:done>
+          <div class="section {levelClass(pack.levels.sections[own] ?? Level.Normal)}" class:done={done || skipped} class:skipped>
             {#snippet label()}
               <!-- As the In Logic rows: state, hint mark, name. -->
-              <span class="state" title={STATE_LABEL[levelKind(done ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal))]}><StateIcon kind={levelKind(done ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal))} /></span>
-              {#if HIGHLIGHT[pack.highlights[s] ?? 0]}
+              <span class="state" title={STATE_LABEL[kind]}><StateIcon {kind} /></span>
+              {#if HIGHLIGHT[pack.highlights[s] ?? 0] && !skipped}
                 {@const hl = HIGHLIGHT[pack.highlights[s]]}
                 <span class="hint" style:color={hl.color} title={hl.label}><HintIcon size={13} aria-hidden="true" /></span>
               {/if}
               <span class="name">{shownName}</span>
-              {#if def.item_count > 1 && !done}<span class="left">{left}/{def.item_count} left</span>{/if}
+              {#if def.item_count > 1 && !done && !skipped}<span class="left">{left - pack.sectionSkips(s)}/{def.item_count} left</span>{/if}
             {/snippet}
-            {#if one && hasDetails(one.id, s)}
-              <button class="sname open" aria-expanded={openLoc === one.id} onclick={() => toggle(one.id)}>{@render label()}</button>
+            {#if one}
+              <div class="row">
+                {#if hasDetails(one.id, s)}
+                  <button class="sname open" aria-expanded={openLoc === one.id} onclick={() => toggle(one.id)}>{@render label()}</button>
+                {:else}
+                  <div class="sname">{@render label()}</div>
+                {/if}
+                {@render skipButton(one)}
+              </div>
               {#if openLoc === one.id}{@render details(one, s)}{/if}
-            {:else if one}
-              <div class="sname">{@render label()}</div>
             {:else}
               <div class="sname">{@render label()}</div>
               {#each locs as l (l.id)}
-                {#if hasDetails(l.id, s)}
-                  <button class="lname" aria-expanded={openLoc === l.id} onclick={() => toggle(l.id)}>{l.name}</button>
-                  {#if openLoc === l.id}{@render details(l, s)}{/if}
-                {:else}
-                  <div class="lname static">{l.name}</div>
-                {/if}
+                {@const off = skips.has(hintSlot?.id ?? null, l.id)}
+                <div class="row sub" class:skipped={off}>
+                  {#if hasDetails(l.id, s)}
+                    <button class="lname" aria-expanded={openLoc === l.id} onclick={() => toggle(l.id)}>{#if off}<span class="state skip-mark"><StateIcon kind="skipped" size={12} /></span>{/if}{l.name}</button>
+                  {:else}
+                    <div class="lname static">{#if off}<span class="state skip-mark"><StateIcon kind="skipped" size={12} /></span>{/if}{l.name}</div>
+                  {/if}
+                  {@render skipButton(l)}
+                </div>
+                {#if openLoc === l.id}{@render details(l, s)}{/if}
               {/each}
             {/if}
           </div>
         {/each}
+        {#if shownSections(popup.pin).length === 0}
+          <p class="filtered">Every check here is hidden by the map's filter.</p>
+        {/if}
       </div>
       {/key}
     {/if}
@@ -678,6 +899,62 @@
     text-align: center;
     color: var(--text-dim);
   }
+  /* Map buttons, floating in the top-right corner. */
+  .map-controls {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    z-index: 11;
+    display: flex;
+    gap: var(--space-1);
+    padding: 2px;
+    background: color-mix(in srgb, var(--bg-panel) 90%, transparent);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: default;
+  }
+  .map-controls :global(.options) {
+    margin-left: 0;
+  }
+  /* Line the popup up with the bar's right edge, just below it. */
+  .map-controls :global(.options-menu) {
+    right: -3px;
+    top: calc(100% + 6px);
+  }
+  /* Both buttons the same square size. */
+  .follow,
+  .map-controls :global(.options-button) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    color: var(--text-dim);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+  }
+  .follow:hover:not(:disabled),
+  .map-controls :global(.options-button:hover) {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  /* Following: a filled teal button, so it reads as on at a glance. */
+  .follow.on,
+  .follow.on:hover:not(:disabled) {
+    color: var(--bg);
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .follow:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .filtered {
+    margin: var(--space-2) var(--space-1);
+    color: var(--text-dim);
+  }
   .popup {
     animation: grow-in var(--motion) var(--ease-out);
     position: absolute;
@@ -762,11 +1039,53 @@
   .section.done .state {
     color: var(--text-dim);
   }
+  /* A row with its skip button at the right, shown on hover. */
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .row > .sname,
+  .row > .lname {
+    flex: 1;
+    min-width: 0;
+  }
+  .row.sub {
+    margin-left: var(--space-5);
+  }
+  .skip-btn {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 2px;
+    color: var(--text-dim);
+    background: none;
+    border-color: transparent;
+    opacity: 0;
+  }
+  .row:hover > .skip-btn,
+  .skip-btn:focus-visible {
+    opacity: 1;
+  }
+  .skip-btn:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  /* Skipped: gray like checked, not struck through, with the skip mark. */
+  .section.skipped .sname {
+    text-decoration: none;
+  }
+  .row.sub.skipped .lname {
+    color: var(--text-dim);
+  }
+  .skip-mark {
+    color: var(--text-dim);
+    margin-right: var(--space-1);
+    vertical-align: -1px;
+  }
   /* One check of a section that holds several, indented under it. */
   .lname {
     display: block;
-    width: calc(100% - 0.9rem);
-    margin-left: var(--space-5);
     padding: 0.05rem var(--space-1);
     font: inherit;
     font-size: var(--text-sm);

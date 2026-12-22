@@ -2,7 +2,8 @@
 
 import type { PackChoice } from "../backend";
 import { packClient } from "./client";
-import { Highlight, Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin } from "./types";
+import { skips } from "../skips.svelte";
+import { Highlight, Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin, type SectionLocations } from "./types";
 
 /** How a pin looks without logic: done, partly done or not started. */
 
@@ -24,6 +25,9 @@ class PackStore {
   badges: (string | null)[] = $state.raw([]);
   highlights: number[] = $state.raw([]);
   levels: Levels = $state.raw(noLevels);
+  /** The tracked slot's AP locations behind every section, so checks the
+   *  user skipped can gray their pins. Kept by the map. */
+  sectionLocs: SectionLocations | null = $state.raw(null);
   luaItems: LuaItemLook[] = $state.raw([]);
   luaCodes: Record<string, number> = $state.raw({});
   choice: number | null = $state(null);
@@ -220,6 +224,23 @@ class PackStore {
     return (this.sections[i] ?? 0) === 0;
   }
 
+  /** Unchecked checks of a section that the user skipped. */
+  sectionSkips(i: number): number {
+    const sl = this.sectionLocs;
+    if (!sl || sl.slot == null) return 0;
+    let n = 0;
+    for (const l of sl.sections[String(i)] ?? []) if (!l.checked && skips.has(sl.slot, l.id)) n++;
+    return n;
+  }
+
+  /** Whether every check left in a section is skipped. */
+  sectionSkipped(i: number): boolean {
+    const sl = this.sectionLocs;
+    if (!sl || sl.slot == null || this.sectionDone(i)) return false;
+    const open = (sl.sections[String(i)] ?? []).filter((l) => !l.checked);
+    return open.length > 0 && open.every((l) => skips.has(sl.slot, l.id));
+  }
+
   /** A pin's PopTracker state mask: 1 reachable, 2 unreachable, 4
    *  glitched (sequence break or partly reachable), 8 inspectable; 0 when
    *  everything is done. Same rules as PopTracker's
@@ -230,7 +251,7 @@ class PackStore {
       if (!(this.levels.section_visible[own] ?? true)) continue;
       const def = this.view!.sections[target];
       if (def.item_count === 0 && def.hosted_item.length === 0) continue;
-      if (this.sectionDone(target)) continue;
+      if (this.sectionDone(target) || this.sectionSkipped(target)) continue;
       switch (this.levels.sections[own] ?? Level.Normal) {
         case Level.Normal:
           mask |= 1;
@@ -255,7 +276,7 @@ class PackStore {
     let h: number | null = null;
     for (const { own, target } of this.pinSections(pin)) {
       if (!(this.levels.section_visible[own] ?? true)) continue;
-      if (this.sectionDone(target)) continue;
+      if (this.sectionDone(target) || this.sectionSkipped(target)) continue;
       const v = this.highlights[target] ?? Highlight.None;
       if (h === null || v > h) h = v;
     }
@@ -269,7 +290,8 @@ class PackStore {
     for (const { own, target } of this.pinSections(pin)) {
       if (!(this.levels.section_visible[own] ?? true)) continue;
       const def = this.view!.sections[target];
-      n += def.item_count === 0 ? (this.sectionDone(target) ? 0 : 1) : this.sections[target];
+      if (this.sectionSkipped(target)) continue;
+      n += def.item_count === 0 ? (this.sectionDone(target) ? 0 : 1) : Math.max(0, this.sections[target] - this.sectionSkips(target));
     }
     return n;
   }

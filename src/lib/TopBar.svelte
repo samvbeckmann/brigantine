@@ -66,9 +66,10 @@
         onclick={() => toggle("room")}
         aria-expanded={openMenu === "room"}
         title={webTracker.error ?? "The room's web tracker address"}
+        aria-label="Web tracker"
       >
         <span class="wt-dot" class:on={!!webTracker.data} class:bad={!!webTracker.error} aria-hidden="true"></span>
-        Web tracker <ChevronDown class="chevron" size={14} aria-hidden="true" />
+        <span class="label">Web tracker</span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
       </button>
       {#if openMenu === "room"}
         <div class="menu room" role="menu">
@@ -111,9 +112,9 @@
       class="menu-button pack-button"
       onclick={() => toggle("pack")}
       aria-expanded={openMenu === "pack"}
-      title={pack.view?.info.name}
+      title={pack.loading ? "Loading pack…" : pack.view ? `Pack: ${pack.view.info.name}` : "No pack loaded"}
     >
-      Pack: <strong>{pack.loading ? "loading…" : (pack.view?.info.name ?? "none")}</strong> <ChevronDown class="chevron" size={14} aria-hidden="true" />
+      {pack.loading ? "Pack…" : "Pack"} <ChevronDown class="chevron" size={14} aria-hidden="true" />
     </button>
     {#if openMenu === "pack"}
       <div class="menu packs" role="menu">
@@ -223,8 +224,7 @@
     border-bottom: 1px solid var(--border);
     font-size: var(--text-md);
   }
-  /* The menus keep their size; when the bar runs short the pack name
-     gives way, down to a few letters and an ellipsis. */
+  /* The menus keep their size; when the bar runs short the slot chips give way. */
   .menu-root {
     flex-shrink: 0;
   }
@@ -237,24 +237,19 @@
   .options:hover {
     color: var(--text);
   }
-  .menu-root:has(> .pack-button) {
-    flex-shrink: 1;
-    min-width: 6rem;
-  }
   header .menu-button {
     white-space: nowrap;
+  }
+  /* Narrow window: buttons drop their labels, keeping their dot or value. */
+  @media (max-width: 860px) {
+    header .menu-button .label {
+      display: none;
+    }
   }
   .pack-button {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    max-width: 100%;
-  }
-  .pack-button strong {
-    min-width: 0;
-    max-width: 16rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   /* The wordmark: small caps, spaced out, in the accent. */
   .brand {

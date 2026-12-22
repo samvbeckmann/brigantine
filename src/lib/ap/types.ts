@@ -12,7 +12,8 @@ export type Part =
   | { type: "color"; text: string; color: string }
   | { type: "hint_status"; text: string; status: number };
 
-export type MessageKind = "chat" | "item" | "hint" | "system" | "command" | "local" | "death_link";
+/** "logic" lines are the app's own: checks a pickup put in logic. */
+export type MessageKind = "chat" | "item" | "hint" | "system" | "command" | "local" | "death_link" | "logic";
 
 export interface LogEntry {
   id: number;

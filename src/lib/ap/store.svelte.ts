@@ -2,7 +2,7 @@
 // snapshot at startup, then kept current from `ap-event`s.
 
 import { apClient } from "./client";
-import type { HintView, LogEntry, ReceivedView, RoomView, SlotId, SlotView, Snapshot, UiEvent } from "./types";
+import type { HintView, LogEntry, MessageKind, Part, ReceivedView, RoomView, SlotId, SlotView, Snapshot, UiEvent } from "./types";
 
 const LOG_LIMIT = 5000;
 
@@ -58,6 +58,17 @@ class ApStore {
     this.fixChatAs();
   }
 
+  /** When each slot last received items (not a reconnect's full list). */
+  lastPickup: Record<SlotId, number> = {};
+  private localId = -1;
+
+  /** Adds a line of the app's own to the log; negative ids keep it apart
+   *  from the server's. */
+  addLocal(kind: MessageKind, slot: SlotId, parts: Part[], personal = true) {
+    this.log.push({ id: this.localId--, time: Date.now(), kind, parts, personal, slot });
+    if (this.log.length > LOG_LIMIT) this.log.splice(0, this.log.length - LOG_LIMIT);
+  }
+
   slotName(id: SlotId): string {
     return this.slots.find((s) => s.id === id)?.name ?? `#${id}`;
   }
@@ -97,7 +108,10 @@ class ApStore {
         break;
       case "received":
         if (e.reset || !this.received[e.slot]) this.received[e.slot] = e.items;
-        else this.received[e.slot].push(...e.items);
+        else {
+          this.received[e.slot].push(...e.items);
+          if (e.items.length) this.lastPickup[e.slot] = Date.now();
+        }
         break;
     }
   }

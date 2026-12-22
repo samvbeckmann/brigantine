@@ -3,6 +3,8 @@
   // connection state. Saved slots for the address appear as dashed chips for
   // one-click reconnecting, and earlier rooms are offered in the address box.
   import X from "@lucide/svelte/icons/x";
+  import Plus from "@lucide/svelte/icons/plus";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { ap } from "./store.svelte";
   import { apClient } from "./client";
   import type { Settings } from "../backend";
@@ -21,6 +23,13 @@
   let password = $state("");
   let error: string | null = $state(null);
   let menuFor: number | null = $state(null);
+  /** With slots in the bar, the form waits behind "Add slot" to leave them room. */
+  const folded = $derived(ap.slots.length > 0);
+  let adding = $state(false);
+  let slotInput: HTMLInputElement | undefined = $state();
+  $effect(() => {
+    if (adding && folded) slotInput?.focus();
+  });
 
   // Reset the server field whenever the profile (and so its settings) changes.
   $effect(() => {
@@ -85,11 +94,15 @@
         error = String(err);
         return;
       }
-      if (!slot.trim()) return;
+      if (!slot.trim()) {
+        adding = false;
+        return;
+      }
     }
     if (await connect(slot, password)) {
       slot = "";
       password = "";
+      adding = false;
     }
   }
 
@@ -152,14 +165,19 @@
   }
 
   function closeMenu(e: MouseEvent) {
-    if (menuFor !== null && !(e.target as Element).closest(".chip")) menuFor = null;
+    const t = e.target as Element;
+    if (menuFor !== null && !t.closest(".chip")) menuFor = null;
+    if (adding && !t.closest(".add-root")) adding = false;
+  }
+  function onkey(e: KeyboardEvent) {
+    if (e.key === "Escape") adding = false;
   }
 </script>
 
-<svelte:window onclick={closeMenu} />
+<svelte:window onclick={closeMenu} onkeydown={onkey} />
 
-<div class="bar">
-  <form class="connect" onsubmit={submit}>
+{#snippet form()}
+  <form class="connect" class:stacked={folded} onsubmit={submit}>
     <input
       class="server"
       type={streamer ? "password" : "text"}
@@ -176,17 +194,31 @@
         {/each}
       </datalist>
     {/if}
-    <input placeholder="Slot name" bind:value={slot} aria-label="Slot name" />
+    <input placeholder="Slot name" bind:value={slot} bind:this={slotInput} aria-label="Slot name" />
     <input type="password" placeholder="Password" bind:value={password} class="password" aria-label="Room password" />
     <button type="submit" class="primary" disabled={!server.trim() || (!slot.trim() && !moving)}
       >{moving ? "Change address" : ap.slots.length ? "Add slot" : "Connect"}</button
     >
   </form>
+{/snippet}
+
+<div class="bar" class:folded>
+  {#if !folded}{@render form()}{/if}
 
   <div class="chips">
+    {#if folded}
+      <div class="menu-root add-root">
+        <button class="menu-button add" aria-label="Add slot" onclick={() => (adding = !adding)} aria-expanded={adding} title="Add a slot, or change the server address">
+          <Plus size={14} aria-hidden="true" /> <span class="label">Add slot</span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
+        </button>
+        {#if adding}
+          <div class="menu add-menu">{@render form()}</div>
+        {/if}
+      </div>
+    {/if}
     {#each ap.slots as s (s.id)}
       <div class="chip state-{s.status.state}" title={statusText(s)}>
-        <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu">
+        <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu" title={s.name}>
           <span class="dot" aria-hidden="true"></span>
           <span class="name" class:me={s.me}>{s.name}</span>
         </button>
@@ -231,9 +263,12 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    /* never squeezed under its own chips */
+    /* never squeezed under its own chips, until they are folded */
     min-width: min-content;
     flex: 1;
+  }
+  .bar.folded {
+    min-width: 0;
   }
   .connect {
     display: flex;
@@ -251,12 +286,68 @@
   .connect .password {
     width: 6.5rem;
   }
+  /* In the Add slot popup: one field per line. */
+  .connect.stacked {
+    flex-direction: column;
+    width: 15rem;
+  }
+  .connect.stacked input,
+  .connect.stacked .server,
+  .connect.stacked .password {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .connect.stacked button {
+    align-self: flex-start;
+  }
+  .add-root {
+    flex-shrink: 0;
+  }
+  .add {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    white-space: nowrap;
+  }
+  /* Narrow window: the button keeps only its plus. */
+  @media (max-width: 860px) {
+    .add .label,
+    .add :global(.chevron) {
+      display: none;
+    }
+  }
+  .add-menu {
+    left: 0;
+    padding: var(--space-3);
+  }
   .chips {
     display: flex;
+    align-items: center;
     gap: var(--space-2);
     flex-wrap: wrap;
     /* never narrower than one chip: the error beside it gives way instead */
     min-width: min-content;
+  }
+  /* Folded: one line; short on room, names shorten to a few letters. */
+  .folded .chips {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  /* Shrinks to the dot and a couple of letters, never less. */
+  .folded .chip {
+    min-width: 4rem;
+    flex-shrink: 1;
+  }
+  .folded .chip-main {
+    min-width: 0;
+  }
+  .folded .chip .name {
+    min-width: 1ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .folded .dot {
+    flex-shrink: 0;
   }
   .chip {
     position: relative;

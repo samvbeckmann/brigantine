@@ -11,6 +11,9 @@
   import OutIcon from "@lucide/svelte/icons/circle-slash";
   import ExcludedIcon from "@lucide/svelte/icons/package-x";
   import GoalIcon from "@lucide/svelte/icons/trophy";
+  import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
+  import UndoIcon from "@lucide/svelte/icons/undo-2";
+  import { skips } from "../skips.svelte";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import Count from "../ui/Count.svelte";
   import { ap } from "../ap/store.svelte";
@@ -37,6 +40,8 @@
   let showOut = $state(false);
   /** Also list checked locations, grayed and struck through as on the map. */
   let showChecked = $state(false);
+  /** List checks the user skipped, grayed with the skip mark. */
+  let showSkipped = $state(true);
   /** The location whose explanation is open. */
   // Open rows: any number can be open at once.
   const explaining = new SvelteSet<number>();
@@ -143,7 +148,7 @@
   }
 
   /** Every unchecked location with its standing, from the map's logic. */
-  const entries = $derived.by((): Entry[] => [...openEntries, ...doneEntries]);
+  const entries = $derived.by((): Entry[] => [...marked, ...doneEntries]);
   /** Checked locations, from Universal Tracker, which knows their regions. */
   const doneEntries = $derived(
     (result?.checked ?? []).map((l): Entry => ({ ...l, glitched: false, hinted: false, out: false, done: true })),
@@ -182,6 +187,8 @@
     }
     return list;
   });
+  /** The unchecked ones, with the user's skips marked. */
+  const marked = $derived(openEntries.map((l) => (skips.has(slotId, l.id) ? { ...l, skipped: true } : l)));
   /** The chosen slot, while it is connected: hints are asked as it. */
   const slotView = $derived(ap.connected.find((s) => s.id === slotId) ?? null);
   /** Hints on this slot's own locations, by location id: what each holds. */
@@ -201,6 +208,8 @@
         if (!diffs.has(l.id)) continue;
       } else if (l.done) {
         if (!showChecked) continue;
+      } else if (l.skipped) {
+        if (!showSkipped) continue;
       } else {
         if (l.out && !showOut) continue;
         if (l.glitched && !showBreaks) continue;
@@ -213,23 +222,23 @@
     }
     // In logic first, then sequence breaks, then out of logic; regions
     // with something in logic before those without.
-    const order = (l: Entry) => (l.done ? 3 : l.out ? 2 : l.glitched ? 1 : 0);
+    const order = (l: Entry) => (l.done ? 4 : l.skipped ? 3 : l.out ? 2 : l.glitched ? 1 : 0);
     return [...m.entries()]
       .map(([region, list]) => ({
         region,
         list: list.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)),
-        inLogic: list.filter((l) => !l.glitched && !l.out && !l.done).length,
-        reachable: list.filter((l) => !l.out && !l.done).length,
-        tally: (["in", "break", "out", "done"] as const)
+        inLogic: list.filter((l) => standKind(l) === "in").length,
+        reachable: list.filter((l) => standKind(l) === "in" || standKind(l) === "break").length,
+        tally: (["in", "break", "out", "skipped", "done"] as const)
           .map((k) => ({ k, n: list.filter((l) => standKind(l) === k).length }))
           .filter((t) => t.n > 0),
       }))
       .sort((a, b) => Number(!a.reachable) - Number(!b.reachable) || a.region.localeCompare(b.region));
   });
-  type Entry = UtLocation & { out: boolean; section?: number; unmapped?: boolean; done?: boolean };
+  type Entry = UtLocation & { out: boolean; section?: number; unmapped?: boolean; done?: boolean; skipped?: boolean };
   type Stand = "in" | "break" | "out";
-  const standKind = (l: Entry) => (l.done ? "done" : l.out ? "out" : l.glitched ? "break" : "in");
-  const KIND_LABEL = { in: "in logic", break: "sequence break", out: "out of logic", done: "checked" } as const;
+  const standKind = (l: Entry) => (l.done ? "done" : l.skipped ? "skipped" : l.out ? "out" : l.glitched ? "break" : "in");
+  const KIND_LABEL = { in: "in logic", break: "sequence break", out: "out of logic", skipped: "skipped", done: "checked" } as const;
 
   // A hint mark's color by the hint's priority, as the map's pin glows.
   const HINT_MARK: Record<number, { color: string; label: string }> = {
@@ -256,28 +265,30 @@
 
   const counts = $derived.by(() => {
     // Not the unmapped extras listed only when showing differences.
-    const list = openEntries.filter((l) => !l.unmapped);
+    const all = marked.filter((l) => !l.unmapped);
+    const list = all.filter((l) => !l.skipped);
     const out = list.filter((l) => l.out).length;
     const breaks = list.filter((l) => l.glitched && !l.out).length;
-    return { inLogic: list.length - out - breaks, breaks, out };
+    return { inLogic: list.length - out - breaks, breaks, out, skipped: all.length - list.length };
   });
 
   /** The bar under the counts: every check of the slot, by standing. */
   const checkedCount = $derived(ap.connected.find((c) => c.id === slotId)?.checked ?? 0);
   const bar = $derived.by(() => {
     const s = ap.connected.find((c) => c.id === slotId);
-    const total = Math.max(s?.total ?? 0, (s?.checked ?? 0) + counts.inLogic + counts.breaks + counts.out);
+    const total = Math.max(s?.total ?? 0, (s?.checked ?? 0) + counts.inLogic + counts.breaks + counts.out + counts.skipped);
     if (!total) return [];
     const checked = s?.checked ?? 0;
     // Unchecked locations the logic does not rate (the pack maps no
     // section to them).
-    const other = total - checked - counts.inLogic - counts.breaks - counts.out;
+    const other = total - checked - counts.inLogic - counts.breaks - counts.out - counts.skipped;
     return [
       // What is left first, by state; what is done closes the bar.
       { cls: "seg-in", n: counts.inLogic, label: "in logic" },
       { cls: "seg-break", n: counts.breaks, label: "sequence breaks" },
       { cls: "seg-out", n: counts.out, label: "out of logic" },
       { cls: "seg-other", n: other, label: "not rated by the pack" },
+      { cls: "seg-skipped", n: counts.skipped, label: "skipped" },
       { cls: "seg-done", n: checked, label: "checked" },
     ]
       .filter((g) => g.n > 0)
@@ -308,6 +319,7 @@
     <OptionsMenu label="Which locations to list">
       <label class="toggle" title="Reachable only by skipping something the logic expects (the pack's optional requirements, or Universal Tracker's glitch logic)"><input type="checkbox" bind:checked={showBreaks} /> Sequence breaks</label>
       <label class="toggle" title="Also list unchecked locations that are not in logic"><input type="checkbox" bind:checked={showOut} /> Out of logic</label>
+      <label class="toggle" title="List checks you marked as skipped"><input type="checkbox" bind:checked={showSkipped} /> Skipped</label>
       <label class="toggle" title="Also list locations already checked (needs Universal Tracker, which knows their regions)"><input type="checkbox" bind:checked={showChecked} /> Checked</label>
     </OptionsMenu>
     <!-- On its own line, under the slot and the list's options. -->
@@ -388,9 +400,12 @@
           >Using pack rules</span
         >
       {/if}
-      {#if checkedCount}
-        <!-- Over the gray end of the bar. -->
-        <span class="checked"><Count value={checkedCount} /> checked</span>
+      {#if counts.skipped || checkedCount}
+        <!-- Over the gray end of the bar: skipped, then checked. -->
+        <span class="grays">
+          {#if counts.skipped}<span class="skipped-count"><SkipIcon size={13} aria-hidden="true" /> <Count value={counts.skipped} /> skipped</span>{/if}
+          {#if checkedCount}<span class="checked"><Count value={checkedCount} /> checked</span>{/if}
+        </span>
       {/if}
     </div>
     {#if bar.length}
@@ -417,7 +432,16 @@
         {#if !collapsed[g.region]}
           <ul>
             {#each g.list as l (l.id)}
-              <li class:break={l.glitched} class:out={l.out} class:excluded={l.excluded} class:done={l.done}>
+              <li class:break={l.glitched} class:out={l.out} class:excluded={l.excluded} class:done={l.done} class:skipped={l.skipped}>
+                {#if !l.done && slotId !== null && !l.unmapped}
+                  <!-- Skip, or unskip: on the row's right, shown on hover. -->
+                  <button
+                    class="skip-btn"
+                    title={l.skipped ? "Unskip: back to its logic state" : "Skip this check"}
+                    aria-label={l.skipped ? `Unskip ${l.name}` : `Skip ${l.name}`}
+                    onclick={() => skips.set(slotId!, l.id, !l.skipped)}
+                  >{#if l.skipped}<UndoIcon size={14} aria-hidden="true" />{:else}<SkipIcon size={14} aria-hidden="true" />{/if}</button>
+                {/if}
                 {#if hasDetails(l)}
                   <button
                     class="loc"
@@ -485,12 +509,19 @@
   .source {
     margin-left: auto;
   }
-  .checked {
+  .grays {
     margin-left: auto;
+    display: inline-flex;
+    gap: var(--space-3);
     color: var(--text-dim);
   }
-  .source + .checked {
+  .source + .grays {
     margin-left: 0;
+  }
+  .skipped-count {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
   }
   .summary .num,
   .tally .num {
@@ -567,6 +598,8 @@
     text-align: left;
     position: sticky;
     top: 0;
+    /* Rows are positioned (for their skip button), so lift the header above them. */
+    z-index: 1;
   }
   .region .name {
     flex: 1;
@@ -604,6 +637,37 @@
     color: var(--text-dim);
     text-decoration: line-through;
   }
+  /* Skipped: gray like checked, with the skip mark instead of the check. */
+  li.skipped {
+    --dot: var(--pin-cleared);
+  }
+  li.skipped .loc {
+    color: var(--text-dim);
+  }
+  li {
+    position: relative;
+  }
+  .skip-btn {
+    position: absolute;
+    top: 1px;
+    right: var(--space-2);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    padding: 3px;
+    color: var(--text-dim);
+    background: var(--bg-hover);
+    border-color: transparent;
+    opacity: 0;
+  }
+  li:hover > .skip-btn,
+  .skip-btn:focus-visible {
+    opacity: 1;
+  }
+  .skip-btn:hover {
+    color: var(--text);
+    border-color: var(--border);
+  }
   .excl-mark {
     color: var(--excluded);
     margin-right: var(--space-1);
@@ -629,7 +693,8 @@
   .t-out {
     color: var(--pin-none);
   }
-  .t-done {
+  .t-done,
+  .t-skipped {
     color: var(--text-dim);
   }
   .stand {
@@ -662,6 +727,8 @@
     display: flex;
     align-items: center;
     width: 100%;
+    /* Static rows are divs: count the padding in the width, as buttons do. */
+    box-sizing: border-box;
     font: inherit;
     color: inherit;
     background: none;
@@ -714,6 +781,10 @@
   }
   .seg-done {
     background: var(--pin-cleared);
+  }
+  /* Skipped: the checked gray, lighter, next to it. */
+  .seg-skipped {
+    background: color-mix(in srgb, var(--pin-cleared) 60%, var(--bg-bar));
   }
   .seg-in {
     background: var(--pin-normal);

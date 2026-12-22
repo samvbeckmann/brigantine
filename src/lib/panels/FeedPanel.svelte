@@ -6,7 +6,7 @@
 
   let { def }: { def: PanelDef } = $props();
   const personal = $derived(def.id === "personal");
-  const FEED_KINDS = new Set(["item", "hint", "death_link"]);
+  const FEED_KINDS = new Set(["item", "hint", "death_link", "logic"]);
 </script>
 
 <MessageLog

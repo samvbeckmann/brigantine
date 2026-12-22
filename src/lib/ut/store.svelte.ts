@@ -1,7 +1,13 @@
 // Universal Tracker state: the bridge's status and each slot's logic.
 
 import { utClient } from "./client";
+import { ap } from "../ap/store.svelte";
+import { apClient } from "../ap/client";
+import { prefs } from "../prefs.svelte";
 import type { SlotLogic, UtSnapshot, UtStatus } from "./types";
+
+/** How soon after a pickup a logic change still counts as its doing. */
+const PICKUP_WINDOW_MS = 15_000;
 
 class UtStore {
   status: UtStatus | null = $state.raw(null);
@@ -18,10 +24,53 @@ class UtStore {
     this.set(await utClient.snapshot());
   }
 
+  /** Each slot's checks fully in logic, as last seen. */
+  private inLogic = new Map<string, Set<number>>();
+
   private set(s: UtSnapshot) {
     this.status = s.status;
+    this.announce(s.slots);
     this.slots = s.slots;
     this.positions = s.positions ?? {};
+  }
+
+  /** After a pickup, says in the feed how many checks it put in logic.
+   *  Changes with no pickup just before (connecting, a new YAML, the
+   *  bridge restarting) only update what was seen. */
+  private announce(slots: Record<string, SlotLogic>) {
+    const now = Date.now();
+    for (const [key, logic] of Object.entries(slots)) {
+      if (!logic.ok) continue;
+      const ids = new Set(logic.locations.filter((l) => !l.glitched).map((l) => l.id));
+      const before = this.inLogic.get(key);
+      this.inLogic.set(key, ids);
+      if (!before) continue;
+      const slot = Number(key);
+      if (now - (ap.lastPickup[slot] ?? 0) > PICKUP_WINDOW_MS) continue;
+      let added = 0;
+      for (const id of ids) if (!before.has(id)) added++;
+      if (!added) continue;
+      const what = `${added} new ${added === 1 ? "check" : "checks"}`;
+      ap.addLocal("logic", slot, [
+        { type: "player", text: ap.slotName(slot), me: true },
+        { type: "text", text: " has " },
+        { type: "color", text: what, color: "bold" },
+        { type: "text", text: " in logic!" },
+      ]);
+      if (prefs.announceLogic) this.say(slot, what);
+    }
+    for (const key of this.inLogic.keys()) if (!(key in slots)) this.inLogic.delete(key);
+  }
+
+  /** Posts the news in the room's chat: as the slot itself when it is
+   *  connected (chat already shows its name), else as the first of the
+   *  user's own connected slots, naming it. */
+  private say(slot: number, what: string) {
+    const own = ap.connected.find((s) => s.id === slot);
+    const sender = own ?? ap.connected.find((s) => s.me) ?? ap.connected[0];
+    if (!sender) return;
+    const text = own ? `${what} in logic!` : `${ap.slotName(slot)} has ${what} in logic!`;
+    apClient.say(sender.id, text).catch(() => {});
   }
 
   private async act(f: () => Promise<void>) {

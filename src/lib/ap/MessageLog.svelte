@@ -119,6 +119,12 @@
   .kind-system .text {
     color: var(--text-dim);
   }
+  /* The app's own note: checks a pickup put in logic. Orange, which no
+     player, item or location uses here, so it stands out; the name too. */
+  .kind-logic .text,
+  .kind-logic .text :global(*) {
+    color: var(--logic-note);
+  }
   .kind-death_link .text {
     color: #e2847a;
   }

@@ -59,6 +59,8 @@
   /* Hints: marks, notes and pin glows. One hue, apart from every logic
      state; a hint's priority is said in words. */
   --hint: #f07ab8;
+  /* The feed's "new checks in logic" line. */
+  --logic-note: #f5913e;
 
   color-scheme: dark;
   font-family: "Segoe UI", system-ui, sans-serif;
