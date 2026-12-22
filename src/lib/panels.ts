@@ -2,7 +2,7 @@
 // name, so a saved layout refers to panels by these ids.
 
 import type { Component } from "svelte";
-import type { AddPanelOptions, DockviewApi } from "dockview-core";
+import type { AddPanelOptions, DockviewApi, DockviewPanelApi } from "dockview-core";
 import ChatPanel from "./panels/ChatPanel.svelte";
 import FeedPanel from "./panels/FeedPanel.svelte";
 import HintsPanel from "./panels/HintsPanel.svelte";
@@ -13,13 +13,20 @@ import LogicPanel from "./panels/LogicPanel.svelte";
 import GraphPanel from "./panels/GraphPanel.svelte";
 import OverviewPanel from "./panels/OverviewPanel.svelte";
 
+/** The dock's side of one open panel: its handle, and what was saved with it. */
+export interface PanelDock {
+  api: DockviewPanelApi;
+  container: DockviewApi;
+  params: Record<string, unknown>;
+}
+
 export interface PanelDef {
   id: string;
   title: string;
   /** What the panel will show; displayed until it is implemented. */
   blurb: string;
   milestone: number;
-  component: Component<{ def: PanelDef }>;
+  component: Component<{ def: PanelDef; dock?: PanelDock }>;
 }
 
 export const PANELS: PanelDef[] = [
@@ -63,17 +70,39 @@ const HOME: Record<string, string> = {
   graph: "overview",
 };
 
+/** The open panel of a kind. Extra copies have ids like "logic:2"; the first
+ *  one found stands in when the original is closed. */
+export function findPanel(api: DockviewApi, id: string) {
+  return api.getPanel(id) ?? api.panels.find((p) => p.id.startsWith(`${id}:`));
+}
+
+/** Opens another copy of a panel next to an open one: beside it, or below
+ *  when that would leave both too narrow to read. */
+export function addCopy(api: DockviewApi, id: string, beside: DockviewPanelApi, params: Record<string, unknown>) {
+  const def = panelById.get(id);
+  if (!def) return;
+  let n = 2;
+  while (api.getPanel(`${id}:${n}`)) n++;
+  api.addPanel({
+    id: `${id}:${n}`,
+    component: id,
+    title: def.title,
+    params,
+    position: { referencePanel: beside.id, direction: beside.width >= 520 ? "right" : "below" },
+  });
+}
+
 export function addPanel(api: DockviewApi, id: string, position?: AddPanelOptions["position"]) {
   const def = panelById.get(id);
   if (!def) return;
-  const existing = api.getPanel(id);
+  const existing = findPanel(api, id);
   if (existing) {
     existing.api.setActive();
     return;
   }
   if (!position) {
-    const near = [HOME[id], "chat", "logic"].find((p) => p && api.getPanel(p));
-    if (near) position = { referencePanel: near, direction: id === "map" ? "above" : id === "items" ? "below" : "within" };
+    const near = [HOME[id], "chat", "logic"].map((p) => p && findPanel(api, p)).find((p) => !!p);
+    if (near) position = { referencePanel: near.id, direction: id === "map" ? "above" : id === "items" ? "below" : "within" };
   }
   api.addPanel({ id, component: id, title: def.title, position });
 }

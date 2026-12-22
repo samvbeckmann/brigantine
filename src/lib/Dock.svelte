@@ -26,9 +26,9 @@
     let instance: Record<string, unknown> | undefined;
     return {
       element,
-      init() {
+      init({ api, containerApi, params }) {
         const def = panelById.get(component);
-        if (def) instance = mount(def.component, { target: element, props: { def } });
+        if (def) instance = mount(def.component, { target: element, props: { def, dock: { api, container: containerApi, params } } });
         else element.textContent = `Unknown panel "${component}"`;
       },
       dispose() {

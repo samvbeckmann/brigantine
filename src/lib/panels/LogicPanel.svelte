@@ -3,7 +3,9 @@
   // region, with sequence breaks marked. It uses the same logic as the map:
   // Universal Tracker's, or the pack's own rules when the map is colored
   // by them (for the slot the pack tracks).
+  import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import AddIcon from "@lucide/svelte/icons/copy-plus";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import HintIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import InLogicIcon from "@lucide/svelte/icons/circle-check";
@@ -31,12 +33,15 @@
   import CheckRow from "../ui/CheckRow.svelte";
   import StateTally from "../ui/StateTally.svelte";
   import StateBar from "../ui/StateBar.svelte";
-  import type { PanelDef } from "../panels";
+  import { addCopy, type PanelDef, type PanelDock } from "../panels";
+  import { logicPanels } from "./logicPanels.svelte";
   import type { HintView } from "../ap/types";
 
-  let { def: _def }: { def: PanelDef } = $props();
+  let { def, dock }: { def: PanelDef; dock?: PanelDock } = $props();
 
-  let picked: number | null = $state(null);
+  /** The slot picked here, by name: ids change between sessions, and the
+   *  pick is saved with the layout. */
+  let picked: string | null = $state(untrack(() => (typeof dock?.params.slot === "string" ? dock.params.slot : null)));
   let filter = $state("");
   let showBreaks = $state(true);
   let showOut = $state(false);
@@ -69,7 +74,8 @@
   // the first connected one.
   const slotId = $derived.by(() => {
     const ids = ap.connected.map((s) => s.id);
-    if (picked !== null && ids.includes(picked)) return picked;
+    const pick = picked === null ? undefined : ap.connected.find((s) => s.name === picked);
+    if (pick) return pick.id;
     if (pack.bound !== null && ids.includes(pack.bound)) return pack.bound;
     return ids[0] ?? null;
   });
@@ -193,6 +199,34 @@
   const marked = $derived(openEntries.map((l) => (skips.has(slotId, l.id) ? { ...l, skipped: true } : l)));
   /** The chosen slot, while it is connected: hints are asked as it. */
   const slotView = $derived(ap.connected.find((s) => s.id === slotId) ?? null);
+
+  // Several In Logic panels can be open, one per player.
+  const panelId = untrack(() => dock?.api.id ?? "logic");
+  $effect(() => {
+    logicPanels.set(panelId, slotId);
+  });
+  onDestroy(() => logicPanels.delete(panelId));
+  // With more than one open, each tab names its player.
+  $effect(() => {
+    dock?.api.setTitle(logicPanels.size > 1 && slotView ? `${def.title} · ${slotView.name}` : def.title);
+  });
+  function pick(name: string | null) {
+    picked = name;
+    dock?.api.updateParameters({ slot: name ?? undefined });
+  }
+  /** The first connected slot no In Logic panel shows yet. */
+  const unshown = $derived.by(() => {
+    const shown = new Set(logicPanels.values());
+    return ap.connected.find((s) => !shown.has(s.id)) ?? null;
+  });
+  function openAnother() {
+    if (!dock || !unshown) return;
+    // Settle this panel's player first, so it cannot follow the pack to
+    // the one the new panel shows.
+    if (slotView) pick(slotView.name);
+    addCopy(dock.container, def.id, dock.api, { slot: unshown.name });
+  }
+
   /** Hints on this slot's own locations, by location id: what each holds. */
   const hintAt = $derived.by(() => {
     const m = new Map<number, HintView>();
@@ -304,10 +338,21 @@
       label="Slot"
       value={slotId}
       options={ap.connected.map((s) => ({ value: s.id as number | null, label: s.name, title: s.game ? `${s.name} — ${s.game}` : s.name }))}
-      onchange={(v) => (picked = v)}
+      onchange={(v) => pick(ap.connected.find((s) => s.id === v)?.name ?? null)}
       disabled={!ap.connected.length}
       placeholder="No connected slot"
     />
+    {#if dock && ap.connected.length > 1}
+      <button
+        class="another"
+        onclick={openAnother}
+        disabled={!unshown}
+        aria-label="Open another In Logic panel"
+        title={unshown ? `Open another In Logic panel, for ${unshown.name}` : "Every connected slot already has an In Logic panel"}
+      >
+        <AddIcon size={16} aria-hidden="true" />
+      </button>
+    {/if}
     <OptionsMenu label="Which locations to list">
       <FilterCards
         cards={[
@@ -518,6 +563,21 @@
   }
   .toolbar {
     flex-wrap: wrap;
+  }
+  /* Beside the filter button, and drawn like it. */
+  .another {
+    display: flex;
+    align-items: center;
+    flex: none;
+    margin-left: auto;
+    padding: var(--space-1) var(--space-2);
+    color: var(--text-dim);
+  }
+  .another:hover:not(:disabled) {
+    color: var(--text);
+  }
+  .another + :global(.options) {
+    margin-left: 0;
   }
   .toolbar .filter {
     flex: 1 0 100%;

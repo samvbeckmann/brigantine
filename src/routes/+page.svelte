@@ -6,7 +6,7 @@
   import WindowButtons from "$lib/ui/WindowButtons.svelte";
   import { dragWindow } from "$lib/window";
   import PackDrop from "$lib/pack/PackDrop.svelte";
-  import { addPanel } from "$lib/panels";
+  import { addPanel, findPanel } from "$lib/panels";
   import { backend, type SessionInfo, type Settings } from "$lib/backend";
   import { ap } from "$lib/ap/store.svelte";
   import { pack } from "$lib/pack/store.svelte";
@@ -96,7 +96,7 @@
       {session}
       {error}
       onaddpanel={(id) => api && addPanel(api, id)}
-      ispanelopen={(id) => !!api?.getPanel(id)}
+      ispanelopen={(id) => !!api && !!findPanel(api, id)}
       onresetlayout={() => run(() => dock!.resetLayout())}
       onsettings={saveSettings}
       onpack={choosePack}
