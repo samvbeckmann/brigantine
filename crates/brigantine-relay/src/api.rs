@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
+use crate::logic::{AppLogic, Logic};
 use crate::store::{EventQuery, PlayerStats, Room, Store};
 use crate::worker::{Status, now_ms};
 
@@ -58,6 +59,7 @@ pub struct Api {
     inner: Arc<Mutex<Inner>>,
     events: watch::Receiver<i64>,
     status: watch::Receiver<Status>,
+    logic: Logic,
 }
 
 enum ApiError {
@@ -110,13 +112,14 @@ struct Hello {
 }
 
 impl Api {
-    pub fn new(store: Store, events: watch::Receiver<i64>, status: watch::Receiver<Status>) -> Self {
-        Self { inner: Arc::new(Mutex::new(Inner { store, stats: None })), events, status }
+    pub fn new(store: Store, events: watch::Receiver<i64>, status: watch::Receiver<Status>, logic: Logic) -> Self {
+        Self { inner: Arc::new(Mutex::new(Inner { store, stats: None })), events, status, logic }
     }
 
     pub fn router(self) -> Router {
         Router::new()
             .route("/health", get(|| async { "ok" }))
+            .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON) }))
             .route("/r/{room}", get(|| async { Html(LINK_PAGE) }))
             .route("/v1/rooms/{room}", get(summary))
             .route("/v1/rooms/{room}/events", get(events))
@@ -164,7 +167,7 @@ impl Api {
     async fn hello(&self, room: &Room) -> Result<Value, ApiError> {
         let players = self.players(room.id).await?;
         // `now` lets the app correct for a clock that differs from ours.
-        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms()}))
+        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms(), "announces": true}))
     }
 }
 
@@ -279,12 +282,21 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
                 }
                 m = socket.recv() => match m {
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(None),
+                    // What the app worked out for a slot it plays.
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(report) = serde_json::from_str::<AppLogic>(&text) {
+                            api.logic.app_report(room.id, report);
+                        }
+                    }
                     Some(Ok(_)) => {}
                 },
             }
         }
     }
 }
+
+/// The picture on Discord posts.
+const ICON: &[u8] = include_bytes!("../../../src-tauri/icons/128x128.png");
 
 /// What a room link shows when opened in a browser.
 const LINK_PAGE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>\

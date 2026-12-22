@@ -108,6 +108,8 @@ pub struct PlayerStats {
     /// The last check whose time is known.
     pub last_check: Option<i64>,
     pub goal: bool,
+    /// The latest `logic` event: counts, or why there are none.
+    pub logic: Option<Value>,
 }
 
 pub struct Store {
@@ -299,6 +301,17 @@ impl Store {
                 (s.checks, s.items, s.goal) = (k.checks.len(), k.items, k.goal);
             }
         }
+        let logic: Vec<(Player, String)> = self
+            .db
+            // SQLite takes the other columns from the row with the MAX.
+            .prepare("SELECT team, slot, data, MAX(id) FROM events WHERE room = ?1 AND kind = 'logic' GROUP BY team, slot")?
+            .query_map([room], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
+            .collect::<Result<_>>()?;
+        for (p, data) in logic {
+            if let Some((_, s)) = out.iter_mut().find(|(q, _)| *q == p) {
+                s.logic = serde_json::from_str(&data).ok();
+            }
+        }
         let mut with = |p: Option<Player>, f: &mut dyn FnMut(&mut PlayerStats)| {
             if let Some((_, s)) = out.iter_mut().find(|(q, _)| Some(*q) == p) {
                 f(s);
@@ -311,6 +324,26 @@ impl Store {
             }
         })?;
         Ok(out.into_iter().map(|(_, s)| s).collect())
+    }
+
+    /// A slot's name and game.
+    pub fn slot(&self, room: i64, (team, slot): Player) -> Result<Option<(String, String)>> {
+        self.db
+            .query_row("SELECT name, game FROM slots WHERE room = ?1 AND team = ?2 AND slot = ?3", params![room, team, slot], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+    }
+
+    /// Whether every player in the room has reached their goal.
+    pub fn all_done(&self, room: i64) -> Result<bool> {
+        self.db.query_row(
+            "SELECT COUNT(*) > 0 AND SUM(EXISTS (SELECT 1 FROM events e WHERE e.room = s.room AND e.kind = 'goal'
+                 AND e.team = s.team AND e.slot = s.slot)) = COUNT(*) FROM slots s WHERE s.room = ?1",
+            [room],
+            |r| r.get::<_, Option<bool>>(0),
+        )
+        .map(|b| b.unwrap_or(false))
     }
 
     /// How many events of each kind a room has.
@@ -401,6 +434,8 @@ mod tests {
         s.add_event(r, 220, "deathlink", ana, &json!({"source": "Ana"})).unwrap();
         s.add_event(r, 221, "deathlink", None, &json!({"source": "?"})).unwrap();
         s.add_event(r, 230, "goal", ana, &json!({})).unwrap();
+        s.add_event(r, 240, "logic", ana, &json!({"in_logic": 3})).unwrap();
+        s.add_event(r, 250, "logic", ana, &json!({"in_logic": 5})).unwrap();
 
         let k = &s.known(r).unwrap()[&(0, 1)];
         assert_eq!((k.checks.len(), k.items, k.goal), (4, 2, true));
@@ -417,9 +452,14 @@ mod tests {
                 items: 2,
                 deaths: 1,
                 last_check: Some(200),
-                goal: true
+                goal: true,
+                logic: Some(json!({"in_logic": 5})),
             }
         );
+        assert!(!s.all_done(r).unwrap());
+        s.add_event(r, 260, "goal", Some((0, 2)), &json!({})).unwrap();
+        assert!(s.all_done(r).unwrap());
+        assert_eq!(s.slot(r, (0, 2)).unwrap(), Some(("Bo".into(), "Clique".into())));
         assert_eq!((stats[1].name.as_str(), stats[1].checks), ("Bo", 0));
     }
 }

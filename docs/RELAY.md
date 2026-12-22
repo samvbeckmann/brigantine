@@ -1,6 +1,6 @@
 # Brigantine Relay: Design
 
-**Status:** design agreed in outline, steps 1 to 4 of the build order are built.
+**Status:** design agreed in outline, steps 1 to 5 of the build order are built, except running the logic on Linux.
 
 **Scope:** one room at a time. The relay follows one active room. Finished rooms stay readable as history until they're deleted.
 
@@ -121,9 +121,11 @@ Stats are derived from events, either in queries or in a small in-memory summary
   - Games that can't rebuild from slot data also need the player's YAML.
   - Slots the relay can't do logic for are marked so in stats, with no logic counts.
 - **When the announcement fires.** The rule is the app's rule, ported:
-  - After a slot receives items, compare the checks fully in logic with the previous update.
-  - If new ones appear within 15 seconds of that slot's pickup, record an `announce` event and notify.
+  - When an update follows items a slot received, compare the checks fully in logic with the previous update. If there are new ones, record an `announce` event and notify.
   - Connect, reconnect, YAML changes and bridge restarts only reset what the relay has seen.
+  - Players who have reached their goal are left out.
+- **If the bridge fails,** it's started again after 1, 5, then every 30 minutes. Until then the apps' logic counts.
+- **The bridge installs itself.** At startup the relay puts its own version of the bridge apworld in the Archipelago install when it's missing or outdated.
 - **Where it posts.**
   - **Discord**, through the webhook in the relay's settings. The message looks like "**Mal** has **17 new checks** in logic!". It can link to the game and room.
   - **Archipelago chat**, optional and off by default. The relay is logged in to every slot, so it can post as the slot itself, as the app does now.
@@ -134,8 +136,8 @@ A relay without Universal Tracker can still announce. Each Brigantine app alread
 
 - **Covers:** only slots someone has open in Brigantine, and only while it's open. The relay's history, graph and deathlink counts are complete either way.
 - **Which applies:** one source per slot. If the relay can do a slot's logic, it uses its own results; otherwise it accepts the app's.
-- **Duplicates:** if two players have the same slot open, the relay posts each pickup once.
-- **New route:** `POST /rooms/{room}/logic`, with the room token. It carries a slot's counts and an optional announcement.
+- **Duplicates:** if two players have the same slot open, the relay posts each pickup once. The slot's item count tells pickups apart.
+- **How it's sent:** over the live WebSocket the app already has open, as `{team, slot, in_logic, breaks, out, goal, new, items}`. `new` is 0 unless a pickup just added checks.
 
 ### Discord
 
@@ -178,7 +180,7 @@ All routes are under `/v1`, over HTTPS only.
    - Earlier messages fill the Full Feed and your personal feeds, with real times.
    - Lines from before you connected are dimmed, above a "You connected" divider. Each new day gets a heading.
    - Lines the app also received itself are shown once.
-4. **Tracker panel.** *Built, except in-logic counts.*
+4. **Tracker panel.** *Built.*
    - In-logic count for every player.
    - Deathlinks sent, per player.
    - Time since each player's last check.
@@ -187,8 +189,8 @@ All routes are under `/v1`, over HTTPS only.
    - Each player has a color of their own. The Tracker's progress colors would give players at a similar percent the same line.
    - Deathlinks as skulls on the line of the player who sent them. Gaps shaded.
 6. **Your own slots only.** *Built.* If the relay can't be reached, the app goes back to its own tracker logins until it can. With a relay attached, the app connects only the slots you add, as it does now, and stops its background tracker logins to everyone else's slots. Everyone's progress, check times, deathlinks and in-logic counts come from the relay instead. That also means fewer join messages in the room's chat.
-7. **Logic without a local install.** The relay serves each slot's full logic results: the lists of checks in logic, sequence breaks and out of logic. A player without Archipelago and Universal Tracker installed then gets a working In Logic panel and map colors from the relay. Players with a local install keep using it, since it updates instantly. "Why isn't this in logic?" explanations can also be asked of the relay.
-8. **Announcements.** While a relay is attached, the app's own announcements turn off and the relay's `announce` events show in the feed instead, so nothing posts twice. Without a relay, the app behaves as it does today.
+7. **Logic without a local install.** *Not built yet;* so far the relay sends only counts. The relay serves each slot's full logic results: the lists of checks in logic, sequence breaks and out of logic. A player without Archipelago and Universal Tracker installed then gets a working In Logic panel and map colors from the relay. Players with a local install keep using it, since it updates instantly. "Why isn't this in logic?" explanations can also be asked of the relay.
+8. **Announcements.** *Built.* While a relay is attached, the app's own announcements turn off and the relay's `announce` events show in the feed instead, so nothing posts twice. Without a relay, the app behaves as it does today.
 
 ## Admin UI
 
@@ -292,8 +294,9 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
    - Room tokens, events, summary and live WebSocket.
    - In Brigantine: the Relay option, feed backlog, and deathlink counts in the Tracker panel.
 4. **Graph panel** in Brigantine. *Built.*
-5. **Logic and Discord.**
-   - The bridge on the relay, in-logic counts for everyone, and the Linux launch verified.
+5. **Logic and Discord.** *Built, in `src/logic.rs` and `src/discord.rs`; tested against a local room and a stand-in for Discord.* Until the admin UI, the webhook and tags are set in `[discord]` in the config; leave a slot out to name its player without a tag.
+   - The bridge on the relay and in-logic counts for everyone.
+   - Still to do: check the logic on Linux, and serve full logic results to apps without Universal Tracker.
    - Logic from the apps, for slots the relay can't do.
    - Announcements to Discord, and the app deferring to the relay.
 6. **Admin UI.** The active room, switching rooms, archived rooms, slots, uploads, Discord settings and sharing links.

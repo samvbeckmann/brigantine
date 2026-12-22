@@ -239,6 +239,11 @@ impl UtManager {
         self.snapshot.lock().unwrap().clone()
     }
 
+    /// One slot's latest logic, without copying everyone's.
+    pub fn slot_logic(&self, id: SlotId) -> Option<SlotLogic> {
+        self.snapshot.lock().unwrap().slots.get(&id).cloned()
+    }
+
     /// A slot's items, checks, hints or connection changed.
     pub fn slot_changed(&self, id: SlotId) {
         self.send(Job::Dirty(id));

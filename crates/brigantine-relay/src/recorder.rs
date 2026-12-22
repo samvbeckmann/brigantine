@@ -21,14 +21,26 @@ const GOAL: i64 = 30;
 
 type Result<T> = rusqlite::Result<T>;
 
+/// What a recorded event means for the rest of the relay.
+#[derive(Debug, Default)]
+pub struct News {
+    /// The connection's own slot received items just now.
+    pub picked_up: bool,
+    /// Players who reached their goal.
+    pub goals: Vec<Player>,
+}
+
 pub struct Recorder {
     room: i64,
+    /// The room was followed before, so what a login brings is news from
+    /// while the relay was away, not the state it first found.
+    resumed: bool,
     known: HashMap<Player, Known>,
 }
 
 impl Recorder {
-    pub fn new(store: &Store, room: i64) -> Result<Self> {
-        Ok(Self { room, known: store.known(room)? })
+    pub fn new(store: &Store, room: i64, resumed: bool) -> Result<Self> {
+        Ok(Self { room, resumed, known: store.known(room)? })
     }
 
     /// Records what one connection event led to. `event` is the event as it
@@ -44,7 +56,8 @@ impl Recorder {
         tracker: &[TrackerEvent],
         late: bool,
         now: i64,
-    ) -> Result<()> {
+    ) -> Result<News> {
+        let mut news = News::default();
         let player = session.slot_view(id).and_then(|s| s.team.zip(s.slot));
         if let Some(p) = player {
             for e in tracker {
@@ -59,10 +72,10 @@ impl Recorder {
             match e {
                 UiEvent::Received { items, .. } => {
                     if let Some(p) = player {
-                        self.items(store, session, id, p, items, late, now)?;
+                        news.picked_up |= self.items(store, session, id, p, items, late, now)? && !late;
                     }
                 }
-                UiEvent::Room(room) => self.goals(store, room, late, now)?,
+                UiEvent::Room(room) => news.goals.extend(self.goals(store, room, late, now)?),
                 UiEvent::Message { entry } if entry.kind != MessageKind::Local => {
                     let time = entry.time as i64;
                     if let (MessageKind::DeathLink, Some(death)) = (entry.kind, death) {
@@ -75,7 +88,7 @@ impl Recorder {
                 _ => {}
             }
         }
-        Ok(())
+        Ok(news)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -92,8 +105,9 @@ impl Recorder {
         Ok(())
     }
 
+    /// Whether any were new.
     #[allow(clippy::too_many_arguments)]
-    fn items(&mut self, store: &Store, session: &Session, id: SlotId, p: Player, items: &[ReceivedView], late: bool, now: i64) -> Result<()> {
+    fn items(&mut self, store: &Store, session: &Session, id: SlotId, p: Player, items: &[ReceivedView], late: bool, now: i64) -> Result<bool> {
         let known = self.known.entry(p).or_default();
         let raw = session.ut_input(id).map(|i| i.items).unwrap_or_default();
         let list: Vec<Value> = items
@@ -109,22 +123,27 @@ impl Recorder {
             })
             .collect();
         if list.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         known.items = items.iter().map(|i| i.index + 1).max().unwrap_or(0).max(known.items);
-        store.add_event(self.room, now, "item", Some(p), &event_data(list, late)).map(|_| ())
+        store.add_event(self.room, now, "item", Some(p), &event_data(list, late)).map(|_| true)
     }
 
-    fn goals(&mut self, store: &Store, room: &RoomView, late: bool, now: i64) -> Result<()> {
+    /// Records goals not seen before; returns those worth telling people.
+    fn goals(&mut self, store: &Store, room: &RoomView, late: bool, now: i64) -> Result<Vec<Player>> {
+        let mut news = Vec::new();
         for p in room.players.iter().filter(|p| p.status == Some(GOAL)) {
             let known = self.known.entry((p.team, p.slot)).or_default();
             if !known.goal {
                 known.goal = true;
                 let data = if late { json!({"late": true}) } else { json!({}) };
                 store.add_event(self.room, now, "goal", Some((p.team, p.slot)), &data)?;
+                if !late || self.resumed {
+                    news.push((p.team, p.slot));
+                }
             }
         }
-        Ok(())
+        Ok(news)
     }
 }
 

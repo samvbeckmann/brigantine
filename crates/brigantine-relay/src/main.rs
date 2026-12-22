@@ -9,6 +9,8 @@
 
 mod api;
 mod config;
+mod discord;
+mod logic;
 mod recorder;
 mod source;
 mod store;
@@ -58,7 +60,12 @@ async fn follow(path: &Path) -> Result<(), String> {
     let (added, events) = watch::channel(0);
     store.added = Some(added);
     let (status, status_rx) = watch::channel(Status::Connecting);
-    let api = api::Api::new(open(&config)?, events, status_rx);
+    let notices = discord::start(config.discord.clone(), &config.server.public_url)?;
+    let (chat_tx, chat) = tokio::sync::mpsc::unbounded_channel();
+    let mut logic_store = open(&config)?;
+    logic_store.added = store.added.clone();
+    let logic = logic::start(&config.logic, logic_store, notices.clone(), config.logic.chat.then_some(chat_tx));
+    let api = api::Api::new(open(&config)?, events, status_rx, logic.clone());
     let listener = tokio::net::TcpListener::bind(&config.server.listen)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", config.server.listen))?;
@@ -70,12 +77,14 @@ async fn follow(path: &Path) -> Result<(), String> {
         let _ = stop_tx.send(true);
     });
     let cache = Arc::new(DataPackageCache::new(config.data_dir.join("datapackages")));
-    let worker = Worker { status, store, source, password: config.room.password, cache, stop };
+    let worker = Worker { status, store, source, password: config.room.password, cache, stop, logic: logic.clone(), notices, chat };
     // Stopping the worker ends the process, and with it the API.
-    tokio::select! {
+    let result = tokio::select! {
         r = worker.run() => r,
         r = axum::serve(listener, api.router()) => r.map_err(|e| format!("API: {e}")),
-    }
+    };
+    logic.shut_down().await;
+    result
 }
 
 /// Ctrl+C, or the terminate signal containers are stopped with.

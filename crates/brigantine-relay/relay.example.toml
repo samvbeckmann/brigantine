@@ -18,3 +18,23 @@ address = "https://archipelago.gg/room/XXXXXXXX"
 # slot = "Mal"
 # The room's password, if it has one.
 # password = ""
+
+# Which checks are in logic, worked out by Universal Tracker in an
+# Archipelago install on this machine. It uses about 250 MB of memory.
+[logic]
+enabled = true
+# Where Archipelago is; blank looks in the usual places.
+archipelago_dir = ""
+# Also say "17 new checks in logic!" in the room's chat, as the player.
+chat = false
+
+# Posts new checks in logic and reached goals to a Discord channel.
+# [discord]
+# From the channel's settings: Integrations > Webhooks. Keep it secret:
+# anyone who has it can post to the channel.
+# webhook = "https://discord.com/api/webhooks/..."
+#
+# Who to tag for each slot, by Discord user ID: turn on Developer Mode in
+# Discord's settings, then right-click the person and choose Copy User ID.
+# [discord.players]
+# Mal = "123456789012345678"

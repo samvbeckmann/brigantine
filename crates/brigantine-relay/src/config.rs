@@ -1,10 +1,11 @@
 //! The relay's config file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default = "default_data_dir")]
@@ -12,6 +13,35 @@ pub struct Config {
     #[serde(default)]
     pub server: ServerConfig,
     pub room: RoomConfig,
+    #[serde(default)]
+    pub logic: LogicConfig,
+    #[serde(default)]
+    pub discord: Option<DiscordConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LogicConfig {
+    pub enabled: bool,
+    pub archipelago_dir: String,
+    /// Also announce in the room's chat.
+    pub chat: bool,
+}
+
+impl Default for LogicConfig {
+    fn default() -> Self {
+        Self { enabled: true, archipelago_dir: String::new(), chat: false }
+    }
+}
+
+/// Not `Debug`: the webhook's address is a secret.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscordConfig {
+    pub webhook: String,
+    /// Slot name to Discord user ID.
+    #[serde(default)]
+    pub players: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

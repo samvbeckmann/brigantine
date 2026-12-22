@@ -19,11 +19,48 @@ export interface RelayPlayer {
   deaths: number;
   last_check: number | null;
   goal: boolean;
+  /** How much is in logic; `missing` when the relay can't tell. Absent
+   *  until something has worked it out. */
+  logic?: RelayLogic | null;
+}
+
+export interface RelayLogic {
+  /** The relay's own Universal Tracker, or the app of someone playing. */
+  source: "relay" | "app";
+  missing?: "yaml" | "failed";
+  in_logic?: number;
+  breaks?: number;
+  out?: number;
+  goal?: "in" | "break" | null;
+}
+
+/** One slot's logic as this app works it out, for relays that can't. */
+export interface LogicReport {
+  team: number;
+  slot: number;
+  in_logic: number;
+  breaks: number;
+  out: number;
+  goal: "in" | "break" | null;
+  /** How many checks a pickup just put in logic; 0 for a plain update. */
+  new: number;
+  /** Items the slot has, which tells pickups apart. */
+  items: number;
 }
 
 export interface RelayStatus {
   state: "connecting" | "following" | "sleeping" | "reconnecting" | "archived";
   error?: string;
+}
+
+/** "Mal has 3 new checks in logic", from the relay. */
+interface Announcement {
+  id: number;
+  time: number;
+  team: number;
+  slot: number;
+  kind: "announce";
+  data: { new: number };
 }
 
 interface RelayLine {
@@ -42,10 +79,10 @@ export type HistoryEvent = { id: number; time: number; team?: number; slot?: num
   | { kind: "gap"; data: { start: number; end: number } }
 );
 
-type RelayEvent = RelayLine | HistoryEvent;
+type RelayEvent = RelayLine | Announcement | HistoryEvent;
 
 type FromRelay =
-  | { type: "hello"; room: { id: number; seed: string }; status: RelayStatus; players: RelayPlayer[]; now: number }
+  | { type: "hello"; room: { id: number; seed: string }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean }
   | { type: "events"; events: RelayEvent[]; more: boolean }
   | { type: "players"; players: RelayPlayer[] }
   | { type: "status"; status: RelayStatus }
@@ -73,6 +110,16 @@ export function parseLink(link: string): { socket: string; token: string } | nul
   return { socket: `${scheme.toLowerCase() === "https" ? "wss" : "ws"}://${host}${path}/v1/rooms/${room}/live`, token };
 }
 
+/** The feed's line for a pickup that put `added` checks in logic. */
+export function announcement(player: string, added: number, me: boolean): Part[] {
+  return [
+    { type: "player", text: player, me },
+    { type: "text", text: " has " },
+    { type: "color", text: `${added} new ${added === 1 ? "check" : "checks"}`, color: "bold" },
+    { type: "text", text: " in logic!" },
+  ];
+}
+
 const lineKey = (kind: string, parts: Part[]) => `${kind}\n${partsText(parts)}`;
 
 class RelayStore {
@@ -89,6 +136,15 @@ class RelayStore {
     this.state === "connecting" || (this.state === "live" && (this.status?.state === "following" || this.status?.state === "connecting")),
   );
 
+  /** This relay can announce new checks in logic (older ones can't). */
+  #canAnnounce = $state(false);
+
+  /** The relay announces new checks in logic, so the app must not. */
+  announces = $derived(this.state === "live" && this.status?.state === "following" && this.#canAnnounce);
+
+  /** The latest logic this app worked out, per "team:slot". */
+  #reports = new Map<string, LogicReport>();
+
   /** Lines only the relay has, oldest first. */
   #lines: RelayLine[] = $state.raw([]);
 
@@ -99,11 +155,12 @@ class RelayStore {
   feed: FeedEntry[] = $derived.by(() => {
     if (!this.#lines.length) return ap.log;
     const mine = new Set(ap.room?.players.filter((p) => p.me).map((p) => p.name));
+    const start = ap.log[0]?.time ?? Infinity;
     const past = this.#lines.map((e): FeedEntry => {
       const parts = e.data.parts.map((p) => (p.type === "player" ? { ...p, me: mine.has(p.text) } : p));
-      const personal = (e.data.kind === "item" || e.data.kind === "hint" || e.data.kind === "death_link") && parts.some((p) => p.type === "player" && p.me);
+      const personal = (e.data.kind === "item" || e.data.kind === "logic" || e.data.kind === "hint" || e.data.kind === "death_link") && parts.some((p) => p.type === "player" && p.me);
       // Far below the app's own ids, which are small in either direction.
-      return { id: -1e9 - e.id, time: e.time, kind: e.data.kind, parts, personal, slot: 0, past: true };
+      return { id: -1e9 - e.id, time: e.time, kind: e.data.kind, parts, personal, slot: 0, past: e.data.kind !== "logic" || e.time < start };
     });
     const out: FeedEntry[] = [];
     let i = 0;
@@ -133,6 +190,7 @@ class RelayStore {
   follow(seed: string | null) {
     if (seed === this.#seed) return;
     this.#seed = seed;
+    this.#reports.clear();
     this.link = seed ? (localStorage.getItem(storageKey(seed)) ?? "") : "";
     this.#restart();
   }
@@ -146,6 +204,17 @@ class RelayStore {
     this.#restart();
   }
 
+  /** Tells the relay a slot's logic, which it uses when it can't work out
+   *  that slot itself. Kept to repeat (without the news) after a reconnect. */
+  report(r: LogicReport) {
+    const key = `${r.team}:${r.slot}`;
+    const plain = { ...r, new: 0 };
+    const last = this.#reports.get(key);
+    this.#reports.set(key, plain);
+    if (!r.new && last && JSON.stringify(last) === JSON.stringify(plain)) return;
+    if (this.state === "live") this.#socket?.send(JSON.stringify(r));
+  }
+
   #restart() {
     this.#close();
     clearTimeout(this.#settling);
@@ -157,6 +226,7 @@ class RelayStore {
     this.#lines = [];
     this.history = [];
     this.players = [];
+    this.#canAnnounce = false;
     this.status = null;
     this.error = null;
     this.state = "off";
@@ -185,7 +255,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "check", "deathlink", "goal", "gap"] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap"] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();
@@ -228,6 +298,8 @@ class RelayStore {
         this.players = m.players;
         this.error = null;
         this.state = "live";
+        this.#canAnnounce = m.announces ?? false;
+        if (m.announces) for (const r of this.#reports.values()) this.#socket?.send(JSON.stringify(r));
         break;
       case "players":
         this.players = m.players;
@@ -247,13 +319,19 @@ class RelayStore {
 
   #take(events: RelayEvent[]) {
     const news: HistoryEvent[] = [];
+    const said: RelayLine[] = [];
     for (const e of events) {
       const time = e.time + this.#skew;
       if (e.kind === "message") this.#fresh.push({ ...e, time });
-      else if (e.kind === "gap") news.push({ ...e, time, data: { start: e.data.start + this.#skew, end: e.data.end + this.#skew } });
+      else if (e.kind === "announce") {
+        const p = this.players.find((p) => p.team === e.team && p.slot === e.slot);
+        if (p) said.push({ id: e.id, time, kind: "message", data: { kind: "logic", parts: announcement(p.name, e.data.new, false) } });
+      } else if (e.kind === "gap") news.push({ ...e, time, data: { start: e.data.start + this.#skew, end: e.data.end + this.#skew } });
       else news.push({ ...e, time });
     }
     if (news.length) this.history = this.history.concat(news);
+    // Shown at once: while the relay announces, the app does not.
+    this.#add(said);
     this.#settle();
   }
 
@@ -269,6 +347,11 @@ class RelayStore {
         this.#settle();
       }, FRESH_MS);
     }
+    this.#add(old);
+  }
+
+  /** Puts lines in the feed, except those the app has itself. */
+  #add(old: RelayLine[]) {
     if (!old.length) return;
     const own = new Map<string, LogEntry[]>();
     for (const e of ap.log) {

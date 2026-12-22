@@ -12,15 +12,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use brigantine_ap::connection::{self, ConnHandle, ConnStatus, OTHER_ROOM, REFUSED};
-use brigantine_ap::protocol::DEATH_LINK;
-use brigantine_ap::{ConnEvent, ConnectParams, DataPackageCache, Session, SlotId};
+use brigantine_ap::protocol::{ClientMessage, DEATH_LINK};
+use brigantine_ap::{ConnEvent, ConnectParams, DataPackageCache, Session, SlotId, TrackerEvent, UiEvent};
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
+use crate::discord::{Notice, Notices};
+use crate::logic::Logic;
 use crate::recorder::{Recorder, TAG, death_of, is_own_noise};
 use crate::source::{LookupError, Source, Target};
-use crate::store::Store;
+use crate::store::{Player, Store};
 
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const MAX_RETRY: Duration = Duration::from_secs(60);
@@ -53,6 +55,10 @@ pub struct Worker {
     pub password: String,
     pub cache: Arc<DataPackageCache>,
     pub stop: watch::Receiver<bool>,
+    pub logic: Logic,
+    pub notices: Notices,
+    /// Lines to say in the room's chat, as the player.
+    pub chat: mpsc::UnboundedReceiver<(Player, String)>,
 }
 
 /// How a visit to the room ended.
@@ -158,6 +164,15 @@ impl Worker {
                     }
                     continue;
                 }
+                Some((player, text)) = self.chat.recv() => {
+                    let id = connected.iter().find(|id| {
+                        session.slot_view(**id).and_then(|s| s.team.zip(s.slot)) == Some(player)
+                    });
+                    if let Some(c) = id.and_then(|id| conns.get(id)) {
+                        c.send(ClientMessage::Say { text });
+                    }
+                    continue;
+                }
                 _ = heartbeat.tick(), if up.is_some() => {
                     if let Some((room, _)) = &up {
                         self.store.seen(*room, now_ms())?;
@@ -197,6 +212,8 @@ impl Worker {
                 _ => {}
             }
             let login_event = matches!(event, ConnEvent::Connected(_));
+            // After the login itself: only then can the slot be read.
+            let ready = matches!(event, ConnEvent::Status(ConnStatus::Connected));
             let death = death_of(&event);
             let applied = session.apply(id, event);
             for (slot, msg) in applied.outgoing {
@@ -221,7 +238,8 @@ impl Worker {
                     }
                     waiting.extend(others.into_iter().map(|(_, _, name)| name));
                     self.status.send_replace(Status::Following);
-                    up = Some((room.id, Recorder::new(&self.store, room.id)?));
+                    self.logic.set_room(room.id);
+                    up = Some((room.id, Recorder::new(&self.store, room.id, room.last_seen.is_some())?));
                 }
                 if let (Some((room, _)), Some(s)) = (&up, session.slot_view(id))
                     && let Some(player) = s.team.zip(s.slot)
@@ -232,7 +250,21 @@ impl Worker {
             }
             if let Some((room, recorder)) = &mut up {
                 let late = since.get(&id).is_some_and(|t| t.elapsed() < SETTLE);
-                recorder.record(&self.store, &session, id, death.as_ref(), &applied.ui, &applied.tracker, late, now)?;
+                let news = recorder.record(&self.store, &session, id, death.as_ref(), &applied.ui, &applied.tracker, late, now)?;
+                let changed = ready || applied.ui.iter().any(|e| matches!(e, UiEvent::Hints { .. })) || applied.tracker.iter().any(|e| {
+                    matches!(e, TrackerEvent::Connected { .. } | TrackerEvent::Items { .. } | TrackerEvent::Locations { .. })
+                });
+                if changed && let Some(input) = session.ut_input(id) {
+                    self.logic.update(input, news.picked_up);
+                }
+                for p in &news.goals {
+                    if let Some((name, game)) = self.store.slot(*room, *p)? {
+                        self.notices.send(Notice::Goal { name, game });
+                    }
+                }
+                if !news.goals.is_empty() && self.store.all_done(*room)? {
+                    self.notices.send(Notice::Finished);
+                }
                 if connected.is_empty() {
                     self.store.seen(*room, now)?;
                     return Ok(End::Lost);

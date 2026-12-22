@@ -1,0 +1,426 @@
+//! Which checks are in logic, and saying so when a pickup adds some.
+//!
+//! Universal Tracker works it out for every slot it can. For the others
+//! (no apworld or YAML here, or logic turned off on a small machine), the
+//! apps of the people playing send what they worked out themselves.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use brigantine_ap::{SlotId, UtInput};
+use brigantine_ut::{Host, RunState, SlotLogic, UtManager, UtSnapshot};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::config::LogicConfig;
+use crate::discord::{Notice, Notices};
+use crate::store::{Player, Store};
+use crate::worker::now_ms;
+
+/// After the bridge fails, how long until it is started again.
+const RESTART: [Duration; 3] = [Duration::from_secs(60), Duration::from_secs(300), Duration::from_secs(1800)];
+
+/// A slot's logic from an app, over its live socket.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AppLogic {
+    pub team: i64,
+    pub slot: i64,
+    pub in_logic: u32,
+    pub breaks: u32,
+    pub out: u32,
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// How many checks a pickup just put in logic; 0 for a plain update.
+    #[serde(default)]
+    pub new: u32,
+    /// How many items the slot had then, which tells pickups apart when
+    /// several apps report the same one.
+    #[serde(default)]
+    pub items: u32,
+}
+
+enum Msg {
+    Room(i64),
+    /// Universal Tracker's answer, and whether it followed a pickup.
+    Tracker { player: Player, picked_up: bool, logic: Box<SlotLogic> },
+    App { room: i64, report: AppLogic },
+    Failed,
+}
+
+/// Universal Tracker's name for a player. Unlike the session's ids it stays
+/// the same when the relay reconnects, so nothing is generated again.
+fn ut_id((team, slot): Player) -> SlotId {
+    (team * 100_000 + slot) as SlotId
+}
+
+#[derive(Default)]
+struct Inputs {
+    room: Option<i64>,
+    /// The latest input per slot, and whether a pickup changed it since
+    /// Universal Tracker last read it.
+    slots: HashMap<SlotId, (UtInput, bool)>,
+    /// Slots being worked on: whether a pickup led to it.
+    working: HashMap<SlotId, bool>,
+}
+
+struct RelayHost {
+    dir: String,
+    inputs: Mutex<Inputs>,
+    ut: UtManager,
+    tx: mpsc::UnboundedSender<Msg>,
+}
+
+/// The engine calls back into the host that owns it.
+struct HostRef(Arc<RelayHost>);
+
+impl Host for HostRef {
+    fn archipelago_dir(&self) -> String {
+        self.0.dir.clone()
+    }
+
+    fn ut_input(&self, slot: SlotId) -> Option<UtInput> {
+        let mut i = self.0.inputs.lock().unwrap();
+        let (input, picked_up) = i.slots.get_mut(&slot)?;
+        let (input, picked_up) = (input.clone(), std::mem::take(picked_up));
+        i.working.insert(slot, picked_up);
+        Some(input)
+    }
+
+    fn connected_slots(&self) -> Vec<SlotId> {
+        self.0.inputs.lock().unwrap().slots.keys().copied().collect()
+    }
+
+    /// Positions are for the apps' maps.
+    fn watch_key(&self, _: SlotId, _: &str) {}
+
+    fn changed(&self, snapshot: &UtSnapshot) {
+        if snapshot.status.state == RunState::Failed {
+            let _ = self.0.tx.send(Msg::Failed);
+        }
+    }
+
+    fn logic(&self, slot: SlotId, _: Option<(Vec<i64>, Vec<i64>)>) {
+        let player = {
+            let mut i = self.0.inputs.lock().unwrap();
+            let picked_up = i.working.remove(&slot).unwrap_or(false);
+            i.slots.get(&slot).map(|(input, _)| ((input.team, input.slot), picked_up))
+        };
+        if let (Some((player, picked_up)), Some(logic)) = (player, self.0.ut.slot_logic(slot)) {
+            let _ = self.0.tx.send(Msg::Tracker { player, picked_up, logic: Box::new(logic) });
+        }
+    }
+}
+
+/// The worker's and the API's way in.
+#[derive(Clone)]
+pub struct Logic {
+    /// None when Universal Tracker is turned off.
+    host: Option<Arc<RelayHost>>,
+    tx: mpsc::UnboundedSender<Msg>,
+}
+
+impl Logic {
+    pub fn set_room(&self, room: i64) {
+        if let Some(h) = &self.host {
+            let mut i = h.inputs.lock().unwrap();
+            if i.room != Some(room) {
+                *i = Inputs { room: Some(room), ..Default::default() };
+            }
+        }
+        let _ = self.tx.send(Msg::Room(room));
+    }
+
+    /// A slot's items or checks changed.
+    pub fn update(&self, input: UtInput, picked_up: bool) {
+        let Some(h) = &self.host else { return };
+        let id = ut_id((input.team, input.slot));
+        {
+            let mut i = h.inputs.lock().unwrap();
+            let picked_up = picked_up || i.slots.get(&id).is_some_and(|(_, p)| *p);
+            i.slots.insert(id, (input, picked_up));
+        }
+        h.ut.slot_changed(id);
+    }
+
+    pub fn app_report(&self, room: i64, report: AppLogic) {
+        let _ = self.tx.send(Msg::App { room, report });
+    }
+
+    /// Stops the bridge process.
+    pub async fn shut_down(&self) {
+        if let Some(h) = &self.host {
+            h.ut.stop();
+            for _ in 0..20 {
+                if matches!(h.ut.snapshot().status.state, RunState::Stopped | RunState::Failed) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: Option<mpsc::UnboundedSender<(Player, String)>>) -> Logic {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let host = config.enabled.then(|| {
+        let host = Arc::new(RelayHost {
+            dir: config.archipelago_dir.clone(),
+            inputs: Default::default(),
+            ut: UtManager::new(),
+            tx: tx.clone(),
+        });
+        prepare(&host.dir);
+        host.ut.start_worker(Arc::new(HostRef(host.clone())));
+        host
+    });
+    let logic = Logic { host: host.clone(), tx };
+    let mut book = Book::new(store, notices, chat);
+    tokio::spawn(async move {
+        let mut failures = 0;
+        while let Some(msg) = rx.recv().await {
+            match msg {
+                Msg::Room(room) => book.set_room(room),
+                Msg::Tracker { player, picked_up, logic } => {
+                    failures = 0;
+                    book.tracker(player, picked_up, &logic);
+                }
+                Msg::App { room, report } => book.app(room, &report),
+                Msg::Failed => {
+                    // Until it is back, the apps' results count.
+                    book.seen.clear();
+                    let Some(h) = host.clone() else { continue };
+                    let wait = RESTART[failures.min(RESTART.len() - 1)];
+                    failures += 1;
+                    log::warn!("logic stopped; starting it again in {} min", wait.as_secs() / 60);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(wait).await;
+                        h.ut.start();
+                    });
+                }
+            }
+        }
+    });
+    logic
+}
+
+/// Puts this version's bridge in the Archipelago install, and says so when
+/// something it needs is missing.
+fn prepare(dir: &str) {
+    use brigantine_ut::{BridgeInstall, install};
+    const APPS_ONLY: &str = "so logic comes only from players' apps";
+    let Some(launch) = install::find_ap(dir, &install::default_python()) else {
+        return log::warn!("no Archipelago install found, {APPS_ONLY}");
+    };
+    if !install::ut_installed(&launch.dir) {
+        return log::warn!("Universal Tracker is not in {}, {APPS_ONLY}", launch.dir.display());
+    }
+    if install::bridge_install(&launch.dir) != BridgeInstall::Current {
+        match install::install_bridge(&launch.dir) {
+            Ok(path) => log::info!("installed the bridge: {}", path.display()),
+            Err(e) => log::warn!("could not install the bridge, {APPS_ONLY}: {e}"),
+        }
+    }
+}
+
+/// Records results and decides what is news.
+struct Book {
+    store: Store,
+    notices: Notices,
+    chat: Option<mpsc::UnboundedSender<(Player, String)>>,
+    room: Option<i64>,
+    /// Checks in logic, as last seen, for the slots Universal Tracker is
+    /// working out here.
+    seen: HashMap<Player, HashSet<i64>>,
+    /// The last logic event per player.
+    last: HashMap<Player, Value>,
+    /// The item count of the last pickup an app announced.
+    announced: HashMap<Player, u32>,
+}
+
+impl Book {
+    fn new(store: Store, notices: Notices, chat: Option<mpsc::UnboundedSender<(Player, String)>>) -> Self {
+        Self { store, notices, chat, room: None, seen: HashMap::new(), last: HashMap::new(), announced: HashMap::new() }
+    }
+
+    fn set_room(&mut self, room: i64) {
+        if self.room == Some(room) {
+            return;
+        }
+        self.room = Some(room);
+        self.seen.clear();
+        self.last.clear();
+        self.announced.clear();
+        match self.store.stats(room) {
+            Ok(players) => {
+                self.last.extend(players.into_iter().filter_map(|p| Some(((p.team, p.slot), p.logic?))));
+            }
+            Err(e) => log::error!("logic: {e}"),
+        }
+    }
+
+    fn tracker(&mut self, player: Player, picked_up: bool, logic: &SlotLogic) {
+        if !logic.ok {
+            self.seen.remove(&player);
+            // An app's numbers beat none.
+            if self.last.get(&player).is_some_and(|l| l["source"] == "app") {
+                return;
+            }
+            let data = json!({"source": "relay", "missing": if logic.needs_yaml { "yaml" } else { "failed" }});
+            if self.last.get(&player) != Some(&data) {
+                // The reason can name folders here, so only the log has it.
+                log::warn!("no logic for slot {}: {}", player.1, logic.error.as_deref().unwrap_or("unknown error"));
+            }
+            return self.counts(player, data);
+        }
+        let in_logic: HashSet<i64> = logic.locations.iter().filter(|l| !l.glitched).map(|l| l.id).collect();
+        let data = json!({
+            "source": "relay",
+            "in_logic": in_logic.len(),
+            "breaks": logic.locations.len() - in_logic.len(),
+            "out": logic.out_of_logic.len(),
+            "goal": logic.goal,
+        });
+        self.counts(player, data);
+        let before = self.seen.insert(player, in_logic);
+        // Without a pickup (connecting, a new YAML, the bridge restarting)
+        // this is only what there is to compare with next time.
+        if let (true, Some(before)) = (picked_up, before) {
+            let new = self.seen[&player].difference(&before).count();
+            if new > 0 {
+                self.announce(player, new);
+            }
+        }
+    }
+
+    fn app(&mut self, room: i64, r: &AppLogic) {
+        let player = (r.team, r.slot);
+        // What was worked out before a restart or a failure does not count.
+        let ours = self.seen.contains_key(&player);
+        if self.room != Some(room) || ours || !matches!(self.store.slot(room, player), Ok(Some(_))) {
+            return;
+        }
+        let goal = r.goal.as_deref().filter(|g| matches!(*g, "in" | "break"));
+        self.counts(player, json!({"source": "app", "in_logic": r.in_logic, "breaks": r.breaks, "out": r.out, "goal": goal}));
+        if r.new > 0 && self.announced.get(&player).is_none_or(|items| r.items > *items) {
+            self.announced.insert(player, r.items);
+            self.announce(player, r.new as usize);
+        }
+    }
+
+    fn counts(&mut self, player: Player, data: Value) {
+        if self.last.get(&player) == Some(&data) {
+            return;
+        }
+        self.event("logic", player, &data);
+        self.last.insert(player, data);
+    }
+
+    fn announce(&mut self, player: Player, new: usize) {
+        let Some(room) = self.room else { return };
+        // Whoever is done has no use for being told.
+        let done = self.store.known(room).is_ok_and(|k| k.get(&player).is_some_and(|k| k.goal));
+        let Ok(Some((name, _))) = self.store.slot(room, player) else { return };
+        if done {
+            return;
+        }
+        self.event("announce", player, &json!({"new": new}));
+        if let Some(chat) = &self.chat {
+            let _ = chat.send((player, format!("{new} new {} in logic!", if new == 1 { "check" } else { "checks" })));
+        }
+        self.notices.send(Notice::Logic { name, new });
+    }
+
+    fn event(&self, kind: &str, player: Player, data: &Value) {
+        let Some(room) = self.room else { return };
+        if let Err(e) = self.store.add_event(room, now_ms(), kind, Some(player), data) {
+            log::error!("logic: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::EventQuery;
+    use brigantine_ut::UtLocation;
+
+    const ANA: Player = (0, 1);
+
+    fn book() -> Book {
+        let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let room = store.open_room("x:1", "A", 0).unwrap().id;
+        store.put_slot(room, ANA, "Ana", "Clique", Some(9)).unwrap();
+        let mut b = Book::new(store, Notices::off(), None);
+        b.set_room(room);
+        b
+    }
+
+    fn logic(ids: &[i64], glitched: &[i64]) -> SlotLogic {
+        let loc = |id: &i64, glitched| UtLocation { id: *id, name: String::new(), region: String::new(), glitched, hinted: false, excluded: false };
+        SlotLogic {
+            ok: true,
+            locations: ids.iter().map(|i| loc(i, false)).chain(glitched.iter().map(|i| loc(i, true))).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn events(b: &Book, kind: &str) -> Vec<Value> {
+        let q = EventQuery { kinds: vec![kind.into()], limit: 99, ..Default::default() };
+        b.store.events(b.room.unwrap(), &q).unwrap().into_iter().map(|e| e.data).collect()
+    }
+
+    #[test]
+    fn announces_only_what_a_pickup_added() {
+        let mut b = book();
+        // The first result is only a baseline, even right after a pickup.
+        b.tracker(ANA, true, &logic(&[1, 2], &[]));
+        // Something else changed it.
+        b.tracker(ANA, false, &logic(&[1, 2, 3], &[]));
+        assert!(events(&b, "announce").is_empty());
+        // 2 was checked, 4 and 5 are new, 6 only with a sequence break.
+        b.tracker(ANA, true, &logic(&[1, 3, 4, 5], &[6]));
+        b.tracker(ANA, true, &logic(&[1, 3, 4, 5], &[6]));
+        assert_eq!(events(&b, "announce"), [json!({"new": 2})]);
+        // From sequence break to in logic counts.
+        b.tracker(ANA, true, &logic(&[1, 3, 4, 5, 6], &[]));
+        assert_eq!(events(&b, "announce").len(), 2);
+        // Counts are recorded only when they change.
+        assert_eq!(events(&b, "logic").len(), 4);
+        // Not once they are done.
+        b.event("goal", ANA, &json!({}));
+        b.tracker(ANA, true, &logic(&[1, 9], &[]));
+        assert_eq!(events(&b, "announce").len(), 2);
+    }
+
+    #[test]
+    fn apps_fill_in_where_the_relay_cannot() {
+        let mut b = book();
+        let room = b.room.unwrap();
+        let report = |new, items| AppLogic { team: 0, slot: 1, in_logic: 4, breaks: 0, out: 5, goal: None, new, items };
+        b.tracker(ANA, false, &SlotLogic { needs_yaml: true, ..Default::default() });
+        b.app(room, &report(0, 1));
+        b.app(room, &report(3, 2));
+        // The same pickup from another app, then the next one.
+        b.app(room, &report(3, 2));
+        b.app(room, &report(1, 3));
+        assert_eq!(events(&b, "announce"), [json!({"new": 3}), json!({"new": 1})]);
+        assert_eq!(b.last[&ANA]["source"], "app");
+        // A failure here does not hide the app's numbers; success replaces them.
+        b.tracker(ANA, false, &SlotLogic { needs_yaml: true, ..Default::default() });
+        assert_eq!(b.last[&ANA]["source"], "app");
+        b.tracker(ANA, false, &logic(&[1], &[]));
+        b.app(room, &report(5, 9));
+        assert_eq!(b.last[&ANA]["in_logic"], 1);
+        assert_eq!(events(&b, "announce").len(), 2);
+        // With no logic of its own any more, the relay listens again.
+        b.seen.clear();
+        b.app(room, &report(0, 9));
+        assert_eq!(b.last[&ANA]["source"], "app");
+        // Unknown slots and other rooms are ignored.
+        b.app(room, &AppLogic { slot: 7, ..report(1, 1) });
+        b.app(room + 1, &report(1, 99));
+        assert_eq!(events(&b, "announce").len(), 2);
+    }
+}

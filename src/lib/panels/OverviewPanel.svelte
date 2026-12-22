@@ -8,6 +8,8 @@
   import { onDestroy, onMount } from "svelte";
   import Skull from "@lucide/svelte/icons/skull";
   import { relay } from "../relay/store.svelte";
+  import StateIcon from "../ui/StateIcon.svelte";
+  import { ut } from "../ut/store.svelte";
   import { ap } from "../ap/store.svelte";
   import { observe, onProgress, type SlotProgress } from "../overview/client";
   import { webTracker } from "../overview/store.svelte";
@@ -62,6 +64,8 @@
     activity: number | null;
     /** Deathlinks sent, which only a relay counts. */
     deaths: number;
+    /** Checks in logic now: this app's own answer, else the relay's. */
+    inLogic: number | null;
     /** Why live counts are missing for this player. */
     note: string | null;
   };
@@ -79,6 +83,7 @@
       // Our own slots know their progress exactly, without the web host;
       // then the relay; then a live tracker login; then the web host.
       const own = ap.connected.find((s) => s.team === p.team && s.slot === p.slot);
+      const mine = own && ut.slots[own.id];
       const o = observed[key];
       const liveOk = !!o && o.total > 0;
       return {
@@ -91,6 +96,7 @@
         total: own ? own.total : relayOk ? r.total : liveOk ? o.total : (w?.total ?? null),
         activity: r?.last_check ?? (w?.last_activity ? new Date(w.last_activity).getTime() : null),
         deaths: r?.deaths ?? 0,
+        inLogic: r?.goal ? null : mine?.ok ? mine.locations.filter((l) => !l.glitched).length : relayOk ? (r.logic?.in_logic ?? null) : null,
         note: !own && !relayOk && o?.error ? o.error : null,
       };
     });
@@ -184,6 +190,9 @@
                 {#if r.deaths}
                   <span class="deaths num" title="{r.deaths} deathlink{r.deaths === 1 ? '' : 's'} sent"><Skull size={12} aria-label="Deathlinks sent" /> {r.deaths}</span>
                 {/if}
+                {#if r.inLogic !== null && r.status !== 30}
+                  <span class="logic num" title="{r.inLogic} check{r.inLogic === 1 ? '' : 's'} in logic now"><StateIcon kind="in" size={12} /> {r.inLogic}<span class="sr"> in logic</span></span>
+                {/if}
                 <span class="dim num">{r.done} / {r.total}</span>
                 <span class="pct num">{r.status === 30 ? "Goal" : `${p}%`}</span>
               </span>
@@ -211,7 +220,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    padding: var(--space-1) var(--space-2) var(--space-2);
+    /* The scrollbar's room is always kept, as the right padding, so the
+       numbers line up with All Checks whether or not the list scrolls. */
+    scrollbar-gutter: stable;
+    padding: var(--space-1) 0 var(--space-2) var(--space-2);
   }
   /* --c is the row's color: set from its progress (progressColor), blue once
      a player has reached their goal, the accent until there is a count. */
@@ -230,7 +242,7 @@
   /* All checks: a heading over the player bars, on its own thin track. */
   .overall {
     flex: none;
-    margin: var(--space-2) var(--space-2) var(--space-1);
+    margin: var(--space-2) 10px var(--space-1) var(--space-2);
     padding-block: var(--space-2);
   }
   .fill {
@@ -270,6 +282,18 @@
   .deaths {
     color: #e2847a;
   }
+  .logic {
+    color: var(--pin-normal);
+  }
+  /* For screen readers: the icon carries this for everyone else. */
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .logic :global(svg),
   .deaths :global(svg) {
     vertical-align: -0.1em;
   }

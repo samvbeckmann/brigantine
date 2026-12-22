@@ -450,6 +450,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "brigantine-ap",
+ "brigantine-ut",
  "env_logger",
  "getrandom 0.3.4",
  "httpdate",

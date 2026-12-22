@@ -4,6 +4,7 @@ import { utClient } from "./client";
 import { ap } from "../ap/store.svelte";
 import { apClient } from "../ap/client";
 import { prefs } from "../prefs.svelte";
+import { announcement, relay } from "../relay/store.svelte";
 import type { SlotLogic, UtSnapshot, UtStatus } from "./types";
 
 /** How soon after a pickup a logic change still counts as its doing. */
@@ -36,7 +37,8 @@ class UtStore {
 
   /** After a pickup, says in the feed how many checks it put in logic.
    *  Changes with no pickup just before (connecting, a new YAML, the
-   *  bridge restarting) only update what was seen. */
+   *  bridge restarting) only update what was seen. A relay that announces
+   *  is told instead, and says it to everyone. */
   private announce(slots: Record<string, SlotLogic>) {
     const now = Date.now();
     for (const [key, logic] of Object.entries(slots)) {
@@ -44,19 +46,27 @@ class UtStore {
       const ids = new Set(logic.locations.filter((l) => !l.glitched).map((l) => l.id));
       const before = this.inLogic.get(key);
       this.inLogic.set(key, ids);
-      if (!before) continue;
       const slot = Number(key);
-      if (now - (ap.lastPickup[slot] ?? 0) > PICKUP_WINDOW_MS) continue;
       let added = 0;
-      for (const id of ids) if (!before.has(id)) added++;
-      if (!added) continue;
+      if (before && now - (ap.lastPickup[slot] ?? 0) <= PICKUP_WINDOW_MS) {
+        for (const id of ids) if (!before.has(id)) added++;
+      }
+      const s = ap.connected.find((s) => s.id === slot);
+      if (s && s.team !== null && s.slot !== null) {
+        relay.report({
+          team: s.team,
+          slot: s.slot,
+          in_logic: ids.size,
+          breaks: logic.locations.length - ids.size,
+          out: logic.out_of_logic.length,
+          goal: logic.goal,
+          new: added,
+          items: ap.received[slot]?.length ?? 0,
+        });
+      }
+      if (!added || relay.announces) continue;
       const what = `${added} new ${added === 1 ? "check" : "checks"}`;
-      ap.addLocal("logic", slot, [
-        { type: "player", text: ap.slotName(slot), me: true },
-        { type: "text", text: " has " },
-        { type: "color", text: what, color: "bold" },
-        { type: "text", text: " in logic!" },
-      ]);
+      ap.addLocal("logic", slot, announcement(ap.slotName(slot), added, true));
       if (prefs.announceLogic) this.say(slot, what);
     }
     for (const key of this.inLogic.keys()) if (!(key in slots)) this.inLogic.delete(key);
