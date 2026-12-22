@@ -229,6 +229,8 @@
         list: list.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)),
         inLogic: list.filter((l) => standKind(l) === "in").length,
         reachable: list.filter((l) => standKind(l) === "in" || standKind(l) === "break").length,
+        // Hinted checks still to do, whatever their standing.
+        hinted: list.filter((l) => l.hinted && !l.done && !l.skipped).length,
         tally: (["in", "break", "out", "skipped", "done"] as const)
           .map((k) => ({ k, n: list.filter((l) => standKind(l) === k).length }))
           .filter((t) => t.n > 0),
@@ -424,6 +426,7 @@
           <span class="caret"><ChevronDown size={14} /></span>
           <span class="name">{g.region}</span>
           <span class="tally">
+            {#if g.hinted}<span class="t-hinted" title="{g.hinted} hinted"><HintIcon size={13} aria-hidden="true" /><span class="num">{g.hinted}</span></span>{/if}
             {#each g.tally as t (t.k)}
               <span class="t-{t.k}" title="{t.n} {KIND_LABEL[t.k]}">{@render kindIcon(t.k)}<span class="num">{t.n}</span></span>
             {/each}
@@ -664,14 +667,19 @@
   li {
     position: relative;
   }
+  /* As tall as the row it sits on (one line plus the row's padding), with
+     its icon in the middle. */
   .skip-btn {
     position: absolute;
-    top: 1px;
+    top: 0;
     right: var(--space-2);
     z-index: 1;
+    box-sizing: border-box;
+    height: calc(1lh + 2 * var(--space-1));
     display: flex;
     align-items: center;
-    padding: 3px;
+    justify-content: center;
+    padding: 0 4px;
     color: var(--text-dim);
     background: var(--bg-hover);
     border-color: transparent;
@@ -707,6 +715,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
+  }
+  .t-hinted :global(svg) {
+    color: var(--hint);
   }
   .t-in :global(svg) {
     color: var(--pin-normal);
@@ -779,6 +790,7 @@
   .summary .none {
     color: var(--pin-none);
   }
+
   /* All the slot's checks: done, then in the map's colors. */
   /* A thin rounded track under the summary. */
   .bar {

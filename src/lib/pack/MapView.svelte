@@ -1061,6 +1061,8 @@
     flex: none;
     display: flex;
     align-items: center;
+    justify-content: center;
+    align-self: center;
     padding: 2px;
     color: var(--text-dim);
     background: none;
