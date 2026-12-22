@@ -974,17 +974,25 @@
     border-radius: var(--radius);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   }
+  /* One line: the close button fits its icon, so it doesn't stretch the row. */
   .title {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
     margin-bottom: var(--space-2);
   }
   .x {
+    flex: none;
+    display: flex;
+    padding: 2px;
     background: none;
     border: none;
     color: var(--text-dim);
     cursor: pointer;
+  }
+  .x:hover {
+    color: var(--text);
   }
   .section {
     padding: var(--space-1) 0;
