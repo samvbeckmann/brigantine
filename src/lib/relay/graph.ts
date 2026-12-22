@@ -4,7 +4,7 @@ import type { HistoryEvent } from "./store.svelte";
 
 export interface Point {
   t: number;
-  /** Checks done from this moment on. */
+  /** The count from this moment on. */
   n: number;
 }
 
@@ -46,7 +46,19 @@ export function readHistory(events: HistoryEvent[]): History {
   return h;
 }
 
-/** Checks done at a moment. */
+/** Deaths so far, as steps like the checks': one line per player who has
+ *  died, from zero at the start of what is known. */
+export function deathSteps(h: History): Map<string, Point[]> {
+  const m = new Map<string, Point[]>();
+  for (const d of h.deaths) {
+    const steps = m.get(d.key) ?? [{ t: h.start ?? d.t, n: 0 }];
+    steps.push({ t: d.t, n: steps.at(-1)!.n + 1 });
+    m.set(d.key, steps);
+  }
+  return m;
+}
+
+/** The count (checks done, or deaths) at a moment. */
 export function at(steps: Point[], t: number): number {
   let lo = 0;
   let hi = steps.length;
