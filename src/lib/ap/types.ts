@@ -87,6 +87,12 @@ export interface HintView {
   can_update: boolean;
 }
 
+/** The hint on one of a slot's own locations, whether or not the slot is
+ *  marked as "you" (`finding_me` is only about that mark). */
+export function hintOnOwn(hints: HintView[] | undefined, slot: SlotView | null | undefined, location: number): HintView | undefined {
+  return slot ? hints?.find((h) => h.finding_player === slot.slot && h.location_id === location) : undefined;
+}
+
 export interface ReceivedView {
   index: number;
   item: string;

@@ -22,6 +22,7 @@
   import Explain from "../ut/Explain.svelte";
   import HintNote from "../ap/HintNote.svelte";
   import AskHint from "../ap/AskHint.svelte";
+  import { hintOnOwn } from "../ap/types";
   import { type StateKind } from "../ui/StateIcon.svelte";
   import CheckRow from "../ui/CheckRow.svelte";
   import StateTally from "../ui/StateTally.svelte";
@@ -364,7 +365,7 @@
    *  in logic, or the button to ask for a hint. Checks with nothing to show
    *  are not clickable. */
   function hasDetails(id: number, s: number): boolean {
-    const hinted = !!hintSlot && !!ap.hints[hintSlot.id]?.some((x) => x.finding_me && x.location_id === id);
+    const hinted = !!hintSlot && !!hintOnOwn(ap.hints[hintSlot.id], hintSlot, id);
     return (
       hinted ||
       (pack.levels.sections[s] ?? Level.Normal) !== Level.Normal ||
@@ -482,7 +483,7 @@
 </script>
 
 {#snippet details(l: { id: number; name: string }, s: number)}
-  {@const h = hintSlot ? ap.hints[hintSlot.id]?.find((x) => x.finding_me && x.location_id === l.id) : undefined}
+  {@const h = hintSlot ? hintOnOwn(ap.hints[hintSlot.id], hintSlot, l.id) : undefined}
   <div class="details">
     {#if h}<HintNote hint={h} />{/if}
     <!-- Explain with whatever colors the pins: UT, or the pack's rules.

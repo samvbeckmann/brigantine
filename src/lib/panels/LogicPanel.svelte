@@ -196,8 +196,9 @@
   /** Hints on this slot's own locations, by location id: what each holds. */
   const hintAt = $derived.by(() => {
     const m = new Map<number, HintView>();
-    if (slotId === null) return m;
-    for (const h of ap.hints[slotId] ?? []) if (h.finding_me) m.set(h.location_id, h);
+    if (!slotView) return m;
+    // By slot number: `finding_me` is only true for slots marked as "you".
+    for (const h of ap.hints[slotView.id] ?? []) if (h.finding_player === slotView.slot) m.set(h.location_id, h);
     return m;
   });
   const ready = $derived(packMode ? packLocs !== null : !!result?.ok);
