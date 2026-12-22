@@ -317,6 +317,7 @@ dependencies = [
  "brigantine-ap",
  "brigantine-core",
  "brigantine-pack",
+ "brigantine-ut",
  "log",
  "serde",
  "serde_json",
@@ -325,7 +326,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "ureq",
- "zip",
 ]
 
 [[package]]
@@ -366,6 +366,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "brigantine-ut"
+version = "0.1.0"
+dependencies = [
+ "brigantine-ap",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
  "zip",
 ]
 

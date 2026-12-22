@@ -15,12 +15,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-zip = { version = "4", default-features = false, features = ["deflate"] }
 
 [dependencies]
 brigantine-core.workspace = true
 brigantine-ap = { path = "../crates/brigantine-ap" }
 brigantine-pack = { path = "../crates/brigantine-pack" }
+brigantine-ut = { path = "../crates/brigantine-ut" }
 log = "0.4"
 tokio = { version = "1", features = ["sync"] }
 tauri = { version = "2", features = [] }
@@ -29,5 +29,3 @@ serde.workspace = true
 serde_json.workspace = true
 ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
 
-[dev-dependencies]
-zip = { version = "4", default-features = false, features = ["deflate"] }

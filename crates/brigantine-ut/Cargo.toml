@@ -1,0 +1,19 @@
+[package]
+name = "brigantine-ut"
+description = "Universal Tracker logic through the Brigantine bridge: finds the Archipelago install, runs the bridge and keeps each slot's logic up to date"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brigantine-ap = { path = "../brigantine-ap" }
+serde.workspace = true
+serde_json.workspace = true
+log = "0.4"
+
+[build-dependencies]
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+zip = { version = "4", default-features = false, features = ["deflate"] }
+tempfile.workspace = true
