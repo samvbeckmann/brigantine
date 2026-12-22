@@ -220,15 +220,18 @@
     position: relative;
     flex: none;
     padding: var(--space-2) var(--space-3);
-    background: var(--bg-hover);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--bg-field);
   }
   .row.goal {
     --c: var(--pin-inspect) !important;
   }
+  /* All checks: a heading over the player bars, on its own thin track. */
   .overall {
     flex: none;
     margin: var(--space-2) var(--space-2) var(--space-1);
-    padding-block: var(--space-3);
+    padding-block: var(--space-2);
   }
   .fill {
     position: absolute;
@@ -273,13 +276,12 @@
   .pct {
     min-width: 3.2rem;
     text-align: right;
-    font-size: 1.15rem;
-    font-weight: 600;
-    color: var(--c);
+    font-size: 1rem;
+    font-weight: 700;
   }
   .pct.big {
     min-width: 3.6rem;
-    font-size: 1.3rem;
+    font-size: 1.1rem;
   }
   .title {
     font-size: 1rem;

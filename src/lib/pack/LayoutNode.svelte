@@ -205,9 +205,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 2px;
-    padding: 2px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-bar);
+    padding: 2px var(--space-2) var(--space-2);
   }
   .tabs button {
     display: flex;
@@ -218,17 +216,18 @@
     color: var(--text-dim);
     background: none;
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    padding: 1px 6px;
+    border-radius: var(--radius);
+    padding: 2px 8px;
     cursor: pointer;
   }
   .tabs button:hover {
+    color: var(--text);
     background: var(--bg-hover);
   }
+  /* The map shown: brass text on a filled pill. */
   .tabs button.selected {
-    color: var(--text);
-    border-color: var(--border);
-    background: var(--bg-panel);
+    color: var(--accent);
+    background: var(--bg-selected);
   }
   .tabs img {
     height: 16px;

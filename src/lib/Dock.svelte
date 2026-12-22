@@ -4,7 +4,7 @@
   import { onMount, mount, unmount } from "svelte";
   import {
     createDockview,
-    themeAbyss,
+    themeAbyssSpaced,
     type DockviewApi,
     type IContentRenderer,
     type SerializedDockview,
@@ -80,7 +80,8 @@
 
   onMount(() => {
     api = createDockview(host, {
-      theme: themeAbyss,
+      // Rounded cards with a small gap between them (theme.css styles it).
+      theme: { ...themeAbyssSpaced, name: "harbor", gap: 6 },
       createComponent: ({ name }) => renderer(name),
     });
     const sub = api.onDidLayoutChange(scheduleSave);
@@ -100,9 +101,11 @@
 <div class="dock" bind:this={host}></div>
 
 <style>
+  /* The page shows round the cards: a margin on the sides and bottom. */
   .dock {
     flex: 1;
     min-height: 0;
+    margin: 0 6px 6px;
   }
   .dock :global(.panel-host) {
     height: 100%;

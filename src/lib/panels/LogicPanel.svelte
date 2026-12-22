@@ -380,8 +380,8 @@
         >
       {/if}
       <span class="normal"><InLogicIcon size={13} aria-hidden="true" /> <Count value={counts.inLogic} /> in logic</span>
-      {#if counts.breaks}<span class="break"><BreakIcon size={13} aria-hidden="true" /> <Count value={counts.breaks} /> sequence break{counts.breaks === 1 ? "" : "s"}</span>{/if}
-      {#if counts.out}<span class="none"><OutIcon size={13} aria-hidden="true" /> <Count value={counts.out} /> out of logic</span>{/if}
+      {#if counts.breaks}<span class="break"><BreakIcon size={13} aria-hidden="true" /> <Count value={counts.breaks} /> <span class="opt">sequence </span>break{counts.breaks === 1 ? "" : "s"}</span>{/if}
+      {#if counts.out}<span class="none"><OutIcon size={13} aria-hidden="true" /> <Count value={counts.out} /> out<span class="opt"> of logic</span></span>{/if}
       {#if !packMode && result?.unconnected.length}<span class="dim">{result.unconnected.length} unconnected entrance{result.unconnected.length === 1 ? "" : "s"}</span>{/if}
       {#if canCompare && packLocs && diffs.size}
         <button
@@ -403,7 +403,7 @@
       {#if counts.skipped || checkedCount}
         <!-- Over the gray end of the bar: skipped, then checked. -->
         <span class="grays">
-          {#if counts.skipped}<span class="skipped-count"><SkipIcon size={13} aria-hidden="true" /> <Count value={counts.skipped} /> skipped</span>{/if}
+          {#if counts.skipped}<span class="skipped-count"><SkipIcon size={13} aria-hidden="true" /> <Count value={counts.skipped} /><span class="opt"> skipped</span></span>{/if}
           {#if checkedCount}<span class="checked"><Count value={checkedCount} /> checked</span>{/if}
         </span>
       {/if}
@@ -501,6 +501,7 @@
 
 <style>
   .logic {
+    container: logic / inline-size;
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -562,16 +563,26 @@
     border-bottom: none;
   }
   /* Each count stays whole; when the panel is narrow, whole counts wrap. */
+  /* One line: in a narrow panel the counts drop words ("990 out", "1 break")
+     and tighten up rather than wrap. */
   .summary {
     display: flex;
-    flex-wrap: wrap;
     gap: var(--space-1) var(--space-4);
     padding: var(--space-1) var(--space-3);
+    overflow: hidden;
+  }
+  @container logic (width < 30rem) {
+    .summary {
+      gap: var(--space-3);
+    }
+    .summary .opt {
+      display: none;
+    }
   }
   .summary > * {
     white-space: nowrap;
   }
-  /* The counts' colors; rows show theirs in the state icon only. */
+  /* The counts in their states' colors; rows show theirs in the icon only. */
   .summary .normal {
     color: var(--pin-normal);
   }
@@ -592,9 +603,15 @@
     align-items: center;
     border: none;
     border-radius: 0;
-    background: var(--bg-bar);
-    padding: var(--space-1) var(--space-3);
-    font-weight: 600;
+    /* Opaque: it stays at the top while its rows scroll under it. */
+    background: var(--bg-panel);
+    padding: var(--space-3) var(--space-3) var(--space-1);
+    /* Small spaced capitals, so the locations stay the main text. */
+    font-size: var(--text-xs);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--text);
+    font-weight: 700;
     text-align: left;
     position: sticky;
     top: 0;
@@ -659,6 +676,10 @@
     background: var(--bg-hover);
     border-color: transparent;
     opacity: 0;
+    transition:
+      opacity var(--motion-fast) ease-out,
+      color var(--motion-fast) ease-out,
+      border-color var(--motion-fast) ease-out;
   }
   li:hover > .skip-btn,
   .skip-btn:focus-visible {
@@ -678,19 +699,22 @@
     display: flex;
     gap: var(--space-3);
     font-weight: normal;
+    letter-spacing: 0;
+    font-size: var(--text-sm);
+    color: var(--text-dim);
   }
   .tally > span {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
   }
-  .t-in {
+  .t-in :global(svg) {
     color: var(--pin-normal);
   }
-  .t-break {
+  .t-break :global(svg) {
     color: var(--pin-sequence);
   }
-  .t-out {
+  .t-out :global(svg) {
     color: var(--pin-none);
   }
   .t-done,
@@ -738,7 +762,13 @@
     text-align: left;
     cursor: pointer;
   }
+  /* Every row lights under the pointer (its skip button is there too);
+     fading like the app's other hovers. */
+  .loc {
+    transition: background-color var(--motion-fast) ease-out;
+  }
   .loc:hover,
+  li:hover > .loc,
   .loc[aria-expanded="true"] {
     background: var(--bg-hover);
   }
@@ -746,18 +776,18 @@
   .loc.static {
     cursor: default;
   }
-  .loc.static:hover {
-    background: none;
-  }
   .summary .none {
     color: var(--pin-none);
   }
   /* All the slot's checks: done, then in the map's colors. */
-  /* Edge to edge and square: it is also the line under the summary. */
+  /* A thin rounded track under the summary. */
   .bar {
     display: flex;
-    height: 5px;
-    background: var(--bg-bar);
+    height: 4px;
+    margin: 0 var(--space-3) var(--space-2);
+    border-radius: 2px;
+    overflow: hidden;
+    background: var(--bg-field);
   }
   .bar span {
     min-width: 1px;

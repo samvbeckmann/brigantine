@@ -1,22 +1,74 @@
-/* App-wide dark theme. Panels use these variables; dockview's own colors
-   come from its "abyss" theme, nudged below to match. */
+/* App-wide dark theme, "Harbor night": near-black cool grays, panels as
+   rounded cards, brass as the one accent. Panels use these variables;
+   dockview's spaced theme is restyled below to match. */
+
+/* Bundled fonts (SIL Open Font License; see static/fonts): Figtree for the
+   interface, Libre Baskerville for the wordmark and panel tabs. Both are
+   variable fonts, one file per character range. */
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/figtree-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/figtree-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Libre Baskerville";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/libre-baskerville-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Libre Baskerville";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/libre-baskerville-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   /* Motion: short and eased out, so things arrive quickly and settle. */
   --motion-fast: 120ms;
   --motion: 180ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* "Night watch": near-black, quiet, data first; teal is the one accent. */
-  --bg: #0b0f14;
-  --bg-bar: #0d1217;
-  --bg-panel: #10161d;
-  --bg-hover: #18212b;
-  --border: #1f2a36;
-  --text: #d6dde6;
-  --text-dim: #7d8a9a;
-  --accent: #4fb3c8;
-  --accent-hover: #6cc4d6;
+  /* The page, which shows between the panels, and the top bar on it. */
+  --bg: #0a0a0b;
+  --bg-bar: #0a0a0b;
+  /* Panels (cards), and rows or buttons under the pointer. */
+  --bg-panel: #111113;
+  --bg-hover: #1b1b1f;
+  /* Fields and the selected pill tab. */
+  --bg-field: #18181b;
+  --bg-selected: #232327;
+  /* Menus, popups and dialogs: one step above the panels. */
+  --bg-float: #18181b;
+  /* A row under the pointer in a menu or list: clear on the float color. */
+  --bg-float-hover: #2a2a30;
+  --border: #1e1e22;
+  --border-strong: #2c2c32;
+  --text: #e4e4e7;
+  --text-dim: #8b8b93;
+  --text-faint: #5c5c64;
+  /* Brass: your own slots, the open or active control, the one primary
+     action, focus. Kept apart from every logic color. */
+  --accent: #d9a35b;
+  --accent-hover: #e6b671;
   /* Text on an accent fill. */
-  --accent-text: #06222a;
+  --accent-text: #1d1405;
+  --font-ui: "Figtree", "Segoe UI", system-ui, sans-serif;
+  --font-serif: "Libre Baskerville", Georgia, serif;
   /* Numbers that change (counts, progress, times): monospaced, so they
      line up and do not jitter as they tick. */
 
@@ -30,8 +82,10 @@
   --space-6: 2rem;
   /* Corners: small for tags and badges, the default for controls and
      menus, a pill for chips. */
-  --radius-sm: 3px;
-  --radius: 5px;
+  --radius-sm: 4px;
+  --radius: 7px;
+  /* Panels: the cards the dock lays out. */
+  --radius-card: 10px;
   --radius-pill: 999px;
   /* Type sizes, on the 15px root. */
   --text-xs: 0.72rem;
@@ -63,7 +117,7 @@
   --logic-note: #f5913e;
 
   color-scheme: dark;
-  font-family: "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-size: 15px;
   color: var(--text);
   background: var(--bg);
@@ -92,14 +146,23 @@ body {
   overflow: hidden;
 }
 
+/* Controls: a faint fill and no visible edge until focus. */
 button,
 input {
   font: inherit;
   color: inherit;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
+  background: var(--bg-field);
+  border: 1px solid transparent;
   border-radius: var(--radius);
   padding: var(--space-1) var(--space-3);
+}
+input::placeholder {
+  color: var(--text-faint);
+}
+input:focus-visible,
+button:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 button:not(:disabled) {
@@ -132,29 +195,62 @@ button.primary:not(:disabled):hover {
   font-variant-numeric: tabular-nums;
 }
 
-.dockview-theme-abyss {
+/* The dock: dockview's spaced theme, as rounded cards on the page with a
+   small gap, and pill tabs in Libre Baskerville. */
+.dockview-theme-abyss-spaced {
   --dv-group-view-background-color: var(--bg-panel);
-  --dv-tabs-and-actions-container-background-color: var(--bg-bar);
-  --dv-separator-border: var(--border);
+  --dv-tabs-and-actions-container-background-color: var(--bg-panel);
+  --dv-separator-border: transparent;
   --dv-paneview-header-border-color: var(--border);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-panel);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-panel);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-selected);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-field);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--text);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--text-dim);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text);
   --dv-activegroup-hiddenpanel-tab-color: var(--text-dim);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--text-dim);
+  --dv-tab-divider-color: transparent;
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  --dv-drag-over-border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  --dv-icon-hover-background-color: var(--bg-hover);
+  --dv-floating-box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  --dv-spacing-padding: 0px;
+  --dv-border-radius: var(--radius-card);
+  --dv-tab-border-radius: var(--radius);
+  --dv-tabs-and-actions-container-height: 38px;
+  --dv-tabs-and-actions-container-font-size: 13px;
+  --dv-tab-font-size: 13px;
+  --dv-tab-margin-block: 6px;
+  --dv-tab-margin-inline: 2px;
+  --dv-tab-close-icon-size: 9px;
+  background-color: var(--bg);
 }
-/* The shown tab carries a teal line on top; brighter in the focused group. */
-.dockview-theme-abyss .dv-tab.dv-active-tab {
-  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+/* The grid itself is see-through, so the gaps between cards show the page. */
+.dockview-theme-abyss-spaced .dv-dockview {
+  background-color: transparent;
 }
-.dockview-theme-abyss .dv-active-group .dv-tab.dv-active-tab {
-  box-shadow: inset 0 2px 0 var(--accent);
+/* Each card gets a hairline edge. */
+.dockview-theme-abyss-spaced .dv-groupview {
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+}
+.dockview-theme-abyss-spaced .dv-tab {
+  font-family: var(--font-serif);
+  padding: 0 10px;
+  transition:
+    background-color var(--motion-fast) ease-out,
+    color var(--motion-fast) ease-out;
+}
+/* Close buttons only on the shown tab, or under the pointer. */
+.dockview-theme-abyss-spaced .dv-tab:not(.dv-active-tab):not(:hover) .dv-default-tab-action {
+  visibility: hidden;
 }
 
 /* Archipelago text colors: players, item classifications, locations. */
 .player {
-  color: #f5e3a3;
+  color: var(--text);
+  font-weight: 600;
 }
 /* Your own slots: the app's accent, not Archipelago's magenta, which sat
    too close to the hint pink. */
@@ -162,23 +258,24 @@ button.primary:not(:disabled):hover {
   color: var(--accent);
   font-weight: 600;
 }
+/* Toned down a little from Archipelago's own, to sit on the grays. */
 .item-progression {
-  color: #af99ef;
+  color: #b9a6f0;
 }
 .item-useful {
-  color: #6d8be8;
+  color: #8fa8ea;
 }
 .item-trap {
-  color: #fa8072;
+  color: #f08a80;
 }
 .item-filler {
-  color: #4fd1d9;
+  color: #84c6cb;
 }
 .location {
-  color: #3ddc84;
+  color: #7fcf98;
 }
 .entrance {
-  color: #6495ed;
+  color: #8fa8ea;
 }
 .status.s30,
 .hint-status.s30 {

@@ -282,7 +282,7 @@
     white-space: nowrap;
   }
   li.active {
-    background: var(--bg-hover);
+    background: var(--bg-float-hover);
   }
   li .label {
     flex: 1;

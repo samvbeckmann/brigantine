@@ -138,7 +138,7 @@
     background: var(--bg-hover);
   }
   .time {
-    color: var(--text-dim);
+    color: var(--text-faint);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
   }

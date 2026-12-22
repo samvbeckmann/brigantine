@@ -217,7 +217,7 @@
       </div>
     {/if}
     {#each ap.slots as s (s.id)}
-      <div class="chip state-{s.status.state}" title={statusText(s)}>
+      <div class="chip state-{s.status.state}" class:open={menuFor === s.id} title={statusText(s)}>
         <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu" title={s.name}>
           <span class="dot" aria-hidden="true"></span>
           <span class="name" class:me={s.me}>{s.name}</span>
@@ -308,6 +308,15 @@
     align-items: center;
     gap: var(--space-1);
     white-space: nowrap;
+    background: none;
+    color: var(--text-dim);
+  }
+  .add:hover {
+    color: var(--text);
+  }
+  .add[aria-expanded="true"] {
+    background: var(--bg-selected);
+    color: var(--text);
   }
   /* Narrow window: the button keeps only its plus. */
   @media (max-width: 860px) {
@@ -349,12 +358,21 @@
   .folded .dot {
     flex-shrink: 0;
   }
+  /* Slots: a dot and a name, filled only while their menu is open. */
   .chip {
     position: relative;
     display: flex;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    background: var(--bg-panel);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    color: var(--text-dim);
+    transition: background-color var(--motion-fast) ease-out;
+  }
+  .chip:hover {
+    color: var(--text);
+  }
+  .chip.open {
+    background: var(--bg-selected);
+    color: var(--text);
   }
   .chip-main {
     display: flex;
@@ -362,7 +380,7 @@
     gap: var(--space-2);
     border: none;
     background: none;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius);
     padding: var(--space-1) var(--space-3);
     white-space: nowrap;
   }
@@ -392,7 +410,7 @@
     background: var(--danger);
   }
   .saved {
-    border-style: dashed;
+    border: 1px dashed var(--border-strong);
     color: var(--text-dim);
   }
   .forget {

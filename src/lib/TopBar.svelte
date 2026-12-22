@@ -223,7 +223,6 @@
     gap: var(--space-4);
     padding: var(--space-2) var(--space-3);
     background: var(--bg-bar);
-    border-bottom: 1px solid var(--border);
     font-size: var(--text-md);
   }
   /* The menus keep their size; when the bar runs short the slot chips give way. */
@@ -239,8 +238,18 @@
   .options:hover {
     color: var(--text);
   }
+  /* Quiet until used: no fill or edge, gray text; filled while open. */
   header .menu-button {
     white-space: nowrap;
+    background: none;
+    color: var(--text-dim);
+  }
+  header .menu-button:hover {
+    color: var(--text);
+  }
+  header .menu-button[aria-expanded="true"] {
+    background: var(--bg-selected);
+    color: var(--text);
   }
   /* Narrow window: buttons drop their labels, keeping their dot or value. */
   @media (max-width: 860px) {
@@ -254,11 +263,12 @@
     gap: var(--space-2);
   }
   /* The wordmark: small caps, spaced out, in the accent. */
+  /* The wordmark: Libre Baskerville in brass. */
   .brand {
-    font-weight: 600;
-    font-size: var(--text-sm);
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
+    font-family: var(--font-serif);
+    font-weight: 700;
+    font-size: 1rem;
+    letter-spacing: 0.01em;
     color: var(--accent);
     white-space: nowrap;
     display: flex;

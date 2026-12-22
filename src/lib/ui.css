@@ -7,7 +7,6 @@
   gap: var(--space-2);
   align-items: center;
   padding: var(--space-2);
-  border-bottom: 1px solid var(--border);
 }
 .toolbar input[placeholder] {
   flex: 1;
@@ -61,10 +60,10 @@
   display: flex;
   flex-direction: column;
   padding: var(--space-2);
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  background: var(--bg-float);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
 }
 .menu button[role="menuitem"] {
   text-align: left;
@@ -72,7 +71,7 @@
   border: none;
 }
 .menu button[role="menuitem"]:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: var(--bg-float-hover);
 }
 .menu button[role="menuitem"]:disabled {
   color: var(--text-dim);

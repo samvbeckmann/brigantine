@@ -714,8 +714,7 @@
   .switch {
     display: flex;
     gap: 2px;
-    padding: 2px;
-    background: var(--bg-bar);
+    padding: 2px var(--space-2) var(--space-2);
   }
   .switch button {
     font: inherit;
@@ -723,12 +722,16 @@
     color: var(--text-dim);
     background: none;
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     cursor: pointer;
   }
-  .switch button.selected {
+  .switch button:hover {
     color: var(--text);
-    border-color: var(--border);
+  }
+  /* The map shown: brass text on a filled pill. */
+  .switch button.selected {
+    color: var(--accent);
+    background: var(--bg-selected);
   }
   .viewport {
     position: relative;
@@ -737,7 +740,7 @@
     overflow: hidden;
     cursor: grab;
     touch-action: none;
-    background: #070a0e;
+    background: var(--bg);
   }
   .viewport:active {
     cursor: grabbing;
@@ -796,7 +799,7 @@
     width: 100%;
     height: 100%;
     border-radius: 50%;
-    background: rgb(63 169 255 / 0.35);
+    background: color-mix(in srgb, var(--accent) 40%, transparent);
     animation: here-pulse 1.6s ease-out infinite;
   }
   .here-dot {
@@ -804,9 +807,10 @@
     width: 55%;
     height: 55%;
     border-radius: 50%;
-    background: #3fa9ff;
+    /* You: brass, like your name everywhere else. */
+    background: var(--accent);
     border: 2px solid #fff;
-    box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6), 0 0 8px #3fa9ff;
+    box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6), 0 0 8px var(--accent);
   }
   @keyframes here-pulse {
     from {
