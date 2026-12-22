@@ -6,6 +6,7 @@
   // to their slots, else from the web host's
   // tracker when the room's address is set in the top bar.
   import { onDestroy, onMount } from "svelte";
+  import Burger from "@lucide/svelte/icons/hamburger";
   import Skull from "@lucide/svelte/icons/skull";
   import { relay } from "../relay/store.svelte";
   import StateIcon from "../ui/StateIcon.svelte";
@@ -190,8 +191,12 @@
                 {#if r.deaths}
                   <span class="deaths num" title="{r.deaths} deathlink{r.deaths === 1 ? '' : 's'} sent"><Skull size={12} aria-label="Deathlinks sent" /> {r.deaths}</span>
                 {/if}
-                {#if r.inLogic !== null && r.status !== 30}
+                {#if r.inLogic && r.status !== 30}
                   <span class="logic num" title="{r.inLogic} check{r.inLogic === 1 ? '' : 's'} in logic now"><StateIcon kind="in" size={12} /> {r.inLogic}<span class="sr"> in logic</span></span>
+                {:else if r.inLogic === 0 && r.status !== 30 && r.done! < r.total!}
+                  <!-- Stuck until someone sends an item: "BK mode", as in
+                       time for a trip to Burger King. -->
+                  <span class="bk" title="BK'd: nothing in logic right now"><Burger size={14} aria-hidden="true" /><span class="sr">BK'd: nothing in logic</span></span>
                 {/if}
                 <span class="dim num">{r.done} / {r.total}</span>
                 <span class="pct num">{r.status === 30 ? "Goal" : `${p}%`}</span>
@@ -285,6 +290,9 @@
   .logic {
     color: var(--pin-normal);
   }
+  .bk {
+    color: var(--pin-none);
+  }
   /* For screen readers: the icon carries this for everyone else. */
   .sr {
     position: absolute;
@@ -294,6 +302,7 @@
     clip-path: inset(50%);
   }
   .logic :global(svg),
+  .bk :global(svg),
   .deaths :global(svg) {
     vertical-align: -0.1em;
   }
