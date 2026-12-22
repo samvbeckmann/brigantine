@@ -1,34 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1d4258"/>
-      <stop offset="1" stop-color="#0b1219"/>
-    </linearGradient>
-    <linearGradient id="metal" gradientUnits="userSpaceOnUse" x1="200" y1="150" x2="820" y2="880">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#a9b8c8"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.55" r="0.5">
-      <stop offset="0" stop-color="#4fb3c8" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#4fb3c8" stop-opacity="0"/>
-    </radialGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#000" flood-opacity="0.5"/>
-    </filter>
-  </defs>
-  <rect x="32" y="32" width="960" height="960" rx="210" fill="url(#bg)"/>
-  <rect x="32" y="32" width="960" height="960" rx="210" fill="url(#glow)"/>
-  <rect x="38" y="38" width="948" height="948" rx="204" fill="none" stroke="#4fb3c8" stroke-opacity="0.45" stroke-width="12"/>
-  <g transform="rotate(-18 512 530)" filter="url(#shadow)">
-    <g fill="none" stroke="url(#metal)" stroke-width="62" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="512" cy="226" r="70"/>
-      <line x1="512" y1="296" x2="512" y2="836"/>
-      <line x1="340" y1="392" x2="684" y2="392"/>
-      <path d="M 244 600 Q 264 826 512 842 Q 760 826 780 600"/>
-    </g>
-    <g fill="url(#metal)">
-      <path d="M 244 510 L 170 648 L 318 648 Z"/>
-      <path d="M 780 510 L 706 648 L 854 648 Z"/>
-    </g>
-  </g>
+<!-- The app icon: a compass star over a teal ring, in the app's colors.
+     After changing it, run: npx tauri icon src-tauri/icons/source.svg -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 68 68">
+  <rect width="64" height="64" rx="14" fill="#18181b"/>
+  <circle cx="32" cy="32" r="19.5" fill="none" stroke="#4fb3c8" stroke-width="4"/>
+  <!-- The same star, wider and in the background's color, cuts the ring. -->
+  <path d="M32 5L38 26L59 32L38 38L32 59L26 38L5 32L26 26Z" fill="#18181b" stroke="#18181b" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M32 5L38 26L59 32L38 38L32 59L26 38L5 32L26 26Z" fill="#f4f4f5"/>
+  <circle cx="32" cy="32" r="4" fill="#18181b"/>
 </svg>

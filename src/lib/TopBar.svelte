@@ -1,6 +1,5 @@
 <script lang="ts">
   // Connection bar, pack, room and panel menus, and Options.
-  import Anchor from "@lucide/svelte/icons/anchor";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import type { SessionInfo, Settings } from "./backend";
@@ -57,7 +56,7 @@
 <svelte:window onclick={closeOnOutside} />
 
 <header>
-  <div class="brand" title="Brigantine"><Anchor class="mark" size={14} aria-hidden="true" /> Brigantine</div>
+  <div class="brand" title="Brigantine">Brigantine</div>
 
   <ConnectionBar settings={session.settings} {onsettings} />
 
@@ -282,9 +281,6 @@
     letter-spacing: 0.01em;
     color: var(--accent);
     white-space: nowrap;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
   }
   .field input {
     min-width: 16rem;
