@@ -93,6 +93,18 @@ pub struct Event {
 
 /// Which events to read: after `since`, of `kinds` (all when empty), and at
 /// most `limit`, oldest first.
+/// An item a player received.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Found {
+    pub item: String,
+    /// Who found it; None when the server gave it.
+    pub by: Option<String>,
+    /// The player found it themself.
+    pub own: bool,
+    #[serde(skip)]
+    pub progression: bool,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct EventQuery {
     pub since: i64,
@@ -357,6 +369,22 @@ impl Store {
         self.each(room, "goal", |_, p, _| {
             if let Some(p) = p {
                 out.entry(p).or_default().goal = true;
+            }
+        })?;
+        Ok(out)
+    }
+
+    /// The items a player received as numbers `range` (from 0), in order.
+    pub fn items(&self, room: i64, player: Player, range: std::ops::Range<usize>) -> Result<Vec<Found>> {
+        let mut out = Vec::new();
+        self.each(room, "item", |_, p, data| {
+            if p == Some(player) {
+                out.extend(list(&data).filter(|i| i["index"].as_u64().is_some_and(|n| range.contains(&(n as usize)))).map(|i| Found {
+                    item: i["name"].as_str().unwrap_or("an item").to_owned(),
+                    by: i["from_name"].as_str().filter(|_| i["from"] != json!(0)).map(str::to_owned),
+                    own: i["from"].as_i64() == Some(player.1),
+                    progression: i["flags"].as_i64().unwrap_or(0) & 1 == 1,
+                }));
             }
         })?;
         Ok(out)

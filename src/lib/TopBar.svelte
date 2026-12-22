@@ -9,6 +9,8 @@
   import ConnectionBar from "./ap/ConnectionBar.svelte";
   import { pack } from "./pack/store.svelte";
   import { ap } from "./ap/store.svelte";
+  import Globe from "@lucide/svelte/icons/globe";
+  import RadioTower from "@lucide/svelte/icons/radio-tower";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import OptionsDialog from "./OptionsDialog.svelte";
   import Select from "./ui/Select.svelte";
@@ -37,7 +39,7 @@
     onpack: (choice: { path: string; variant: string } | null) => void;
   } = $props();
 
-  type Menu = "panels" | "pack" | "room";
+  type Menu = "panels" | "pack" | "relay" | "room";
   let openMenu: Menu | null = $state(null);
   let optionsOpen = $state(false);
 
@@ -49,6 +51,23 @@
   // The web tracker and the relay follow whichever seed is connected.
   $effect(() => webTracker.follow(ap.room?.seed ?? null));
   $effect(() => relay.follow(ap.room?.seed ?? null));
+
+  const relayNote = $derived.by(() => {
+    if (relay.error) return relay.error;
+    if (relay.state === "connecting") return "Connecting…";
+    if (relay.state === "live") {
+      const s = relay.status;
+      if (s?.state === "sleeping") return "Connected. The room is asleep; the relay rejoins when a player wakes it.";
+      if (s?.state === "reconnecting") return "Connected, but the relay has lost the room and is looking for it.";
+      if (s?.state === "paused") return "Connected. The relay is paused, so nothing new is recorded.";
+      if (s?.state === "failed" || s?.state === "idle") return "Connected, but the relay can't follow the room. Whoever runs it needs to look at its admin page.";
+      if (s?.state === "archived") return "Connected. This room is archived, so nothing new is recorded.";
+      return `Connected. Recording ${relay.players.length} players.`;
+    }
+    return "Optional. An always-on Brigantine Relay fills in the feed from before you connected, and everyone's checks and deathlinks. Ask whoever runs it for the link.";
+  });
+
+  const relayRecording = $derived(relay.state === "live" && (relay.status?.state === "following" || relay.status?.state === "connecting"));
 
   function closeOnOutside(e: MouseEvent) {
     if (openMenu && !(e.target as Element).closest(".menu-root")) openMenu = null;
@@ -70,6 +89,31 @@
 
   {#if ap.room}
     <div class="menu-root">
+      <button class="menu-button" onclick={() => toggle("relay")} aria-expanded={openMenu === "relay"} title={relay.link ? `Relay: ${relayNote}` : "The room's relay"} aria-label="Relay">
+        <span class="wt-dot" class:on={relayRecording} class:warn={relay.state === "live" && !relayRecording} class:bad={!!relay.error} aria-hidden="true"></span>
+        <span class="label">Relay</span><span class="short"><RadioTower size={14} aria-hidden="true" /></span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
+      </button>
+      {#if openMenu === "relay"}
+        <div class="menu room" role="menu">
+          <label class="field">
+            Room link
+            <!-- The link holds the room's key, so it is hidden while streaming. -->
+            <input
+              id="relay-link"
+              type={session.settings.streamer_mode ? "password" : "text"}
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://…/r/1#…"
+              value={relay.link}
+              onchange={(e) => relay.setLink((e.target as HTMLInputElement).value)}
+              onkeydown={(e) => e.key === "Enter" && relay.setLink((e.target as HTMLInputElement).value)}
+            />
+          </label>
+          <p class="note" class:bad-text={!!relay.error}>{relayNote}</p>
+        </div>
+      {/if}
+    </div>
+    <div class="menu-root">
       <button
         class="menu-button"
         onclick={() => toggle("room")}
@@ -78,7 +122,7 @@
         aria-label="Web tracker"
       >
         <span class="wt-dot" class:on={!!webTracker.data} class:bad={!!webTracker.error} aria-hidden="true"></span>
-        <span class="label">Web tracker</span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
+        <span class="label">Web tracker</span><span class="short"><Globe size={14} aria-hidden="true" /></span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
       </button>
       {#if openMenu === "room"}
         <div class="menu room" role="menu">
@@ -267,10 +311,17 @@
     background: var(--bg-selected);
     color: var(--text);
   }
-  /* Narrow window: buttons drop their labels, keeping their dot or value. */
+  .short {
+    display: none;
+    vertical-align: -0.15em;
+  }
+  /* Narrow window: an icon stands in for the label, beside the dot. */
   @media (max-width: 1000px) {
     header .menu-button .label {
       display: none;
+    }
+    .short {
+      display: inline-flex;
     }
   }
   .pack-button {
@@ -324,6 +375,10 @@
   .wt-dot.on {
     background: #4caf7a;
     border-color: #4caf7a;
+  }
+  .wt-dot.warn {
+    background: var(--pin-sequence);
+    border-color: var(--pin-sequence);
   }
   .wt-dot.bad {
     background: var(--danger);

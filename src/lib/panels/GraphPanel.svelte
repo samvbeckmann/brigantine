@@ -108,21 +108,29 @@
     return `${d}H${x(to).toFixed(1)}`;
   }
 
-  /** Deaths of one player closer together than a marker share it. */
+  /** Deaths of one player closer together than a marker share it, with
+   *  their number on top. */
   const marks = $derived.by(() => {
     if (!prefs.deaths) return [];
-    const last = new Map<string, number>();
-    const out: { x: number; y: number; color: string }[] = [];
+    const last = new Map<string, Mark>();
+    const out: Mark[] = [];
     for (const d of history.deaths) {
       const p = shown.find((s) => s.key === d.key);
       if (!p || d.t < from) continue;
       const px = x(d.t);
-      if (px - (last.get(d.key) ?? -99) < 13) continue;
-      last.set(d.key, px);
-      out.push({ x: px, y: y(value(p, at(p.steps, d.t))), color: p.color });
+      const near = last.get(d.key);
+      if (near && px - near.x < 18) {
+        near.n++;
+        near.cause = d.cause ?? near.cause;
+        continue;
+      }
+      const m = { x: px, y: y(value(p, at(p.steps, d.t))), p, n: 1, cause: d.cause };
+      last.set(d.key, m);
+      out.push(m);
     }
     return out;
   });
+  type Mark = { x: number; y: number; p: Player; n: number; cause: string | null };
 
   // -- readout --
 
@@ -150,16 +158,13 @@
   const readout = $derived.by(() => {
     if (cursor === null) return null;
     const t = cursor;
-    const near = (8 / Math.max(width - pad.left - right, 1)) * span;
-    const deaths = prefs.deaths ? history.deaths.filter((d) => Math.abs(d.t - t) <= near && !hidden[d.key]) : [];
     return {
       t,
       away: history.gaps.some((g) => t >= g.start && t <= g.end),
       rows: shown
         .map((p) => ({ p, n: at(p.steps, t) }))
         .sort((a, b) => value(b.p, b.n) - value(a.p, a.n)),
-      deaths: deaths.slice(-4).map((d) => ({ ...d, name: players.find((p) => p.key === d.key)?.name ?? "" })),
-      more: Math.max(deaths.length - 4, 0),
+      deaths: marks.filter((m) => Math.abs(m.x - x(t)) <= 9),
     };
   });
   const pct = (p: Player, n: number) => (p.total ? `${Math.round((n / p.total) * 100)}%` : "–");
@@ -167,7 +172,7 @@
 
 <div class="graph">
   {#if !relay.link}
-    <p class="empty">The graph comes from a Brigantine Relay, which records the room around the clock. {ap.room ? "Add the room's link" : "Connect a slot, then add the room's link"} under <strong>Options ▸ Relay</strong>.</p>
+    <p class="empty">The graph comes from a Brigantine Relay, which records the room around the clock. {ap.room ? "Add the room's link" : "Connect a slot, then add the room's link"} under <strong>Relay</strong> in the top bar.</p>
   {:else if !relay.players.length}
     <p class="empty" class:bad={!!relay.error}>{relay.error ?? "Reading the room's history…"}</p>
   {:else}
@@ -225,10 +230,14 @@
             <g class="skull" transform="translate({m.x - 7} {m.y - 7})">
               <circle cx="7" cy="7" r="8.5" />
               <!-- Lucide's skull, at 14px. -->
-              <g transform="scale(0.583)" stroke={m.color}>
+              <g transform="scale(0.583)" stroke={m.p.color}>
                 <path d="m12.5 17-.5-1-.5 1h1z" /><path d="M15 22a1 1 0 0 0 1-1v-1a2 2 0 0 0 1.56-3.25 8 8 0 1 0-11.12 0A2 2 0 0 0 8 20v1a1 1 0 0 0 1 1z" /><path d="M15 12h.01M9 12h.01" />
               </g>
             </g>
+          {/each}
+          <!-- Over every skull; under its own when there is no room above. -->
+          {#each marks as m, i (i)}
+            {#if m.n > 1}<text class="deaths" x={m.x} y={m.y < 26 ? m.y + 20 : m.y - 11} text-anchor="middle">{m.n}</text>{/if}
           {/each}
           {#each labels as l (l.p.key)}
             <text class="name" x={width - right + 8} y={l.y} dy="0.32em">{l.p.name.length > 12 ? `${l.p.name.slice(0, 11)}…` : l.p.name}</text>
@@ -253,9 +262,8 @@
               <div class="r"><span class="line" style:background={r.p.color}></span><strong>{prefs.unit === "percent" ? pct(r.p, r.n) : r.n}</strong><span class="who">{r.p.name}</span><span class="alt">{prefs.unit === "percent" ? `${r.n} / ${r.p.total ?? "?"}` : pct(r.p, r.n)}</span></div>
             {/each}
             {#each readout.deaths as d, i (i)}
-              <div class="death">{d.name} died{d.cause ? `: ${d.cause}` : ""}</div>
+              <div class="death">{d.p.name} died{d.n > 1 ? ` ${d.n} times` : ""}{d.cause ? `${d.n > 1 ? ", last" : ""}: ${d.cause}` : ""}</div>
             {/each}
-            {#if readout.more}<div class="death">and {readout.more} more</div>{/if}
             {#if readout.away}<div class="away">The relay was away</div>{/if}
           </div>
         {/if}
@@ -347,6 +355,15 @@
     stroke-width: 2;
     stroke-linejoin: round;
     stroke-linecap: round;
+  }
+  /* Outlined in the panel's color, so the line behind does not cut it. */
+  .deaths {
+    fill: var(--text);
+    stroke: var(--bg-panel);
+    stroke-width: 3;
+    paint-order: stroke;
+    font-size: var(--text-xs);
+    font-weight: 700;
   }
   .skull circle {
     fill: var(--bg-panel);

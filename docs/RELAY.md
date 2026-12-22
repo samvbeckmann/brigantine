@@ -106,7 +106,7 @@ All data lives in one SQLite file (via `rusqlite`) on the server's disk.
   - `deathlink`: who died and the cause, from the death notice's source and cause.
   - `message`: a feed line, as the parts `Session` already produces.
   - `logic`: a slot's in-logic, sequence-break and out-of-logic counts after each logic update.
-  - `announce`: "N new checks in logic", tied to the pickup that caused it.
+  - `announce`: "N new checks in logic", with the items that opened them and who found each.
   - `goal`: a player reached their goal.
   - `hint`, `join`, `part`: for now these are recorded only as `message` lines.
   - `gap`: start and end of a relay outage.
@@ -127,7 +127,7 @@ Stats are derived from events, either in queries or in a small in-memory summary
 - **If the bridge fails,** it's started again after 1, 5, then every 30 minutes. Until then the apps' logic counts.
 - **The bridge installs itself.** At startup the relay puts its own version of the bridge apworld in the Archipelago install when it's missing or outdated.
 - **Where it posts.**
-  - **Discord**, through the webhook in the relay's settings. The message looks like "**Mal** has **17 new checks** in logic!". It can link to the game and room.
+  - **Discord**, through the webhook in the relay's settings. The message says who, how many and why: "@Mal has **17 new checks** in logic! **Dave** found their **Grappling Hook**."
   - **Archipelago chat**, optional and off by default. The relay is logged in to every slot, so it can post as the slot itself, as the app does now.
 
 ### Logic from the apps (for small machines)
@@ -145,7 +145,7 @@ A relay without Universal Tracker can still announce. Each Brigantine app alread
 - **What it posts:** new checks in logic, players reaching their goal, and the whole room finishing. Deathlinks are recorded for stats but never posted.
 - **Posts as Brigantine.** Each post sets the webhook's `username` to "Brigantine" and `avatar_url` to the app icon, served by the relay itself at `https://brigantine.gmscreen.org/icon.png`. The webhook's own name and picture in Discord don't matter.
 - **Tagging players.**
-  - Discord people are saved once in the admin UI, and each slot picks one. Posts about that slot then tag them: "<@id> **Mal** has **17 new checks** in logic!".
+  - Discord people are saved once in the admin UI, and each slot picks one. Posts about that slot then tag them in place of the slot name, or with it when they play several slots in the room.
   - Webhooks can only tag by numeric user ID, not by username. To get an ID, turn on Developer Mode in Discord's settings, then right-click the person and choose Copy User ID.
   - Each slot also has a "tag" switch, for players who want to be named but not pinged.
   - Links are remembered by slot name, so a new room with the same slot names fills them in automatically.
@@ -172,7 +172,7 @@ All routes are under `/v1`, over HTTPS only.
 
 ## Changes in the Brigantine app
 
-1. **Options ▸ Relay.** *Built.* Paste a room link, stored per seed. A room can have one relay.
+1. **Relay menu in the top bar,** beside Web tracker. *Built.* Paste a room link, stored per seed. A room can have one relay.
 2. **Matching the room.** *Built.* When a connected room's seed matches the relay room, the app opens the live WebSocket.
 3. **Feed backlog.** *Built.*
    - Earlier messages fill the Full Feed and your personal feeds, with real times.

@@ -5,6 +5,7 @@
 //! apps of the people playing send what they worked out themselves.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -44,7 +45,7 @@ pub struct AppLogic {
 enum Msg {
     Room(i64),
     /// Universal Tracker's answer, and whether it followed a pickup.
-    Tracker { player: Player, picked_up: bool, logic: Box<SlotLogic> },
+    Tracker { player: Player, picked_up: bool, items: usize, logic: Box<SlotLogic> },
     App { room: i64, report: AppLogic },
     Failed,
 }
@@ -61,8 +62,9 @@ struct Inputs {
     /// The latest input per slot, and whether a pickup changed it since
     /// Universal Tracker last read it.
     slots: HashMap<SlotId, (UtInput, bool)>,
-    /// Slots being worked on: whether a pickup led to it.
-    working: HashMap<SlotId, (Player, bool)>,
+    /// Slots being worked on: whether a pickup led to it, and how many
+    /// items the slot had.
+    working: HashMap<SlotId, (Player, bool, usize)>,
 }
 
 struct RelayHost {
@@ -84,7 +86,7 @@ impl Host for HostRef {
         let mut i = self.0.inputs.lock().unwrap();
         let (input, picked_up) = i.slots.get_mut(&slot)?;
         let (input, picked_up) = (input.clone(), std::mem::take(picked_up));
-        i.working.insert(slot, ((input.team, input.slot), picked_up));
+        i.working.insert(slot, ((input.team, input.slot), picked_up, input.items.len()));
         Some(input)
     }
 
@@ -104,8 +106,8 @@ impl Host for HostRef {
     fn logic(&self, slot: SlotId, _: Option<(Vec<i64>, Vec<i64>)>) {
         // Missing when the room changed meanwhile: then this is the old room's.
         let player = self.0.inputs.lock().unwrap().working.remove(&slot);
-        if let (Some((player, picked_up)), Some(logic)) = (player, self.0.ut.slot_logic(slot)) {
-            let _ = self.0.tx.send(Msg::Tracker { player, picked_up, logic: Box::new(logic) });
+        if let (Some((player, picked_up, items)), Some(logic)) = (player, self.0.ut.slot_logic(slot)) {
+            let _ = self.0.tx.send(Msg::Tracker { player, picked_up, items, logic: Box::new(logic) });
         }
     }
 }
@@ -206,9 +208,9 @@ pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: mpsc::U
         while let Some(msg) = rx.recv().await {
             match msg {
                 Msg::Room(room) => book.set_room(room),
-                Msg::Tracker { player, picked_up, logic } => {
+                Msg::Tracker { player, picked_up, items, logic } => {
                     failures = 0;
-                    book.tracker(player, picked_up, &logic);
+                    book.tracker(player, picked_up, items, &logic);
                 }
                 Msg::App { room, report } => book.app(room, &report),
                 Msg::Failed => {
@@ -261,11 +263,14 @@ struct Book {
     last: HashMap<Player, Value>,
     /// The item count of the last pickup an app announced.
     announced: HashMap<Player, u32>,
+    /// How many items a player had at the last result, so that the next one
+    /// can name what came since.
+    items: HashMap<Player, usize>,
 }
 
 impl Book {
     fn new(store: Store, notices: Notices, chat: Option<mpsc::UnboundedSender<(Player, String)>>) -> Self {
-        Self { store, notices, chat, room: None, seen: HashMap::new(), last: HashMap::new(), announced: HashMap::new() }
+        Self { store, notices, chat, room: None, seen: HashMap::new(), last: HashMap::new(), announced: HashMap::new(), items: HashMap::new() }
     }
 
     fn set_room(&mut self, room: i64) {
@@ -276,6 +281,7 @@ impl Book {
         self.seen.clear();
         self.last.clear();
         self.announced.clear();
+        self.items.clear();
         match self.store.stats(room) {
             Ok(players) => {
                 self.last.extend(players.into_iter().filter_map(|p| Some(((p.team, p.slot), p.logic?))));
@@ -284,7 +290,7 @@ impl Book {
         }
     }
 
-    fn tracker(&mut self, player: Player, picked_up: bool, logic: &SlotLogic) {
+    fn tracker(&mut self, player: Player, picked_up: bool, items: usize, logic: &SlotLogic) {
         if !logic.ok {
             self.seen.remove(&player);
             // An app's numbers beat none.
@@ -307,13 +313,14 @@ impl Book {
             "goal": logic.goal,
         });
         self.counts(player, data);
+        let had = self.items.insert(player, items);
         let before = self.seen.insert(player, in_logic);
         // Without a pickup (connecting, a new YAML, the bridge restarting)
         // this is only what there is to compare with next time.
         if let (true, Some(before)) = (picked_up, before) {
             let new = self.seen[&player].difference(&before).count();
             if new > 0 {
-                self.announce(player, new);
+                self.announce(player, new, had.unwrap_or(items)..items);
             }
         }
     }
@@ -327,9 +334,11 @@ impl Book {
         }
         let goal = r.goal.as_deref().filter(|g| matches!(*g, "in" | "break"));
         self.counts(player, json!({"source": "app", "in_logic": r.in_logic, "breaks": r.breaks, "out": r.out, "goal": goal}));
+        let items = r.items as usize;
+        let had = self.items.insert(player, items);
         if r.new > 0 && self.announced.get(&player).is_none_or(|items| r.items > *items) {
             self.announced.insert(player, r.items);
-            self.announce(player, r.new as usize);
+            self.announce(player, r.new as usize, had.unwrap_or(items)..items);
         }
     }
 
@@ -341,7 +350,8 @@ impl Book {
         self.last.insert(player, data);
     }
 
-    fn announce(&mut self, player: Player, new: usize) {
+    /// `items` are the ones that did it, by number.
+    fn announce(&mut self, player: Player, new: usize, items: Range<usize>) {
         let Some(room) = self.room else { return };
         // Whoever is done has no use for being told.
         let done = self.store.known(room).is_ok_and(|k| k.get(&player).is_some_and(|k| k.goal));
@@ -349,11 +359,19 @@ impl Book {
         if done {
             return;
         }
-        self.event("announce", player, &json!({"new": new}));
+        let mut found = self.store.items(room, player, items).unwrap_or_else(|e| {
+            log::error!("logic: {e}");
+            Vec::new()
+        });
+        // Only progression opens anything, unless a world marks it wrongly.
+        if found.iter().any(|f| f.progression) {
+            found.retain(|f| f.progression);
+        }
+        self.event("announce", player, &json!({"new": new, "items": found}));
         if let Some(chat) = &self.chat {
             let _ = chat.send((player, format!("{new} new {} in logic!", if new == 1 { "check" } else { "checks" })));
         }
-        self.notices.send(Notice::Logic { name, new });
+        self.notices.send(Notice::Logic { name, new, found });
     }
 
     fn event(&self, kind: &str, player: Player, data: &Value) {
@@ -392,29 +410,48 @@ mod tests {
 
     fn events(b: &Book, kind: &str) -> Vec<Value> {
         let q = EventQuery { kinds: vec![kind.into()], limit: 99, ..Default::default() };
-        b.store.events(b.room.unwrap(), &q).unwrap().into_iter().map(|e| e.data).collect()
+        b.store.events(b.room.unwrap(), &q).unwrap().into_iter().map(|e| e.data).collect::<Vec<_>>()
+    }
+
+    #[test]
+    fn names_what_opened_them() {
+        let mut b = book();
+        let item = |index: usize, name: &str, flags: i64, from: i64| json!({"index": index, "name": name, "flags": flags, "from": from, "from_name": format!("P{from}")});
+        b.tracker(ANA, false, 1, &logic(&[1], &[]));
+        // Three arrive, and a fourth after the tracker read them.
+        b.event("item", ANA, &json!({"list": [item(0, "Old", 1, 2), item(1, "Rock", 0, 2), item(2, "Hook", 1, 2)]}));
+        b.event("item", ANA, &json!({"list": [item(3, "Bow", 1, 1), item(4, "Later", 1, 2)]}));
+        b.tracker(ANA, true, 4, &logic(&[1, 2], &[]));
+        b.tracker(ANA, true, 5, &logic(&[1, 2, 3], &[]));
+        assert_eq!(
+            events(&b, "announce"),
+            [
+                json!({"new": 1, "items": [{"item": "Hook", "by": "P2", "own": false}, {"item": "Bow", "by": "P1", "own": true}]}),
+                json!({"new": 1, "items": [{"item": "Later", "by": "P2", "own": false}]}),
+            ]
+        );
     }
 
     #[test]
     fn announces_only_what_a_pickup_added() {
         let mut b = book();
         // The first result is only a baseline, even right after a pickup.
-        b.tracker(ANA, true, &logic(&[1, 2], &[]));
+        b.tracker(ANA, true, 0, &logic(&[1, 2], &[]));
         // Something else changed it.
-        b.tracker(ANA, false, &logic(&[1, 2, 3], &[]));
+        b.tracker(ANA, false, 0, &logic(&[1, 2, 3], &[]));
         assert!(events(&b, "announce").is_empty());
         // 2 was checked, 4 and 5 are new, 6 only with a sequence break.
-        b.tracker(ANA, true, &logic(&[1, 3, 4, 5], &[6]));
-        b.tracker(ANA, true, &logic(&[1, 3, 4, 5], &[6]));
-        assert_eq!(events(&b, "announce"), [json!({"new": 2})]);
+        b.tracker(ANA, true, 0, &logic(&[1, 3, 4, 5], &[6]));
+        b.tracker(ANA, true, 0, &logic(&[1, 3, 4, 5], &[6]));
+        assert_eq!(events(&b, "announce"), [json!({"new": 2, "items": []})]);
         // From sequence break to in logic counts.
-        b.tracker(ANA, true, &logic(&[1, 3, 4, 5, 6], &[]));
+        b.tracker(ANA, true, 0, &logic(&[1, 3, 4, 5, 6], &[]));
         assert_eq!(events(&b, "announce").len(), 2);
         // Counts are recorded only when they change.
         assert_eq!(events(&b, "logic").len(), 4);
         // Not once they are done.
         b.event("goal", ANA, &json!({}));
-        b.tracker(ANA, true, &logic(&[1, 9], &[]));
+        b.tracker(ANA, true, 0, &logic(&[1, 9], &[]));
         assert_eq!(events(&b, "announce").len(), 2);
     }
 
@@ -423,18 +460,18 @@ mod tests {
         let mut b = book();
         let room = b.room.unwrap();
         let report = |new, items| AppLogic { team: 0, slot: 1, in_logic: 4, breaks: 0, out: 5, goal: None, new, items };
-        b.tracker(ANA, false, &SlotLogic { needs_yaml: true, ..Default::default() });
+        b.tracker(ANA, false, 0, &SlotLogic { needs_yaml: true, ..Default::default() });
         b.app(room, &report(0, 1));
         b.app(room, &report(3, 2));
         // The same pickup from another app, then the next one.
         b.app(room, &report(3, 2));
         b.app(room, &report(1, 3));
-        assert_eq!(events(&b, "announce"), [json!({"new": 3}), json!({"new": 1})]);
+        assert_eq!(events(&b, "announce"), [json!({"new": 3, "items": []}), json!({"new": 1, "items": []})]);
         assert_eq!(b.last[&ANA]["source"], "app");
         // A failure here does not hide the app's numbers; success replaces them.
-        b.tracker(ANA, false, &SlotLogic { needs_yaml: true, ..Default::default() });
+        b.tracker(ANA, false, 0, &SlotLogic { needs_yaml: true, ..Default::default() });
         assert_eq!(b.last[&ANA]["source"], "app");
-        b.tracker(ANA, false, &logic(&[1], &[]));
+        b.tracker(ANA, false, 0, &logic(&[1], &[]));
         b.app(room, &report(5, 9));
         assert_eq!(b.last[&ANA]["in_logic"], 1);
         assert_eq!(events(&b, "announce").len(), 2);

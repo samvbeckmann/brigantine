@@ -330,7 +330,7 @@
   {#if !packMode && status && (status.state !== "ready" || status.bridge !== "current")}
     <div class="status">
       {#if !status.ap_dir}
-        <p>No Archipelago install found. Set its folder under Panels ▸ Archipelago folder.</p>
+        <p>No Archipelago install found. Set its folder under Options ▸ Archipelago folder.</p>
       {:else if !status.ut_installed}
         <p>Universal Tracker is not installed in {status.ap_dir}. Add <code>tracker.apworld</code> to its <code>custom_worlds</code> folder, then retry.</p>
         <button onclick={() => ut.refresh()}>Retry</button>

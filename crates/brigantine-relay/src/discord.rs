@@ -11,15 +11,19 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::settings::Live;
+use crate::store::{Found, Store};
 
 const GATHER: Duration = Duration::from_secs(2);
 /// Discord allows 2000 characters.
 const MAX_LEN: usize = 1900;
 const ATTEMPTS: u32 = 5;
+/// Items named per player; a release can send dozens.
+const MAX_ITEMS: usize = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
-    Logic { name: String, new: usize },
+    /// New checks in logic, and the items that opened them.
+    Logic { name: String, new: usize, found: Vec<Found> },
     Goal { name: String, game: String },
     /// Everyone has reached their goal.
     Finished,
@@ -52,7 +56,7 @@ fn base(public_url: &str) -> Value {
     base
 }
 
-pub fn start(live: Live, public_url: &str) -> Notices {
+pub fn start(live: Live, store: Store, public_url: &str) -> Notices {
     let base = base(public_url);
     let (tx, mut rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
@@ -63,9 +67,17 @@ pub fn start(live: Live, public_url: &str) -> Notices {
                 batch.push(n);
             }
             let now = live.get();
-            let Some(webhook) = now.webhook else { continue };
+            let Some(webhook) = now.webhook.clone() else { continue };
             batch.retain(|n| if matches!(n, Notice::Logic { .. }) { now.post_logic } else { now.post_goals });
-            let tagged = now.players.into_iter().filter(|(_, l)| l.tag).map(|(name, l)| (name, l.user_id)).collect();
+            // Only this room's slots: the settings remember older rooms' too.
+            let slots = store.active_room().and_then(|r| r.map_or(Ok(Vec::new()), |r| store.stats(r.id))).unwrap_or_default();
+            let tagged = slots
+                .into_iter()
+                .filter_map(|p| {
+                    let link = now.link(&p.name).filter(|l| l.tag)?;
+                    Some((p.name, link.user_id.clone()))
+                })
+                .collect();
             for (content, users) in messages(&batch, &tagged) {
                 let mut body = base.clone();
                 body["content"] = json!(content);
@@ -119,34 +131,83 @@ fn plain(s: &str) -> String {
     out
 }
 
-/// The posts for a batch: text, and the ids each may tag.
+/// Who found what: "**Mal** found their **Hook** and **Bow**. They found their **Key**."
+fn finds(found: &[Found]) -> String {
+    // By finder, in order, with repeats counted.
+    let mut by: Vec<(&Found, Vec<(&str, usize)>)> = Vec::new();
+    let mut named = 0;
+    let mut more = 0;
+    for f in found {
+        let group = by.iter().position(|(g, _)| (g.own, &g.by) == (f.own, &f.by));
+        if let Some((_, n)) = group.and_then(|g| by[g].1.iter_mut().find(|(item, _)| *item == f.item)) {
+            *n += 1;
+            continue;
+        }
+        if named == MAX_ITEMS {
+            more += 1;
+            continue;
+        }
+        named += 1;
+        match group {
+            Some(g) => by[g].1.push((&f.item, 1)),
+            None => by.push((f, vec![(&f.item, 1)])),
+        }
+    }
+    let mut out = String::new();
+    for (f, items) in by {
+        let items: Vec<String> =
+            items.iter().map(|(item, n)| if *n > 1 { format!("**{}** ×{n}", plain(item)) } else { format!("**{}**", plain(item)) }).collect();
+        let items = match items.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => items.concat(),
+        };
+        out += &match &f.by {
+            _ if f.own => format!(" They found their {items}."),
+            Some(by) => format!(" **{}** found their {items}.", plain(by)),
+            None => format!(" The server sent their {items}."),
+        };
+    }
+    if more > 0 {
+        out += &format!(" And {more} more.");
+    }
+    out
+}
+
+/// The posts for a batch: text, and the ids each may tag. `players` are the
+/// room's slots whose player is tagged.
 fn messages(batch: &[Notice], players: &HashMap<String, String>) -> Vec<(String, Vec<String>)> {
     let id = |name: &str| players.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, id)| id.clone());
     // One line per player for checks, however many pickups it was.
     let mut merged: Vec<Notice> = Vec::new();
     for n in batch {
-        if let Notice::Logic { name, new } = n
-            && let Some(Notice::Logic { new: sum, .. }) =
+        if let Notice::Logic { name, new, found } = n
+            && let Some(Notice::Logic { new: sum, found: all, .. }) =
                 merged.iter_mut().find(|m| matches!(m, Notice::Logic { name: other, .. } if other == name))
         {
             *sum += new;
+            all.extend(found.iter().cloned());
             continue;
         }
         merged.push(n.clone());
     }
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for n in merged {
-        let (name, line) = match &n {
-            Notice::Logic { name, new } => {
-                (Some(name), format!("**{}** has **{new} new {}** in logic!", plain(name), if *new == 1 { "check" } else { "checks" }))
-            }
-            Notice::Goal { name, game } => (Some(name), format!("🏆 **{}** reached their goal in {}!", plain(name), plain(game))),
-            Notice::Finished => (None, "🎉 Everyone has reached their goal!".to_owned()),
+        let user = match &n {
+            Notice::Logic { name, .. } | Notice::Goal { name, .. } => id(name),
+            Notice::Finished => None,
         };
-        let user = name.and_then(|n| id(n));
-        let line = match &user {
-            Some(id) => format!("<@{id}> {line}"),
-            None => line,
+        // The tag says who, unless they play several slots.
+        let who = |name: &str| match &user {
+            Some(id) if players.values().filter(|u| *u == id).count() == 1 => format!("<@{id}>"),
+            Some(id) => format!("<@{id}> (**{}**)", plain(name)),
+            None => format!("**{}**", plain(name)),
+        };
+        let line = match &n {
+            Notice::Logic { name, new, found } => {
+                format!("{} has **{new} new {}** in logic!{}", who(name), if *new == 1 { "check" } else { "checks" }, finds(found))
+            }
+            Notice::Goal { name, game } => format!("🏆 {} reached their goal in {}!", who(name), plain(game)),
+            Notice::Finished => "🎉 Everyone has reached their goal!".to_owned(),
         };
         match out.last_mut() {
             Some((text, users)) if text.chars().count() + line.chars().count() < MAX_LEN => {
@@ -216,7 +277,7 @@ mod tests {
     use super::*;
 
     fn logic(name: &str, new: usize) -> Notice {
-        Notice::Logic { name: name.into(), new }
+        Notice::Logic { name: name.into(), new, found: Vec::new() }
     }
 
     #[test]
@@ -229,10 +290,22 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(
             got[0].0,
-            "<@123456789012345678> **mal** has **5 new checks** in logic!\n**Dave** has **1 new check** in logic!\n\
-             <@123456789012345678> 🏆 **mal** reached their goal in Hades!\n🎉 Everyone has reached their goal!"
+            "<@123456789012345678> has **5 new checks** in logic!\n**Dave** has **1 new check** in logic!\n\
+             🏆 <@123456789012345678> reached their goal in Hades!\n🎉 Everyone has reached their goal!"
         );
         assert_eq!(got[0].1, ["123456789012345678"]);
+    }
+
+    #[test]
+    fn says_what_was_found_and_by_whom() {
+        let f = |item: &str, by: Option<&str>| Found { item: item.into(), by: by.map(Into::into), own: by == Some("Mal"), progression: true };
+        let found = vec![f("Hook", Some("Dave")), f("Key", Some("Mal")), f("Bow", Some("Dave")), f("Hook", Some("Dave")), f("Map", None)];
+        // Two slots of the same person are told apart by name.
+        let players = HashMap::from([("Mal".to_owned(), "1".to_owned()), ("Alt".to_owned(), "1".to_owned())]);
+        let (text, _) = messages(&[Notice::Logic { name: "Mal".into(), new: 2, found }], &players).remove(0);
+        assert_eq!(text, "<@1> (**Mal**) has **2 new checks** in logic! **Dave** found their **Hook** ×2 and **Bow**. They found their **Key**. The server sent their **Map**.");
+        let many: Vec<_> = (0..40).map(|i| f(&format!("Item {i}"), Some("Dave"))).collect();
+        assert!(finds(&many).ends_with("and **Item 4**. And 35 more."), "{}", finds(&many));
     }
 
     #[test]

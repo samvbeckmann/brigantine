@@ -81,7 +81,7 @@ async fn follow(path: &Path) -> Result<(), String> {
     store.added = Some(added);
     let (status, status_rx) = watch::channel(Status::Connecting);
     let (online, online_rx) = watch::channel(HashSet::new());
-    let notices = discord::start(live.clone(), &public_url);
+    let notices = discord::start(live.clone(), open(&config)?, &public_url);
     let (chat_tx, chat) = tokio::sync::mpsc::unbounded_channel();
     let mut logic_store = open(&config)?;
     logic_store.added = store.added.clone();

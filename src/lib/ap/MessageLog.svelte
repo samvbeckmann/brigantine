@@ -2,8 +2,9 @@
   // A scrolling, filterable list of log entries. Stays pinned to the newest
   // message unless the user has scrolled up.
   import { tick } from "svelte";
+  import Skull from "@lucide/svelte/icons/skull";
   import Parts from "./Parts.svelte";
-  import { partsText, type LogEntry } from "./types";
+  import { partsText, type LogEntry, type Part } from "./types";
   import { relay } from "../relay/store.svelte";
 
   let {
@@ -38,6 +39,13 @@
   }
 
   const fmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+  /** A death's text starts with a "☠", in the relay's records too; the
+   *  graph's skull is drawn instead. */
+  function withoutSkull(parts: Part[]): Part[] {
+    const [first, ...rest] = parts;
+    return first?.type === "text" && first.text.startsWith("☠") ? [{ ...first, text: first.text.slice(1).trimStart() }, ...rest] : parts;
+  }
 
   function onScroll() {
     // A hidden tab has no height; ignore it so it stays pinned to the newest.
@@ -79,7 +87,7 @@
       {#if !e.past && shown[i - 1]?.past}<div class="divider">You connected</div>{/if}
       <div class="row kind-{e.kind}" class:past={e.past}>
         <span class="time num">{fmt.format(e.time)}</span>
-        <span class="text"><Parts parts={e.parts} /></span>
+        <span class="text">{#if e.kind === "death_link"}<span class="skull"><Skull size={14} aria-hidden="true" /></span><Parts parts={withoutSkull(e.parts)} />{:else}<Parts parts={e.parts} />{/if}</span>
       </div>
     {:else}
       <p class="empty">{filter ? "No messages match the filter." : empty}</p>
@@ -157,6 +165,12 @@
   }
   .kind-death_link .text {
     color: #e2847a;
+  }
+  .skull {
+    display: inline-block;
+    margin-right: var(--space-1);
+    vertical-align: -0.125em;
+    line-height: 1;
   }
   .kind-command .text {
     color: #b7c4d4;
