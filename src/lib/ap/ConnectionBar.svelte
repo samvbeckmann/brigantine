@@ -435,7 +435,7 @@
     cursor: pointer;
   }
   .chip .name.me {
-    color: var(--accent);
+    color: var(--you);
     font-weight: 600;
   }
   /* Hangs under the connect form rather than taking room in the bar. */

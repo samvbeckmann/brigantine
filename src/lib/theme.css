@@ -61,12 +61,15 @@
   --text: #e4e4e7;
   --text-dim: #8b8b93;
   --text-faint: #5c5c64;
-  /* Teal: your own slots, the open or active control, the one primary
-     action, focus. Kept apart from every logic color. */
+  /* Teal: the open or active control, the one primary action, focus.
+     Kept apart from every logic color. */
   --accent: #4fb3c8;
   --accent-hover: #6cc4d6;
   /* Text on an accent fill. */
   --accent-text: #06222a;
+  /* You: your own slots' names and your place on the map, in Archipelago's
+     own magenta for "you". */
+  --you: #ee77ee;
   --font-ui: "Figtree", "Segoe UI", system-ui, sans-serif;
   --font-serif: "Libre Baskerville", Georgia, serif;
   /* Numbers that change (counts, progress, times): monospaced, so they
@@ -112,7 +115,7 @@
   --excluded: #a77bf3;
   /* Hints: marks, notes and pin glows. One hue, apart from every logic
      state; a hint's priority is said in words. */
-  --hint: #f07ab8;
+  --hint: #8b93ff;
   /* The feed's "new checks in logic" line. */
   --logic-note: #f5913e;
 
@@ -252,10 +255,9 @@ button.primary:not(:disabled):hover {
   color: var(--text);
   font-weight: 600;
 }
-/* Your own slots: the app's accent, not Archipelago's magenta, which sat
-   too close to the hint pink. */
+/* Your own slots: Archipelago's magenta, as its own clients show you. */
 .player.me {
-  color: var(--accent);
+  color: var(--you);
   font-weight: 600;
 }
 /* Toned down a little from Archipelago's own, to sit on the grays. */
