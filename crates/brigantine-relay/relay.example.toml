@@ -1,4 +1,8 @@
 # Copy to relay.toml and run: brigantine-relay relay.toml
+#
+# The first start prints a link to choose the admin page's password. The room,
+# Discord, chat and tags below are only read that first time; after that,
+# change them on the admin page. All of them can also be left out here.
 
 # Where the history database and cached game data go, relative to this file.
 data_dir = "relay-data"

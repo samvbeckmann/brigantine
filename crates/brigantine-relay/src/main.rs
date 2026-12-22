@@ -5,38 +5,49 @@
 //! brigantine-relay CONFIG          follow the room until stopped
 //! brigantine-relay CONFIG stats    print what is recorded
 //! brigantine-relay CONFIG link     make a new link to the room for Brigantine
+//! brigantine-relay CONFIG admin    make a link that sets a new admin password
 //! ```
 
+mod admin;
 mod api;
 mod config;
+mod control;
 mod discord;
 mod logic;
+mod logs;
 mod recorder;
+mod settings;
 mod source;
 mod store;
 mod worker;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use brigantine_ap::DataPackageCache;
 use tokio::sync::watch;
 
+use admin::Admin;
 use config::Config;
+use control::Control;
+use settings::Live;
 use source::Source;
 use store::Store;
 use worker::{Status, Worker};
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    logs::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [config] => follow(Path::new(config)).await,
         [config, "stats"] => stats(Path::new(config)),
         [config, "link"] => link(Path::new(config)),
-        _ => Err("usage: brigantine-relay CONFIG [stats | link]".into()),
+        [config, "admin"] => new_admin(Path::new(config)),
+        _ => Err("usage: brigantine-relay CONFIG [stats | link | admin]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -55,36 +66,86 @@ fn open(config: &Config) -> Result<Store, String> {
 
 async fn follow(path: &Path) -> Result<(), String> {
     let config = Config::load(path)?;
-    let source = Source::new(&config.room)?;
+    let db = |e: rusqlite::Error| format!("history database: {e}");
     let mut store = open(&config)?;
+    let live = Live::load(&store, &config).map_err(db)?;
+    let public_url = config.server.public_url.clone();
+    let env_password: Option<Arc<str>> =
+        std::env::var("BRIGANTINE_ADMIN_PASSWORD").ok().filter(|p| !p.is_empty()).map(Into::into);
+    if env_password.is_none() && !admin::has_password(&store).map_err(db)? {
+        // Printed, not logged: the log also shows on the admin page.
+        println!("Choose the admin page's password here: {}", admin::setup_link(&store, &public_url)?);
+    }
+
     let (added, events) = watch::channel(0);
     store.added = Some(added);
     let (status, status_rx) = watch::channel(Status::Connecting);
-    let notices = discord::start(config.discord.clone(), &config.server.public_url)?;
+    let (online, online_rx) = watch::channel(HashSet::new());
+    let notices = discord::start(live.clone(), &public_url);
     let (chat_tx, chat) = tokio::sync::mpsc::unbounded_channel();
     let mut logic_store = open(&config)?;
     logic_store.added = store.added.clone();
-    let logic = logic::start(&config.logic, logic_store, notices.clone(), config.logic.chat.then_some(chat_tx));
-    let api = api::Api::new(open(&config)?, events, status_rx, logic.clone());
+    let logic = logic::start(&config.logic, logic_store, notices.clone(), chat_tx);
+    let (control, orders) = Control::new();
+    let admin = Admin {
+        api: api::Api::new(open(&config)?, events, status_rx, logic.clone()),
+        control,
+        live: live.clone(),
+        logic: logic.clone(),
+        online: online_rx,
+        public_url: public_url.clone(),
+        env_password,
+        tries: Arc::new(tokio::sync::Semaphore::new(4)),
+    };
     let listener = tokio::net::TcpListener::bind(&config.server.listen)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", config.server.listen))?;
-    log::info!("listening on {}", config.server.listen);
-    let (stop_tx, stop) = watch::channel(false);
+    log::info!("listening on {}; the admin page is {}/admin", config.server.listen, public_url.trim_end_matches('/'));
+    let (quit_tx, quit) = watch::channel(false);
     tokio::spawn(async move {
         stop_signal().await;
         log::info!("stopping");
-        let _ = stop_tx.send(true);
+        let _ = quit_tx.send(true);
     });
-    let cache = Arc::new(DataPackageCache::new(config.data_dir.join("datapackages")));
-    let worker = Worker { status, store, source, password: config.room.password, cache, stop, logic: logic.clone(), notices, chat };
+    tokio::spawn(tidy(open(&config)?, live.clone()));
+    let worker = Worker {
+        status,
+        online,
+        live,
+        store,
+        // Both come from the settings, for each visit.
+        source: Source::Server { address: String::new(), slot: String::new() },
+        password: String::new(),
+        cache: Arc::new(DataPackageCache::new(config.data_dir.join("datapackages"))),
+        stop: quit.clone(),
+        logic: logic.clone(),
+        notices,
+        chat,
+    };
     // Stopping the worker ends the process, and with it the API.
     let result = tokio::select! {
-        r = worker.run() => r,
-        r = axum::serve(listener, api.router()) => r.map_err(|e| format!("API: {e}")),
+        r = control::supervise(worker, orders, quit) => r,
+        r = axum::serve(listener, admin.router()) => r.map_err(|e| format!("API: {e}")),
     };
     logic.shut_down().await;
     result
+}
+
+/// Deletes archived rooms once they have been kept long enough.
+async fn tidy(store: Store, live: Live) {
+    let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
+    loop {
+        hourly.tick().await;
+        let days = i64::from(live.get().keep_days);
+        if days == 0 {
+            continue;
+        }
+        match store.delete_archived_before(worker::now_ms() - days * 24 * 60 * 60 * 1000) {
+            Ok(0) => {}
+            Ok(n) => log::info!("deleted {n} rooms archived more than {days} days ago"),
+            Err(e) => log::error!("could not delete old rooms: {e}"),
+        }
+    }
 }
 
 /// Ctrl+C, or the terminate signal containers are stopped with.
@@ -110,9 +171,17 @@ fn link(path: &Path) -> Result<(), String> {
     let db = |e: rusqlite::Error| e.to_string();
     let room = store.active_room().map_err(db)?.ok_or("no room yet: run the relay until it has connected once")?;
     let token = api::new_token()?;
-    store.set_token(room.id, &api::hash(&token)).map_err(db)?;
+    store.set_token(room.id, &api::hash(&token), &token).map_err(db)?;
     println!("{}/r/{}#{token}", config.server.public_url.trim_end_matches('/'), room.id);
     eprintln!("Paste this link into Brigantine, under Options > Relay. Earlier links to this room no longer work.");
+    Ok(())
+}
+
+/// Makes a link that sets the admin password, also over a forgotten one.
+fn new_admin(path: &Path) -> Result<(), String> {
+    let config = Config::load(path)?;
+    println!("{}", admin::setup_link(&open(&config)?, &config.server.public_url)?);
+    eprintln!("Open this link within a day to choose the admin password. It works once.");
     Ok(())
 }
 

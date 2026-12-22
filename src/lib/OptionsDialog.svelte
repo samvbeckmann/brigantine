@@ -30,6 +30,8 @@
       const s = relay.status;
       if (s?.state === "sleeping") return "Connected. The room is asleep; the relay rejoins when a player wakes it.";
       if (s?.state === "reconnecting") return "Connected, but the relay has lost the room and is looking for it.";
+      if (s?.state === "paused") return "Connected. The relay is paused, so nothing new is recorded.";
+      if (s?.state === "failed" || s?.state === "idle") return "Connected, but the relay can't follow the room. Whoever runs it needs to look at its admin page.";
       if (s?.state === "archived") return "Connected. This room is archived, so nothing new is recorded.";
       return `Connected. Recording ${relay.players.length} players.`;
     }

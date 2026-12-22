@@ -47,8 +47,8 @@ fn hex(bytes: &[u8]) -> String {
 
 type Players = Arc<Vec<PlayerStats>>;
 
-struct Inner {
-    store: Store,
+pub struct Inner {
+    pub store: Store,
     /// Player stats as of (room, last event), shared by every reader.
     stats: Option<(i64, i64, Players)>,
 }
@@ -58,12 +58,16 @@ pub struct Api {
     /// The API's own database connection, apart from the recorder's.
     inner: Arc<Mutex<Inner>>,
     events: watch::Receiver<i64>,
-    status: watch::Receiver<Status>,
+    pub status: watch::Receiver<Status>,
     logic: Logic,
 }
 
-enum ApiError {
+pub enum ApiError {
     Denied,
+    /// Something the admin page can put right.
+    Bad(String),
+    Missing,
+    Busy,
     Database(String),
 }
 
@@ -78,6 +82,9 @@ impl IntoResponse for ApiError {
         match self {
             // The same answer for a wrong token and an unknown room.
             Self::Denied => (StatusCode::UNAUTHORIZED, Json(json!({"error": DENIED}))).into_response(),
+            Self::Bad(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+            Self::Missing => (StatusCode::NOT_FOUND, Json(json!({"error": "There is no such thing here."}))).into_response(),
+            Self::Busy => (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "Too many tries. Wait a moment."}))).into_response(),
             Self::Database(e) => {
                 log::error!("API: {e}");
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "the relay's database failed"}))).into_response()
@@ -128,7 +135,7 @@ impl Api {
     }
 
     /// Runs a database read off the async threads.
-    async fn read<T: Send + 'static>(
+    pub async fn read<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Inner) -> rusqlite::Result<T> + Send + 'static,
     ) -> Result<T, ApiError> {
@@ -144,7 +151,7 @@ impl Api {
         self.read(move |i| i.store.room_for(id, &hash)).await?.ok_or(ApiError::Denied)
     }
 
-    async fn players(&self, room: i64) -> Result<Players, ApiError> {
+    pub async fn players(&self, room: i64) -> Result<Players, ApiError> {
         self.read(move |i| {
             let last = i.store.last_event(room)?;
             if let Some((r, e, players)) = &i.stats
@@ -202,11 +209,11 @@ async fn live(State(api): State<Api>, Path(id): Path<i64>, ws: WebSocketUpgrade)
             && let Some(e) = e
         {
             let (denied, error) = match e {
-                ApiError::Denied => (true, DENIED.to_owned()),
                 ApiError::Database(e) => {
                     log::error!("API: {e}");
                     (false, "the relay's database failed".to_owned())
                 }
+                _ => (true, DENIED.to_owned()),
             };
             let _ = send(&mut socket, &json!({"type": "error", "error": error, "denied": denied})).await;
         }

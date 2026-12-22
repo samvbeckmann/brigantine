@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use brigantine_ap::{SlotId, UtInput};
-use brigantine_ut::{Host, RunState, SlotLogic, UtManager, UtSnapshot};
+use brigantine_ut::{Host, RunState, SlotLogic, UtManager, UtSnapshot, UtStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -62,7 +62,7 @@ struct Inputs {
     /// Universal Tracker last read it.
     slots: HashMap<SlotId, (UtInput, bool)>,
     /// Slots being worked on: whether a pickup led to it.
-    working: HashMap<SlotId, bool>,
+    working: HashMap<SlotId, (Player, bool)>,
 }
 
 struct RelayHost {
@@ -84,7 +84,7 @@ impl Host for HostRef {
         let mut i = self.0.inputs.lock().unwrap();
         let (input, picked_up) = i.slots.get_mut(&slot)?;
         let (input, picked_up) = (input.clone(), std::mem::take(picked_up));
-        i.working.insert(slot, picked_up);
+        i.working.insert(slot, ((input.team, input.slot), picked_up));
         Some(input)
     }
 
@@ -102,11 +102,8 @@ impl Host for HostRef {
     }
 
     fn logic(&self, slot: SlotId, _: Option<(Vec<i64>, Vec<i64>)>) {
-        let player = {
-            let mut i = self.0.inputs.lock().unwrap();
-            let picked_up = i.working.remove(&slot).unwrap_or(false);
-            i.slots.get(&slot).map(|(input, _)| ((input.team, input.slot), picked_up))
-        };
+        // Missing when the room changed meanwhile: then this is the old room's.
+        let player = self.0.inputs.lock().unwrap().working.remove(&slot);
         if let (Some((player, picked_up)), Some(logic)) = (player, self.0.ut.slot_logic(slot)) {
             let _ = self.0.tx.send(Msg::Tracker { player, picked_up, logic: Box::new(logic) });
         }
@@ -126,7 +123,11 @@ impl Logic {
         if let Some(h) = &self.host {
             let mut i = h.inputs.lock().unwrap();
             if i.room != Some(room) {
-                *i = Inputs { room: Some(room), ..Default::default() };
+                let old = std::mem::replace(&mut *i, Inputs { room: Some(room), ..Default::default() });
+                drop(i);
+                for id in old.slots.into_keys() {
+                    h.ut.slot_removed(id);
+                }
             }
         }
         let _ = self.tx.send(Msg::Room(room));
@@ -148,6 +149,29 @@ impl Logic {
         let _ = self.tx.send(Msg::App { room, report });
     }
 
+    /// Starts the bridge over, to read apworlds and YAMLs again.
+    pub fn restart(&self) {
+        if let Some(h) = &self.host {
+            h.ut.start();
+        }
+    }
+
+    /// How the bridge is doing; None when logic is turned off.
+    pub fn status(&self) -> Option<UtStatus> {
+        self.host.as_ref().map(|h| h.ut.snapshot().status)
+    }
+
+    /// Why a slot has no logic from here, for the admin.
+    pub fn error(&self, player: Player) -> Option<String> {
+        self.host.as_ref()?.ut.slot_logic(ut_id(player)).filter(|l| !l.ok)?.error
+    }
+
+    /// The Archipelago install in use.
+    pub fn install_dir(&self) -> Option<std::path::PathBuf> {
+        let h = self.host.as_ref()?;
+        brigantine_ut::install::find_ap(&h.dir, &brigantine_ut::install::default_python()).map(|l| l.dir)
+    }
+
     /// Stops the bridge process.
     pub async fn shut_down(&self) {
         if let Some(h) = &self.host {
@@ -162,7 +186,7 @@ impl Logic {
     }
 }
 
-pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: Option<mpsc::UnboundedSender<(Player, String)>>) -> Logic {
+pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: mpsc::UnboundedSender<(Player, String)>) -> Logic {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let host = config.enabled.then(|| {
         let host = Arc::new(RelayHost {
@@ -176,7 +200,7 @@ pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: Option<
         host
     });
     let logic = Logic { host: host.clone(), tx };
-    let mut book = Book::new(store, notices, chat);
+    let mut book = Book::new(store, notices, Some(chat));
     tokio::spawn(async move {
         let mut failures = 0;
         while let Some(msg) = rx.recv().await {

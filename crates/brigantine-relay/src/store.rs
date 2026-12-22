@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     created   INTEGER NOT NULL,
     archived  INTEGER,
     last_seen INTEGER,
-    token     TEXT
+    token     TEXT,
+    link      TEXT
 );
 CREATE TABLE IF NOT EXISTS slots (
     room  INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -45,6 +46,14 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_by_room ON events (room, id);
 CREATE INDEX IF NOT EXISTS events_by_kind ON events (room, kind, id);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token   TEXT PRIMARY KEY,
+    expires INTEGER NOT NULL
+);
 PRAGMA user_version = 1;
 ";
 
@@ -124,6 +133,17 @@ fn room_row(r: &rusqlite::Row) -> Result<Room> {
     Ok(Room { id: r.get(0)?, source: r.get(1)?, seed: r.get(2)?, created: r.get(3)?, archived: r.get(4)?, last_seen: r.get(5)? })
 }
 
+fn event_row(r: &rusqlite::Row) -> Result<Event> {
+    Ok(Event {
+        id: r.get(0)?,
+        time: r.get(1)?,
+        kind: r.get(2)?,
+        team: r.get(3)?,
+        slot: r.get(4)?,
+        data: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+    })
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
@@ -137,6 +157,10 @@ impl Store {
         // Databases from before rooms had links.
         if db.prepare("SELECT token FROM rooms").is_err() {
             db.execute_batch("ALTER TABLE rooms ADD COLUMN token TEXT")?;
+        }
+        // And from before the admin page, which shows them again.
+        if db.prepare("SELECT link FROM rooms").is_err() {
+            db.execute_batch("ALTER TABLE rooms ADD COLUMN link TEXT")?;
         }
         Ok(Self { db, added: None })
     }
@@ -154,8 +178,71 @@ impl Store {
     }
 
     /// Replaces a room's read token; links with the old one stop working.
-    pub fn set_token(&self, room: i64, token_hash: &str) -> Result<()> {
-        self.db.execute("UPDATE rooms SET token = ?2 WHERE id = ?1", params![room, token_hash]).map(|_| ())
+    /// False when there is no such room.
+    pub fn set_token(&self, room: i64, token_hash: &str, token: &str) -> Result<bool> {
+        self.db.execute("UPDATE rooms SET token = ?2, link = ?3 WHERE id = ?1", params![room, token_hash, token]).map(|n| n > 0)
+    }
+
+    /// The room's read token, and whether it has one. Tokens from before
+    /// the admin page are known only by their hash.
+    pub fn token(&self, room: i64) -> Result<(Option<String>, bool)> {
+        self.db.query_row("SELECT link, token IS NOT NULL FROM rooms WHERE id = ?1", [room], |r| Ok((r.get(0)?, r.get(1)?)))
+    }
+
+    /// A stored setting. A value that no longer reads counts as missing.
+    pub fn get<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        let text: Option<String> =
+            self.db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
+    }
+
+    pub fn set(&self, key: &str, value: &impl Serialize) -> Result<()> {
+        let text = serde_json::to_string(value).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+        self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", params![key, text]).map(|_| ())
+    }
+
+    pub fn add_session(&self, token_hash: &str, expires: i64, now: i64) -> Result<()> {
+        self.db.execute("DELETE FROM sessions WHERE expires < ?1", [now])?;
+        self.db.execute("INSERT INTO sessions (token, expires) VALUES (?1, ?2)", params![token_hash, expires]).map(|_| ())
+    }
+
+    pub fn has_session(&self, token_hash: &str, now: i64) -> Result<bool> {
+        self.db.query_row("SELECT EXISTS (SELECT 1 FROM sessions WHERE token = ?1 AND expires >= ?2)", params![token_hash, now], |r| r.get(0))
+    }
+
+    /// Signs one session out, or all of them.
+    pub fn end_sessions(&self, token_hash: Option<&str>) -> Result<()> {
+        self.db.execute("DELETE FROM sessions WHERE ?1 IS NULL OR token = ?1", [token_hash]).map(|_| ())
+    }
+
+    /// Archives the active room unless it is the one at `source`.
+    pub fn archive_except(&self, source: Option<&str>, now: i64) -> Result<()> {
+        self.db
+            .execute("UPDATE rooms SET archived = ?2 WHERE archived IS NULL AND (?1 IS NULL OR source <> ?1)", params![source, now])
+            .map(|_| ())
+    }
+
+    /// Archived rooms, newest first.
+    pub fn archived_rooms(&self) -> Result<Vec<Room>> {
+        self.db.prepare(&format!("{ROOM} WHERE archived IS NOT NULL ORDER BY archived DESC"))?.query_map([], room_row)?.collect()
+    }
+
+    /// Deletes a room with its history. The active room is left alone.
+    pub fn delete_room(&self, id: i64) -> Result<bool> {
+        self.db.execute("DELETE FROM rooms WHERE id = ?1 AND archived IS NOT NULL", [id]).map(|n| n > 0)
+    }
+
+    /// Deletes rooms archived before a time; returns how many.
+    pub fn delete_archived_before(&self, time: i64) -> Result<usize> {
+        self.db.execute("DELETE FROM rooms WHERE archived < ?1", [time])
+    }
+
+    /// The newest events, newest first.
+    pub fn recent(&self, room: i64, limit: usize) -> Result<Vec<Event>> {
+        self.db
+            .prepare("SELECT id, time, kind, team, slot, data FROM events WHERE room = ?1 ORDER BY id DESC LIMIT ?2")?
+            .query_map(params![room, limit as i64], event_row)?
+            .collect()
     }
 
     pub fn events(&self, room: i64, q: &EventQuery) -> Result<Vec<Event>> {
@@ -167,16 +254,7 @@ impl Store {
                    AND (kind <> 'message' OR id > ?5)
                  ORDER BY id LIMIT ?4",
             )?
-            .query_map(params![room, q.since, kinds, q.limit as i64, q.messages_after], |r| {
-                Ok(Event {
-                    id: r.get(0)?,
-                    time: r.get(1)?,
-                    kind: r.get(2)?,
-                    team: r.get(3)?,
-                    slot: r.get(4)?,
-                    data: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
-                })
-            })?
+            .query_map(params![room, q.since, kinds, q.limit as i64, q.messages_after], event_row)?
             .collect()
     }
 
@@ -412,10 +490,11 @@ mod tests {
         let a = s.open_room("x:1", "A", 0).unwrap().id;
         let b = s.open_room("x:1", "B", 0).unwrap().id;
         assert_eq!(s.room_for(a, "").unwrap(), None);
-        s.set_token(a, "h1").unwrap();
+        assert!(s.set_token(a, "h1", "t1").unwrap());
         assert_eq!(s.room_for(a, "h1").unwrap().unwrap().seed, "A");
         assert_eq!(s.room_for(b, "h1").unwrap(), None);
-        s.set_token(a, "h2").unwrap();
+        assert!(s.set_token(a, "h2", "t2").unwrap());
+        assert_eq!(s.token(a).unwrap(), (Some("t2".into()), true));
         assert_eq!(s.room_for(a, "h1").unwrap(), None);
     }
 
@@ -461,5 +540,32 @@ mod tests {
         assert!(s.all_done(r).unwrap());
         assert_eq!(s.slot(r, (0, 2)).unwrap(), Some(("Bo".into(), "Clique".into())));
         assert_eq!((stats[1].name.as_str(), stats[1].checks), ("Bo", 0));
+    }
+
+    #[test]
+    fn archives_and_deletes_rooms() {
+        let mut s = Store::open(Path::new(":memory:")).unwrap();
+        let a = s.open_room("x:1", "A", 10).unwrap().id;
+        s.add_event(a, 11, "goal", None, &json!({})).unwrap();
+        s.archive_except(Some("x:1"), 20).unwrap();
+        assert!(!s.delete_room(a).unwrap(), "the active room stays");
+        s.archive_except(Some("x:2"), 20).unwrap();
+        assert_eq!(s.active_room().unwrap(), None);
+        assert_eq!(s.archived_rooms().unwrap().len(), 1);
+        assert_eq!(s.delete_archived_before(20).unwrap(), 0);
+        assert!(s.delete_room(a).unwrap());
+        assert_eq!(s.last_event(a).unwrap(), 0);
+    }
+
+    #[test]
+    fn sessions_expire_and_end() {
+        let s = Store::open(Path::new(":memory:")).unwrap();
+        s.add_session("a", 100, 0).unwrap();
+        s.add_session("b", 100, 0).unwrap();
+        assert!(s.has_session("a", 100).unwrap() && !s.has_session("a", 101).unwrap());
+        s.end_sessions(Some("a")).unwrap();
+        assert!(!s.has_session("a", 0).unwrap() && s.has_session("b", 0).unwrap());
+        s.end_sessions(None).unwrap();
+        assert!(!s.has_session("b", 0).unwrap());
     }
 }

@@ -1,6 +1,6 @@
 # Brigantine Relay: Design
 
-**Status:** design agreed in outline, steps 1 to 5 of the build order are built, except running the logic on Linux.
+**Status:** design agreed in outline, steps 1 to 6 of the build order are built, except running the logic on Linux.
 
 **Scope:** one room at a time. The relay follows one active room. Finished rooms stay readable as history until they're deleted.
 
@@ -97,9 +97,9 @@ The room behavior comes from reading Archipelago's published source: `/api/room_
 
 All data lives in one SQLite file (via `rusqlite`) on the server's disk.
 
-- `rooms`: id, server or room URL, seed, room password, Discord webhook, hash of the read token, created and finished times. At most one room is active; the rest are archived.
+- `rooms`: id, server or room URL, seed, read token and its hash, created and finished times. At most one room is active; the rest are archived.
 - `slots`: room, team, slot number, name, game, total locations.
-- `discord_links`: slot name → Discord user ID, label, and whether to tag. Kept across rooms.
+- `settings`: the room to follow with its password, the Discord webhook, what to announce, and the known Discord people (ID and name), and who plays each slot name (and whether to tag them). Kept across rooms.
 - `events`, append-only: `id` (the cursor clients page by), room, time, kind, team, slot, and JSON data. The kinds:
   - `check`: a slot's newly checked locations. These come from the slot's own connection, so every check has a time. Checks made while the relay was away are marked `late`: only the time it learned of them is known. Items and goals are marked the same way.
   - `item`: an item a slot received, with sender, location and flags.
@@ -145,7 +145,7 @@ A relay without Universal Tracker can still announce. Each Brigantine app alread
 - **What it posts:** new checks in logic, players reaching their goal, and the whole room finishing. Deathlinks are recorded for stats but never posted.
 - **Posts as Brigantine.** Each post sets the webhook's `username` to "Brigantine" and `avatar_url` to the app icon, served by the relay itself at `https://brigantine.gmscreen.org/icon.png`. The webhook's own name and picture in Discord don't matter.
 - **Tagging players.**
-  - Each slot can be linked to a Discord user in the admin UI. Posts about that slot then tag them: "<@id> **Mal** has **17 new checks** in logic!".
+  - Discord people are saved once in the admin UI, and each slot picks one. Posts about that slot then tag them: "<@id> **Mal** has **17 new checks** in logic!".
   - Webhooks can only tag by numeric user ID, not by username. To get an ID, turn on Developer Mode in Discord's settings, then right-click the person and choose Copy User ID.
   - Each slot also has a "tag" switch, for players who want to be named but not pinged.
   - Links are remembered by slot name, so a new room with the same slot names fills them in automatically.
@@ -162,15 +162,13 @@ All routes are under `/v1`, over HTTPS only.
 | `GET /rooms/{room}` | room token | Summary: players, check counts, in-logic counts, deathlinks per player, goals, relay status |
 | `GET /rooms/{room}/events?since={id}&kinds=…&limit=…` | room token | Event history, paged by cursor |
 | `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`kinds`, and either `since` or `tail`, how many earlier feed lines; the other kinds come whole), so the token never appears in an address |
-| `POST /rooms` | admin | Set a new active room: URL or address, password. Archives the current one |
-| `PATCH /rooms/{room}` / `DELETE` | admin | Change, pause or delete a room |
-| `PUT /rooms/{room}/yamls/{file}` | admin | Upload a YAML for logic |
+| `/admin/…` | admin session | What the admin page does: `state`, `room`, `rooms`, `players`, `settings`, `logic`, `files`, `activity`. Requests that change something need the header `X-Brigantine: admin`, which other sites can't send |
 | `GET /rooms/{room}/logic/{slot}` | room token | A slot's full logic results: checks in logic, sequence breaks and out of logic |
 | `GET /rooms/{room}/logic/{slot}/explain/{location}` | room token | Why a check isn't in logic |
 | `GET /health` | none | For monitoring |
 
-- **Room tokens.** Each room has a random read token. Only its hash is stored. You share one link per room, `https://brigantine.gmscreen.org/r/{room}#{token}`, which players paste into Brigantine. A new room gets a new link, so players of one room can't read another. Making a new link for a room ends the old one, including sockets already open on it.
-- **Admin password.** Management routes need the admin password, set in the relay's environment. The admin UI is the main way to use them; a CLI can come later.
+- **Room tokens.** Each room has a random read token. Requests are checked against its hash; the token itself is kept only so the admin page can show the link again. You share one link per room, `https://brigantine.gmscreen.org/r/{room}#{token}`, which players paste into Brigantine. A new room gets a new link, so players of one room can't read another. Making a new link for a room ends the old one, including sockets already open on it.
+- **Admin password.** Management routes need a sign-in with the admin password; see Admin UI. A CLI can come later.
 
 ## Changes in the Brigantine app
 
@@ -194,43 +192,31 @@ All routes are under `/v1`, over HTTPS only.
 
 ## Admin UI
 
-The relay serves a small web admin at `/admin`. It's built with Svelte, the same `theme.css` and the same components as the app, so it looks like Brigantine. You sign in with the admin password, which is set in the relay's environment. Sessions are kept in a cookie.
+*Built, in `src/admin` (the page) and `crates/brigantine-relay/src/admin.rs` (its routes).* The relay serves it at `/admin`. It's built with Svelte and the app's own `theme.css` and controls, so it looks like Brigantine. It works from any browser, including a phone.
 
-Being a web page, it works from any browser, including a phone. Whoever hosts the relay doesn't need Brigantine installed.
+Build it with `npm run build:admin` before `cargo build -p brigantine-relay`, which embeds it. Without that, the relay still builds and shows a note in its place.
 
-**Home: the active room.** The admin opens on it:
-- name, seed and connection state: connected, reconnecting, sleeping, or failed, with the reason
-- how many slots are logged in, and the last event time
-- the sections below
+**Signing in.**
+- One password. The first start prints a setup link that lets you choose it; `brigantine-relay CONFIG admin` makes a new link, also when the password is forgotten. A link works once, for a day. Only an Argon2 hash is stored.
+- Or set `BRIGANTINE_ADMIN_PASSWORD` in the environment, for containers. It then can't be changed on the page.
+- Signing in lasts 30 days, in a cookie scripts can't read. Changing the password signs every browser out. Wrong passwords are slowed down.
 
-**New room:**
-1. Paste an archipelago.gg room URL or a `host:port`.
-2. The relay looks the room up and connects once to read the slot list.
-3. Enter the room's password, if it has one.
-4. Confirm. The current room is archived and the relay switches over.
+**Room**
+- Connection state: in the room, connecting, reconnecting, asleep, paused, or stopped with the reason, such as a wrong room password. The relay no longer exits on those; it waits for you to fix them.
+- Change room: paste a room URL and look it up to see its players, or give a `host:port` and any slot name. Switching archives the current room.
+- Reconnect, Pause and Archive.
+- The link for players, with Copy and Replace. The token is kept in the database so it can be shown again; links from before the admin page can only be replaced.
+- Players: login state, checks, logic state, and for each a dropdown of who plays it on Discord, with a Tag switch. The choice is remembered by slot name, so it carries over to the next room.
 
-**Archived rooms:** a list with dates and final stats, each with its share link and a Delete button.
+**Discord:** the webhook (only its last four characters are ever shown), a test message, which announcements to post, in Discord and in the game's chat, and the people: names with their Discord user IDs, kept between rooms and offered in the players' dropdowns.
 
-**Active room sections:**
-- **Slots:** a table with each slot's name, game and login state. Each row has a Discord user field, which takes a user ID and shows a label you choose, such as their name, plus a Tag switch. Its logic state is one of: ready; needs YAML, with an upload button; no apworld for this game; or failed, with the error. It also shows check counts and the last check.
-- **Discord:** the webhook URL, a Send test message button, and which events to post: new checks in logic, goals.
-- **Announcements:** whether to also post in the game's chat.
-- **Sharing:** the room link for players, with Copy and Regenerate (regenerating cuts off the old link).
-- **Actions:** Pause, Reconnect now, Restart logic, Archive (stop following it), and Delete, which asks for confirmation and says the history goes with it.
-- **Activity:** the last few hundred events and relay log lines, to see what it's doing.
+**Logic:** the bridge's state and versions, Restart logic, and the install's player YAMLs and apworlds, to upload or remove. Universal Tracker reads every YAML in the one `Players` folder, so it should hold just the active room's.
 
-**Apworlds:**
-- a list of installed apworlds and their versions
-- upload or remove an apworld, which restarts the bridge
-- the Archipelago and Universal Tracker versions in use
+**History:** archived rooms with their stats, link and Delete; the active room's latest events; and the relay's log.
 
-**Settings:**
-- the admin password
-- the default Discord webhook
-- how many days to keep archived rooms
-- a link to the relay's health and version
+**Settings:** how many days to keep archived rooms (30 by default, 0 for forever) and the admin password.
 
-The same API routes back the admin UI and the admin CLI, so neither can do something the other can't.
+Everything set here lives in the relay's database. The config file's room, Discord and chat settings only fill it in the first time.
 
 ## Hosting
 
@@ -294,14 +280,14 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
    - Room tokens, events, summary and live WebSocket.
    - In Brigantine: the Relay option, feed backlog, and deathlink counts in the Tracker panel.
 4. **Graph panel** in Brigantine. *Built.*
-5. **Logic and Discord.** *Built, in `src/logic.rs` and `src/discord.rs`; tested against a local room and a stand-in for Discord.* Until the admin UI, the webhook and tags are set in `[discord]` in the config; leave a slot out to name its player without a tag.
+5. **Logic and Discord.** *Built, in `src/logic.rs` and `src/discord.rs`; tested against a local room and a stand-in for Discord.*
    - The bridge on the relay and in-logic counts for everyone.
    - Still to do: check the logic on Linux, and serve full logic results to apps without Universal Tracker.
    - Logic from the apps, for slots the relay can't do.
    - Announcements to Discord, and the app deferring to the relay.
-6. **Admin UI.** The active room, switching rooms, archived rooms, slots, uploads, Discord settings and sharing links.
+6. **Admin UI.** *Built.* The active room, switching rooms, archived rooms, slots, uploads, Discord settings and sharing links.
 7. **Deployment.** The Docker image, Compose with Caddy, swap, backups, and a short guide for Google Cloud's free e2-micro at `brigantine.gmscreen.org`.
-8. **Later:** the admin CLI, room retention, and an optional Discord bot.
+8. **Later:** the admin CLI and an optional Discord bot.
 
 Steps 2–4 deliver the graph and deathlink counts without logic. Step 5 adds the Discord announcements.
 

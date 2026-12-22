@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, watch};
 use crate::discord::{Notice, Notices};
 use crate::logic::Logic;
 use crate::recorder::{Recorder, TAG, death_of, is_own_noise};
+use crate::settings::Live;
 use crate::source::{LookupError, Source, Target};
 use crate::store::{Player, Store};
 
@@ -42,6 +43,11 @@ pub fn now_ms() -> i64 {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Status {
+    /// No room to follow.
+    Idle,
+    Paused,
+    /// Only a change of settings can help.
+    Failed { error: String },
     Connecting,
     Following,
     Sleeping,
@@ -50,6 +56,9 @@ pub enum Status {
 
 pub struct Worker {
     pub status: watch::Sender<Status>,
+    /// Who the relay is logged in as right now.
+    pub online: watch::Sender<HashSet<Player>>,
+    pub live: Live,
     pub store: Store,
     pub source: Source,
     pub password: String,
@@ -74,16 +83,22 @@ enum End {
 
 impl Worker {
     /// Runs until stopped, or until something only the user can fix.
-    pub async fn run(mut self) -> Result<(), String> {
+    pub async fn run(&mut self) -> Result<(), String> {
         let mut retry = FIRST_RETRY;
         let mut last_note = String::new();
         loop {
             let mut wait = retry;
             let mut asleep = false;
-            let note = match self.source.locate().await {
+            let found = tokio::select! {
+                r = self.source.locate() => r,
+                _ = self.stop.wait_for(|s| *s) => return Ok(()),
+            };
+            let note = match found {
                 Ok(Target::At { server, slot }) => {
                     log::debug!("connecting to {server} as {slot}");
-                    match self.visit(server, slot).await.map_err(|e| format!("history database: {e}"))? {
+                    let end = self.visit(server, slot).await;
+                    self.online.send_replace(HashSet::new());
+                    match end.map_err(|e| format!("history database: {e}"))? {
                         End::Stopped => return Ok(()),
                         End::Refused(e) => return Err(e),
                         End::Lost => {
@@ -148,6 +163,8 @@ impl Worker {
             conns.insert(id, connection::spawn(params, self.cache.clone(), sink, !scout));
         };
         login(&mut session, &mut conns, &first, seed.clone());
+        // Nothing said for an earlier visit is news now.
+        while self.chat.try_recv().is_ok() {}
 
         let mut up: Option<(i64, Recorder)> = None;
         let mut connected: HashSet<SlotId> = HashSet::new();
@@ -165,6 +182,9 @@ impl Worker {
                     continue;
                 }
                 Some((player, text)) = self.chat.recv() => {
+                    if !self.live.get().chat {
+                        continue;
+                    }
                     let id = connected.iter().find(|id| {
                         session.slot_view(**id).and_then(|s| s.team.zip(s.slot)) == Some(player)
                     });
@@ -213,6 +233,7 @@ impl Worker {
             }
             let login_event = matches!(event, ConnEvent::Connected(_));
             // After the login itself: only then can the slot be read.
+            let moved = matches!(event, ConnEvent::Connected(_) | ConnEvent::Status(_));
             let ready = matches!(event, ConnEvent::Status(ConnStatus::Connected));
             let death = death_of(&event);
             let applied = session.apply(id, event);
@@ -220,6 +241,11 @@ impl Worker {
                 if let Some(c) = conns.get(&slot) {
                     c.send(msg);
                 }
+            }
+
+            if moved {
+                let online = connected.iter().filter_map(|id| session.slot_view(*id).and_then(|s| s.team.zip(s.slot))).collect();
+                self.online.send_if_modified(|o| *o != online && { *o = online; true });
             }
 
             if login_event {

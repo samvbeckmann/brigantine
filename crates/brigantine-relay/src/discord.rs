@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::config::DiscordConfig;
+use crate::settings::Live;
 
 const GATHER: Duration = Duration::from_secs(2);
 /// Discord allows 2000 characters.
@@ -25,7 +25,7 @@ pub enum Notice {
     Finished,
 }
 
-/// Where notices go; nowhere when Discord is not set up.
+/// Where notices go; nowhere while no webhook is set.
 #[derive(Clone)]
 pub struct Notices(Option<mpsc::UnboundedSender<Notice>>);
 
@@ -42,14 +42,18 @@ impl Notices {
     }
 }
 
-pub fn start(config: Option<DiscordConfig>, public_url: &str) -> Result<Notices, String> {
-    let Some(config) = config else { return Ok(Notices(None)) };
-    check(&config)?;
+/// What every post has: the name and picture.
+fn base(public_url: &str) -> Value {
     let mut base = json!({"username": "Brigantine"});
     // Discord fetches the picture itself, so it needs a public address.
     if public_url.starts_with("https://") {
         base["avatar_url"] = json!(format!("{}/icon.png", public_url.trim_end_matches('/')));
     }
+    base
+}
+
+pub fn start(live: Live, public_url: &str) -> Notices {
+    let base = base(public_url);
     let (tx, mut rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         while let Some(first) = rx.recv().await {
@@ -58,32 +62,46 @@ pub fn start(config: Option<DiscordConfig>, public_url: &str) -> Result<Notices,
             while let Ok(n) = rx.try_recv() {
                 batch.push(n);
             }
-            for (content, users) in messages(&batch, &config.players) {
+            let now = live.get();
+            let Some(webhook) = now.webhook else { continue };
+            batch.retain(|n| if matches!(n, Notice::Logic { .. }) { now.post_logic } else { now.post_goals });
+            let tagged = now.players.into_iter().filter(|(_, l)| l.tag).map(|(name, l)| (name, l.user_id)).collect();
+            for (content, users) in messages(&batch, &tagged) {
                 let mut body = base.clone();
                 body["content"] = json!(content);
                 body["allowed_mentions"] = json!({"parse": [], "users": users});
-                if let Err(e) = post(&config.webhook, &body).await {
+                if let Err(e) = post(&webhook, &body).await {
                     log::warn!("Discord: {e}");
                 }
             }
         }
     });
-    Ok(Notices(Some(tx)))
+    Notices(Some(tx))
 }
 
-fn check(config: &DiscordConfig) -> Result<(), String> {
+/// Posts one line to see that a webhook works.
+pub async fn test(webhook: &str, public_url: &str) -> Result<(), String> {
+    let mut body = base(public_url);
+    body["content"] = json!("Test: the Brigantine relay can post here.");
+    body["allowed_mentions"] = json!({"parse": []});
+    post(webhook, &body).await
+}
+
+pub fn check_webhook(webhook: &str) -> Result<(), String> {
     let hosts = ["https://discord.com/api/", "https://ptb.discord.com/api/", "https://canary.discord.com/api/", "https://discordapp.com/api/"];
     // A stand-in on this machine is for testing.
-    let local = config.webhook.starts_with("http://127.0.0.1:");
-    if !local && !hosts.iter().any(|h| config.webhook.starts_with(h)) {
+    let local = webhook.starts_with("http://127.0.0.1:");
+    if !local && !hosts.iter().any(|h| webhook.starts_with(h)) {
         return Err("the Discord webhook must look like https://discord.com/api/webhooks/…".into());
     }
-    for (slot, id) in &config.players {
-        if !(id.len() >= 15 && id.bytes().all(|b| b.is_ascii_digit())) {
-            return Err(format!("the Discord user ID for {slot} must be the long number from Copy User ID, not a username"));
-        }
-    }
     Ok(())
+}
+
+pub fn check_user_id(id: &str) -> Result<(), String> {
+    if (15..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(());
+    }
+    Err("a Discord user ID is the long number from Copy User ID, not a username".into())
 }
 
 /// Text from the game, with nothing Discord would format or link.
@@ -188,7 +206,7 @@ fn send(url: &str, body: &str) -> Sent {
             Sent::Later(Duration::from_secs_f64(wait.clamp(0.5, 600.0)), "Discord is limiting posts".into())
         }
         500..=599 => Sent::Later(Duration::ZERO, format!("Discord answered with status {status}")),
-        401 | 403 | 404 => Sent::Refused("the webhook does not exist any more; make a new one and put it in the config".into()),
+        401 | 403 | 404 => Sent::Refused("the webhook does not exist any more; make a new one".into()),
         _ => Sent::Refused(format!("Discord refused a post (status {status})")),
     }
 }
@@ -234,9 +252,9 @@ mod tests {
 
     #[test]
     fn checks_the_settings() {
-        let c = |webhook: &str, id: &str| check(&DiscordConfig { webhook: webhook.into(), players: HashMap::from([("Mal".into(), id.into())]) });
-        assert!(c("https://discord.com/api/webhooks/1/x", "123456789012345678").is_ok());
-        assert!(c("https://example.com/api/webhooks/1/x", "123456789012345678").is_err());
-        assert!(c("https://discord.com/api/webhooks/1/x", "mal#1234").is_err());
+        assert!(check_webhook("https://discord.com/api/webhooks/1/x").is_ok());
+        assert!(check_webhook("https://example.com/api/webhooks/1/x").is_err());
+        assert!(check_user_id("123456789012345678").is_ok());
+        assert!(check_user_id("mal#1234").is_err());
     }
 }

@@ -12,7 +12,10 @@ pub struct Config {
     pub data_dir: PathBuf,
     #[serde(default)]
     pub server: ServerConfig,
-    pub room: RoomConfig,
+    /// The room and Discord sections are only read the first time; after
+    /// that the admin page changes them.
+    #[serde(default)]
+    pub room: Option<RoomConfig>,
     #[serde(default)]
     pub logic: LogicConfig,
     #[serde(default)]
@@ -94,8 +97,9 @@ mod tests {
     fn example_config_loads() {
         let c = Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("relay.example.toml")).unwrap();
         assert!(c.data_dir.ends_with("relay-data"));
-        assert!(c.room.address.contains("/room/"));
+        let room = c.room.unwrap();
+        assert!(room.address.contains("/room/"));
         assert_eq!(c.server.listen, ServerConfig::default().listen);
-        assert_eq!(c.room.slot, None);
+        assert_eq!(room.slot, None);
     }
 }

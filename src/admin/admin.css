@@ -1,0 +1,80 @@
+/* The admin page scrolls as a page; the app's window does not. */
+html,
+body {
+  height: auto;
+  overflow: visible;
+}
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: var(--space-5);
+}
+.card h2 {
+  margin: 0 0 var(--space-4);
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.card p {
+  margin: var(--space-2) 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+.card .toggle {
+  padding: var(--space-1) 0;
+}
+.card label.field {
+  padding: 0;
+}
+.card input:not([type="checkbox"]) {
+  padding: var(--space-2) var(--space-3);
+  color: var(--text);
+  font-size: var(--text-md);
+  min-width: 0;
+}
+.card button {
+  font-size: var(--text-md);
+  padding: var(--space-2) var(--space-4);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+.grow {
+  flex: 1 1 14rem;
+}
+.bad {
+  color: var(--danger);
+}
+.good {
+  color: var(--pin-normal);
+}
+button.danger {
+  color: var(--danger);
+}
+.list {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-md);
+}
+.list th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+.list th,
+.list td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.list tr:last-child td {
+  border-bottom: none;
+}
+.list .end {
+  text-align: right;
+  padding-right: 0;
+}

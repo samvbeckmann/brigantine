@@ -49,7 +49,7 @@ export interface LogicReport {
 }
 
 export interface RelayStatus {
-  state: "connecting" | "following" | "sleeping" | "reconnecting" | "archived";
+  state: "connecting" | "following" | "sleeping" | "reconnecting" | "archived" | "paused" | "failed" | "idle";
   error?: string;
 }
 

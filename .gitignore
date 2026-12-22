@@ -16,3 +16,6 @@ __pycache__/
 # Local relay config and history
 /relay.toml
 relay-data/
+
+# The relay's admin page, built by npm run build:admin
+/crates/brigantine-relay/admin-dist/
