@@ -214,8 +214,9 @@
           role="img"
           tabindex="0"
           aria-label="{byDeaths ? 'Deaths' : 'Checks'} over time. Left and right arrow keys read values along it."
+          onpointerdown={point}
           onpointermove={point}
-          onpointerleave={() => (cursor = null)}
+          onpointerleave={(e) => e.pointerType === "mouse" && (cursor = null)}
           onkeydown={key}
           onblur={() => (cursor = null)}
         >
@@ -342,6 +343,10 @@
     inset: 0;
     width: 100%;
     height: 100%;
+  }
+  svg {
+    /* A finger along the graph reads it; up and down still scrolls. */
+    touch-action: pan-y;
   }
   svg:focus {
     outline: none;

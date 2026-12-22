@@ -75,6 +75,8 @@
     /* Where the name starts, past the state icon. */
     --indent: calc(var(--start) + 13px + var(--space-2));
     position: relative;
+    /* The skip button stays in its row's layer, under a list's sticky headers. */
+    isolation: isolate;
   }
   .check.sub {
     --start: calc(var(--row-start, 1.4rem) + 13px + var(--space-2));

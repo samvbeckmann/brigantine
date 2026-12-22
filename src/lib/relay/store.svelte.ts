@@ -224,8 +224,8 @@ class RelayStore {
 
   /** The seed of the room connected to. */
   seed: string | null = $state(null);
-  /** Opened from a link alone: any room will do, and only its players and
-   *  logic are wanted. */
+  /** Opened from a link alone: any room will do, and its feed is not
+   *  wanted. */
   #bare = false;
 
   /** Follows a link's room without being connected to it, as the relay's own
@@ -385,7 +385,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: this.#bare ? ["announce"] : ["message", "announce", "check", "deathlink", "goal", "gap"] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: [...(this.#bare ? [] : ["message", "announce"]), "check", "deathlink", "goal", "gap"] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();

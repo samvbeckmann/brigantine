@@ -3,10 +3,12 @@
   // fed by the relay alone, for players without Brigantine. The link and who
   // is looking are remembered, so the bare address works from then on.
   import { onMount } from "svelte";
+  import Burger from "@lucide/svelte/icons/hamburger";
   import LogicIcon from "@lucide/svelte/icons/list-checks";
   import TrackerIcon from "@lucide/svelte/icons/users";
   import LogicPanel from "../lib/panels/LogicPanel.svelte";
   import OverviewPanel from "../lib/panels/OverviewPanel.svelte";
+  import GraphPanel from "../lib/panels/GraphPanel.svelte";
   import { parseLink, relay } from "../lib/relay/store.svelte";
   import StateIcon from "../lib/ui/StateIcon.svelte";
   import type { PanelDef } from "../lib/panels";
@@ -106,7 +108,10 @@
         <button onclick={() => choose(p.name)}>
           <span class="name">{p.name}</span>
           <span class="dim">{p.game}</span>
-          {#if p.logic?.in_logic !== undefined && !p.goal}
+          {#if p.logic?.in_logic === 0 && !p.goal && p.checks < (p.total ?? Infinity)}
+            <!-- As in the Tracker: stuck until someone sends an item. -->
+            <span class="count bk" title="BK'd: nothing in logic right now"><Burger size={18} aria-hidden="true" /><span class="sr">BK'd: nothing in logic</span></span>
+          {:else if p.logic?.in_logic && !p.goal}
             <span class="count num"><StateIcon kind="in" size={14} /> {p.logic.in_logic}<span class="sr"> in logic</span></span>
           {/if}
         </button>
@@ -121,7 +126,10 @@
           <p class="notice dim">This relay doesn't work out logic.</p>
         {/if}
       </section>
-      <section class:off={tab !== "tracker"} aria-label="Tracker"><OverviewPanel def={def("overview", "Tracker")} {you} /></section>
+      <section class:off={tab !== "tracker"} class="tracker" aria-label="Tracker">
+        <OverviewPanel def={def("overview", "Tracker")} {you} />
+        <div class="chart"><GraphPanel def={def("graph", "Graph")} /></div>
+      </section>
     </main>
     <nav>
       <button aria-current={tab === "logic" ? "page" : undefined} onclick={() => (tab = "logic")}><LogicIcon size={20} aria-hidden="true" /> In Logic</button>
@@ -232,6 +240,9 @@
     grid-area: 1 / 2 / 3;
     color: var(--pin-normal);
   }
+  .count.bk {
+    color: var(--pin-none);
+  }
   .count :global(svg) {
     vertical-align: -0.12em;
   }
@@ -255,6 +266,23 @@
     background: var(--bg-panel);
     border-radius: var(--radius-card);
     overflow: hidden;
+  }
+  /* Everyone's bars take the room they need, up to half; then they scroll.
+     The graph has the rest. */
+  .tracker {
+    display: flex;
+    flex-direction: column;
+  }
+  .tracker > :global(.overview) {
+    flex: 0 1 auto;
+    height: auto;
+    min-height: 0;
+    max-height: 50%;
+  }
+  .chart {
+    flex: 1;
+    min-height: 0;
+    border-top: 1px solid var(--border);
   }
   nav {
     flex: none;
