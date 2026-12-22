@@ -13,7 +13,7 @@ use brigantine_ap::{SlotId, UtInput};
 use brigantine_ut::{Host, RunState, SlotLogic, UtManager, UtSnapshot, UtStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::config::LogicConfig;
 use crate::discord::{Notice, Notices};
@@ -65,6 +65,8 @@ struct Inputs {
     /// Slots being worked on: whether a pickup led to it, and how many
     /// items the slot had.
     working: HashMap<SlotId, (Player, bool, usize)>,
+    /// The latest result per player, numbered so readers can tell what is new.
+    lists: HashMap<Player, (u64, Arc<SlotLogic>)>,
 }
 
 struct RelayHost {
@@ -72,6 +74,21 @@ struct RelayHost {
     inputs: Mutex<Inputs>,
     ut: UtManager,
     tx: mpsc::UnboundedSender<Msg>,
+    /// The number of the last change to `Inputs::lists`.
+    changed: Arc<watch::Sender<u64>>,
+    /// Explaining keeps the bridge busy for seconds, so one at a time: slots
+    /// that changed meanwhile then get their turn in between.
+    explaining: Semaphore,
+}
+
+impl RelayHost {
+    /// Changes the lists, and tells whoever is reading them.
+    fn change_lists(&self, f: impl FnOnce(&mut Inputs, u64)) {
+        let mut i = self.inputs.lock().unwrap();
+        let rev = *self.changed.borrow() + 1;
+        f(&mut i, rev);
+        self.changed.send_replace(rev);
+    }
 }
 
 /// The engine calls back into the host that owns it.
@@ -99,6 +116,8 @@ impl Host for HostRef {
 
     fn changed(&self, snapshot: &UtSnapshot) {
         if snapshot.status.state == RunState::Failed {
+            // They would no longer follow the game.
+            self.0.change_lists(|i, _| i.lists.clear());
             let _ = self.0.tx.send(Msg::Failed);
         }
     }
@@ -107,6 +126,12 @@ impl Host for HostRef {
         // Missing when the room changed meanwhile: then this is the old room's.
         let player = self.0.inputs.lock().unwrap().working.remove(&slot);
         if let (Some((player, picked_up, items)), Some(logic)) = (player, self.0.ut.slot_logic(slot)) {
+            let shared = Arc::new(logic.clone());
+            self.0.change_lists(|i, rev| {
+                if i.slots.contains_key(&slot) {
+                    i.lists.insert(player, (rev, shared));
+                }
+            });
             let _ = self.0.tx.send(Msg::Tracker { player, picked_up, items, logic: Box::new(logic) });
         }
     }
@@ -118,9 +143,49 @@ pub struct Logic {
     /// None when Universal Tracker is turned off.
     host: Option<Arc<RelayHost>>,
     tx: mpsc::UnboundedSender<Msg>,
+    /// Kept here too: with logic off, readers wait on it for nothing.
+    changed: Arc<watch::Sender<u64>>,
 }
 
 impl Logic {
+    /// Whether full lists can be had here, not only counts.
+    pub fn has_lists(&self) -> bool {
+        self.host.is_some()
+    }
+
+    /// Goes off when any slot's list changes.
+    pub fn list_changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    /// A slot's latest result and its number, if this is the room followed.
+    pub fn list(&self, room: i64, player: Player) -> Option<(u64, Arc<SlotLogic>)> {
+        let i = self.host.as_ref()?.inputs.lock().unwrap();
+        (i.room == Some(room)).then(|| i.lists.get(&player).cloned())?
+    }
+
+    /// Why one of a slot's checks is or is not in logic.
+    pub async fn explain(&self, room: i64, player: Player, location: i64) -> Result<Value, String> {
+        const NONE: &str = "The relay has no logic for this check right now.";
+        let host = self.host.clone().ok_or(NONE)?;
+        let _turn = host.explaining.acquire().await.map_err(|e| e.to_string())?;
+        // Looked up only now, since waiting for a turn can take a while.
+        let known = |l: &SlotLogic| l.ok && l.locations.iter().chain(&l.out_of_logic).any(|x| x.id == location);
+        if !self.list(room, player).is_some_and(|(_, l)| known(&l)) {
+            return Err(NONE.into());
+        }
+        let answer = host.ut.explain(ut_id(player), location);
+        tokio::task::spawn_blocking(move || answer.recv_timeout(brigantine_ut::EXPLAIN_TIMEOUT))
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|_| Err("it took too long".into()))
+            .map_err(|e| {
+                // The reason can name folders here, so only the log has it.
+                log::warn!("could not explain a check of slot {}: {e}", player.1);
+                "The relay could not explain this check.".into()
+            })
+    }
+
     pub fn set_room(&self, room: i64) {
         if let Some(h) = &self.host {
             let mut i = h.inputs.lock().unwrap();
@@ -190,18 +255,21 @@ impl Logic {
 
 pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: mpsc::UnboundedSender<(Player, String)>) -> Logic {
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let changed = Arc::new(watch::Sender::new(0));
     let host = config.enabled.then(|| {
         let host = Arc::new(RelayHost {
             dir: config.archipelago_dir.clone(),
             inputs: Default::default(),
             ut: UtManager::new(),
             tx: tx.clone(),
+            changed: changed.clone(),
+            explaining: Semaphore::new(1),
         });
         prepare(&host.dir);
         host.ut.start_worker(Arc::new(HostRef(host.clone())));
         host
     });
-    let logic = Logic { host: host.clone(), tx };
+    let logic = Logic { host: host.clone(), tx, changed };
     let mut book = Book::new(store, notices, Some(chat));
     tokio::spawn(async move {
         let mut failures = 0;

@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../backend";
+import { relay } from "../relay/store.svelte";
 import type { Explanation, PositionPoint, UtSnapshot } from "./types";
 
 export interface UtClient {
@@ -12,6 +13,7 @@ export interface UtClient {
   start(): Promise<void>;
   stop(): Promise<void>;
   refresh(): Promise<void>;
+  /** Slots only the relay follows (relaySlotId, negative) are asked of it. */
   explain(slot: number, location: number): Promise<Explanation>;
   /** The player's position on one of the pack's maps (by index). */
   position(slot: number, map: number): Promise<PositionPoint[]>;
@@ -24,7 +26,7 @@ const tauriClient: UtClient = {
   start: () => invoke("ut_start"),
   stop: () => invoke("ut_stop"),
   refresh: () => invoke("ut_refresh"),
-  explain: (slot, location) => invoke("ut_explain", { slot, location }),
+  explain: (slot, location) => (slot < 0 ? relay.explain(slot, location) : invoke("ut_explain", { slot, location })),
   position: (slot, map) => invoke("ut_position", { slot, map }),
 };
 

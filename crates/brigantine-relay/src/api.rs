@@ -4,6 +4,7 @@
 //! socket takes it as the first message, since browsers cannot add headers
 //! to a socket and an address may end up in logs.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,13 +14,14 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use brigantine_ut::{SlotLogic, UtLocation};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::logic::{AppLogic, Logic};
-use crate::store::{EventQuery, PlayerStats, Room, Store};
+use crate::store::{EventQuery, Player, PlayerStats, Room, Store};
 use crate::worker::{Status, now_ms};
 
 /// Events per message or page.
@@ -105,6 +107,93 @@ struct EventParams {
     limit: Option<usize>,
 }
 
+/// What an app sends on a live socket after the first message.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FromApp {
+    /// What it worked out for a slot it plays.
+    Report(AppLogic),
+    /// The slots, as (team, slot), whose full logic it shows now. Replaces
+    /// the earlier ones.
+    Watch { watch: Vec<Player> },
+    /// Why a check is or is not in logic; `id` comes back with the answer.
+    Explain { explain: Explain },
+}
+
+#[derive(Deserialize)]
+struct Explain {
+    id: i64,
+    team: i64,
+    slot: i64,
+    location: i64,
+}
+
+/// Most slots an app can watch, and questions it can have waiting.
+const MAX_WATCHED: usize = 32;
+const MAX_ASKED: usize = 8;
+
+/// The slots an app shows, and what it already has of each.
+#[derive(Default)]
+struct Watched(HashMap<Player, Sent>);
+
+#[derive(Default)]
+struct Sent {
+    /// The number of the list last sent; None inside for "there is none".
+    rev: Option<Option<u64>>,
+    /// Checks whose names the app has.
+    named: HashSet<i64>,
+}
+
+impl Watched {
+    fn set(&mut self, players: Vec<Player>) {
+        let players: HashSet<_> = players.into_iter().take(MAX_WATCHED).collect();
+        self.0.retain(|p, _| players.contains(p));
+        for p in players {
+            self.0.entry(p).or_default();
+        }
+    }
+
+    /// What changed since the last call. Names go out once per check, and
+    /// after that only ids: a big game's names alone are over 100 kB.
+    fn news(&mut self, list: impl Fn(Player) -> Option<(u64, Arc<SlotLogic>)>) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (&player, sent) in &mut self.0 {
+            let now = list(player);
+            let rev = now.as_ref().map(|(r, _)| *r);
+            if sent.rev == Some(rev) {
+                continue;
+            }
+            sent.rev = Some(rev);
+            let logic = now.map(|(_, l)| logic_json(&l, &mut sent.named));
+            out.push(json!({"type": "logic", "team": player.0, "slot": player.1, "logic": logic}));
+        }
+        out
+    }
+}
+
+fn logic_json(l: &SlotLogic, named: &mut HashSet<i64>) -> Value {
+    if !l.ok {
+        // The reason can name folders on this machine.
+        return json!({"ok": false, "needs_yaml": l.needs_yaml});
+    }
+    let all = || l.locations.iter().chain(&l.out_of_logic).chain(&l.checked);
+    let names: Vec<_> = all().filter(|x| named.insert(x.id)).map(|x| json!([x.id, x.name, x.region])).collect();
+    let ids = |f: fn(&&UtLocation) -> bool| all().filter(f).map(|x| x.id).collect::<Vec<_>>();
+    let of = |v: &[UtLocation], glitched: bool| v.iter().filter(|x| x.glitched == glitched).map(|x| x.id).collect::<Vec<_>>();
+    json!({
+        "ok": true,
+        "names": names,
+        "in": of(&l.locations, false),
+        "breaks": of(&l.locations, true),
+        "out": l.out_of_logic.iter().map(|x| x.id).collect::<Vec<_>>(),
+        "checked": l.checked.iter().map(|x| x.id).collect::<Vec<_>>(),
+        "hinted": ids(|x| x.hinted),
+        "excluded": ids(|x| x.excluded),
+        "unconnected": l.unconnected,
+        "goal": l.goal,
+    })
+}
+
 /// The first message on a live socket.
 #[derive(Deserialize)]
 struct Hello {
@@ -174,7 +263,7 @@ impl Api {
     async fn hello(&self, room: &Room) -> Result<Value, ApiError> {
         let players = self.players(room.id).await?;
         // `now` lets the app correct for a clock that differs from ours.
-        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms(), "announces": true}))
+        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms(), "announces": true, "lists": self.logic.has_lists()}))
     }
 }
 
@@ -244,6 +333,11 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
     greeting["type"] = json!("hello");
     send(socket, &greeting).await?;
 
+    let mut watched = Watched::default();
+    let mut lists = api.logic.list_changes();
+    let (answers, mut answered) = mpsc::channel::<Value>(MAX_ASKED);
+    let mut asked = 0;
+
     let mut beat = tokio::time::interval(HEARTBEAT);
     beat.reset();
     loop {
@@ -279,6 +373,16 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
                     r.map_err(|_| None)?;
                     send(socket, &json!({"type": "status", "status": api.status_of(&room)})).await?;
                 }
+                r = lists.changed() => {
+                    r.map_err(|_| None)?;
+                    for v in watched.news(|p| api.logic.list(room.id, p)) {
+                        send(socket, &v).await?;
+                    }
+                }
+                Some(v) = answered.recv() => {
+                    asked -= 1;
+                    send(socket, &v).await?;
+                }
                 _ = beat.tick() => {
                     // A replaced link also ends sockets opened with it.
                     let hash = token_hash.clone();
@@ -289,12 +393,33 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
                 }
                 m = socket.recv() => match m {
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(None),
-                    // What the app worked out for a slot it plays.
-                    Some(Ok(Message::Text(text))) => {
-                        if let Ok(report) = serde_json::from_str::<AppLogic>(&text) {
-                            api.logic.app_report(room.id, report);
+                    Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
+                        Ok(FromApp::Report(report)) => api.logic.app_report(room.id, report),
+                        Ok(FromApp::Watch { watch }) => {
+                            watched.set(watch);
+                            for v in watched.news(|p| api.logic.list(room.id, p)) {
+                                send(socket, &v).await?;
+                            }
                         }
-                    }
+                        Ok(FromApp::Explain { explain: e }) if asked < MAX_ASKED => {
+                            asked += 1;
+                            let (logic, answers) = (api.logic.clone(), answers.clone());
+                            tokio::spawn(async move {
+                                let mut v = match logic.explain(room.id, (e.team, e.slot), e.location).await {
+                                    Ok(r) => json!({"result": r}),
+                                    Err(e) => json!({"error": e}),
+                                };
+                                v["type"] = json!("explained");
+                                v["id"] = json!(e.id);
+                                let _ = answers.send(v).await;
+                            });
+                        }
+                        Ok(FromApp::Explain { explain: e }) => {
+                            send(socket, &json!({"type": "explained", "id": e.id, "error": "The relay is busy. Try again in a moment."})).await?;
+                        }
+                        // From a newer app.
+                        Err(_) => {}
+                    },
                     Some(Ok(_)) => {}
                 },
             }
@@ -314,6 +439,41 @@ Copy the whole address and paste it into Brigantine, under Options, Relay.</p>";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_names_once() {
+        let loc = |id: i64, glitched| UtLocation { id, name: format!("L{id}"), region: "R".into(), glitched, hinted: id == 2, excluded: false };
+        let logic = |locations, out_of_logic, checked| Arc::new(SlotLogic { ok: true, locations, out_of_logic, checked, ..Default::default() });
+        let mut w = Watched::default();
+        assert!(w.news(|_| None).is_empty());
+        w.set(vec![(0, 1)]);
+        let first = logic(vec![loc(1, false), loc(2, true)], vec![loc(3, false)], vec![]);
+        let v = &w.news(|_| Some((1, first.clone())))[0]["logic"];
+        assert_eq!(v["names"].as_array().unwrap().len(), 3);
+        assert_eq!((&v["in"], &v["breaks"], &v["out"], &v["hinted"]), (&json!([1]), &json!([2]), &json!([3]), &json!([2])));
+        // Nothing new, also when the app repeats what it shows.
+        w.set(vec![(0, 1)]);
+        assert!(w.news(|_| Some((1, first.clone()))).is_empty());
+        let next = logic(vec![loc(2, true), loc(3, false)], vec![], vec![loc(1, false)]);
+        let v = &w.news(|_| Some((2, next.clone())))[0]["logic"];
+        assert_eq!((&v["names"], &v["in"], &v["checked"]), (&json!([]), &json!([3]), &json!([1])));
+        // Gone is said once.
+        assert!(w.news(|_| None)[0]["logic"].is_null());
+        assert!(w.news(|_| None).is_empty());
+        // Shown again later, it starts over.
+        w.set(vec![]);
+        w.set(vec![(0, 1)]);
+        assert_eq!(w.news(|_| Some((2, next.clone())))[0]["logic"]["names"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn tells_messages_apart() {
+        let p = |s: &str| serde_json::from_str::<FromApp>(s);
+        assert!(matches!(p(r#"{"team":0,"slot":1,"in_logic":1,"breaks":0,"out":2,"goal":null,"new":0,"items":3}"#), Ok(FromApp::Report(_))));
+        assert!(matches!(p(r#"{"watch":[[0,1],[0,2]]}"#), Ok(FromApp::Watch { watch }) if watch.len() == 2));
+        assert!(matches!(p(r#"{"explain":{"id":1,"team":0,"slot":1,"location":5}}"#), Ok(FromApp::Explain { .. })));
+        assert!(p(r#"{"later":1}"#).is_err());
+    }
 
     #[test]
     fn tokens_are_random_and_hash_the_same() {

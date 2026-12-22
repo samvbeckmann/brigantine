@@ -161,10 +161,8 @@ All routes are under `/v1`, over HTTPS only.
 | --- | --- | --- |
 | `GET /rooms/{room}` | room token | Summary: players, check counts, in-logic counts, deathlinks per player, goals, relay status |
 | `GET /rooms/{room}/events?since={id}&kinds=…&limit=…` | room token | Event history, paged by cursor |
-| `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`kinds`, and either `since` or `tail`, how many earlier feed lines; the other kinds come whole), so the token never appears in an address |
+| `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`kinds`, and either `since` or `tail`, how many earlier feed lines; the other kinds come whole), so the token never appears in an address. After that the app can send `{"watch": [[team, slot], …]}` for full logic lists, now and on every change, and `{"explain": {id, team, slot, location}}` for why a check isn't in logic. A check's name is sent once per connection, then only its id |
 | `/admin/…` | admin session | What the admin page does: `state`, `room`, `rooms`, `players`, `settings`, `logic`, `files`, `activity`. Requests that change something need the header `X-Brigantine: admin`, which other sites can't send |
-| `GET /rooms/{room}/logic/{slot}` | room token | A slot's full logic results: checks in logic, sequence breaks and out of logic |
-| `GET /rooms/{room}/logic/{slot}/explain/{location}` | room token | Why a check isn't in logic |
 | `GET /health` | none | For monitoring |
 
 - **Room tokens.** Each room has a random read token. Requests are checked against its hash; the token itself is kept only so the admin page can show the link again. You share one link per room, `https://brigantine.gmscreen.org/r/{room}#{token}`, which players paste into Brigantine. A new room gets a new link, so players of one room can't read another. Making a new link for a room ends the old one, including sockets already open on it.
@@ -187,7 +185,7 @@ All routes are under `/v1`, over HTTPS only.
    - Each player has a color of their own. The Tracker's progress colors would give players at a similar percent the same line.
    - Deathlinks as skulls on the line of the player who sent them. Gaps shaded.
 6. **Your own slots only.** *Built.* If the relay can't be reached, the app goes back to its own tracker logins until it can. With a relay attached, the app connects only the slots you add, as it does now, and stops its background tracker logins to everyone else's slots. Everyone's progress, check times, deathlinks and in-logic counts come from the relay instead. That also means fewer join messages in the room's chat.
-7. **Logic without a local install.** *Not built yet;* so far the relay sends only counts. The relay serves each slot's full logic results: the lists of checks in logic, sequence breaks and out of logic. A player without Archipelago and Universal Tracker installed then gets a working In Logic panel and map colors from the relay. Players with a local install keep using it, since it updates instantly. "Why isn't this in logic?" explanations can also be asked of the relay.
+7. **Logic without connecting or installing anything.** *Built, but for map colors.* The In Logic panel lists every player the relay follows, not only connected slots, and shows their full lists from the relay, with the reasons why a check is out. A connected slot uses this PC's Universal Tracker, and the relay's lists when there is none. The lists come over the live socket, only for the slots an app shows. Coloring the map from them is not built yet.
 8. **Announcements.** *Built.* While a relay is attached, the app's own announcements turn off and the relay's `announce` events show in the feed instead, so nothing posts twice. Without a relay, the app behaves as it does today.
 
 ## Admin UI

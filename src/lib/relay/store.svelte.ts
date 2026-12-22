@@ -5,7 +5,8 @@
 // logins to other players' slots.
 
 import { ap } from "../ap/store.svelte";
-import { partsText, type LogEntry, type MessageKind, type Part } from "../ap/types";
+import { partsText, type LogEntry, type MessageKind, type Part, type SlotId } from "../ap/types";
+import type { Explanation, SlotLogic, UtLocation } from "../ut/types";
 
 export interface RelayPlayer {
   team: number;
@@ -82,11 +83,34 @@ export type HistoryEvent = { id: number; time: number; team?: number; slot?: num
 type RelayEvent = RelayLine | Announcement | HistoryEvent;
 
 type FromRelay =
-  | { type: "hello"; room: { id: number; seed: string }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean }
+  | { type: "hello"; room: { id: number; seed: string }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; lists?: boolean }
   | { type: "events"; events: RelayEvent[]; more: boolean }
   | { type: "players"; players: RelayPlayer[] }
   | { type: "status"; status: RelayStatus }
+  | { type: "logic"; team: number; slot: number; logic: RelayList | null }
+  | { type: "explained"; id: number; result?: Explanation; error?: string }
   | { type: "error"; error: string; denied: boolean };
+
+/** A slot's full logic: check ids by standing. `names` ([id, name, region])
+ *  has only the checks not named before on this connection. */
+type RelayList =
+  | { ok: false; needs_yaml: boolean }
+  | {
+      ok: true;
+      names: [number, string, string][];
+      in: number[];
+      breaks: number[];
+      out: number[];
+      checked: number[];
+      hinted: number[];
+      excluded: number[];
+      unconnected: [string, string][];
+      goal: "in" | "break" | null;
+    };
+
+/** The id a player's slot goes by when only the relay follows it. Real ids
+ *  are never negative. */
+export const relaySlotId = (p: { team: number; slot: number }): SlotId => -1 - (p.team * 100_000 + p.slot);
 
 /** A feed line; `past` ones come from the relay, not this app's connection. */
 export type FeedEntry = LogEntry & { past?: boolean };
@@ -141,6 +165,18 @@ class RelayStore {
 
   /** The relay announces new checks in logic, so the app must not. */
   announces = $derived(this.state === "live" && this.status?.state === "following" && this.#canAnnounce);
+
+  /** This relay shares full logic lists, not only counts. */
+  hasLists = $state(false);
+  /** Full logic, by relaySlotId, of the slots asked for with `show`; null
+   *  when the relay has none. Absent until it answers. */
+  lists: Record<number, SlotLogic | null> = $state.raw({});
+  /** The slot each reader shows. */
+  #shown = new Map<string, SlotId>();
+  /** Check names so far, per slot shown on this connection. */
+  #names = new Map<SlotId, Map<number, [string, string]>>();
+  #asked = new Map<number, { resolve: (e: Explanation) => void; reject: (e: Error) => void }>();
+  #questions = 0;
 
   /** The latest logic this app worked out, per "team:slot". */
   #reports = new Map<string, LogicReport>();
@@ -215,6 +251,67 @@ class RelayStore {
     if (this.state === "live") this.#socket?.send(JSON.stringify(r));
   }
 
+  /** The player a relaySlotId stands for. */
+  player(id: SlotId): RelayPlayer | null {
+    return this.players.find((p) => relaySlotId(p) === id) ?? null;
+  }
+
+  /** Says which slot (a relaySlotId) a reader shows, so that `lists` has it;
+   *  null when it no longer needs one. */
+  show(reader: string, id: SlotId | null) {
+    if ((this.#shown.get(reader) ?? null) === id) return;
+    if (id === null) this.#shown.delete(reader);
+    else this.#shown.set(reader, id);
+    this.#watch();
+  }
+
+  /** Tells the relay which slots are shown, and forgets the others. */
+  #watch() {
+    const ids = new Set(this.#shown.values());
+    for (const id of this.#names.keys()) if (!ids.has(id)) this.#names.delete(id);
+    if (Object.keys(this.lists).some((k) => !ids.has(Number(k)))) {
+      this.lists = Object.fromEntries(Object.entries(this.lists).filter(([k]) => ids.has(Number(k))));
+    }
+    if (this.state !== "live" || !this.hasLists) return;
+    const watch = [...ids].map((id) => [Math.floor((-1 - id) / 100_000), (-1 - id) % 100_000]);
+    this.#socket?.send(JSON.stringify({ watch }));
+  }
+
+  /** Why a check is or is not in logic, for a relaySlotId. */
+  explain(id: SlotId, location: number): Promise<Explanation> {
+    if (this.state !== "live" || !this.hasLists) return Promise.reject(new Error("The relay can't be reached right now."));
+    const question = ++this.#questions;
+    return new Promise((resolve, reject) => {
+      this.#asked.set(question, { resolve, reject });
+      const [team, slot] = [Math.floor((-1 - id) / 100_000), (-1 - id) % 100_000];
+      this.#socket?.send(JSON.stringify({ explain: { id: question, team, slot, location } }));
+    });
+  }
+
+  #list(id: SlotId, l: RelayList): SlotLogic {
+    const none = { slot: id, error: null, detail: null, events: [], regions: [], messages: [] };
+    if (!l.ok) return { ...none, ok: false, needs_yaml: l.needs_yaml, locations: [], out_of_logic: [], checked: [], unconnected: [], goal: null };
+    let names = this.#names.get(id);
+    if (!names) this.#names.set(id, (names = new Map()));
+    for (const [loc, name, region] of l.names) names.set(loc, [name, region]);
+    const [hinted, excluded] = [new Set(l.hinted), new Set(l.excluded)];
+    const of = (ids: number[], glitched = false) =>
+      ids.map((loc): UtLocation => {
+        const [name, region] = names.get(loc) ?? [String(loc), ""];
+        return { id: loc, name, region, glitched, hinted: hinted.has(loc), excluded: excluded.has(loc) };
+      });
+    return {
+      ...none,
+      ok: true,
+      needs_yaml: false,
+      locations: [...of(l.in), ...of(l.breaks, true)],
+      out_of_logic: of(l.out),
+      checked: of(l.checked),
+      unconnected: l.unconnected,
+      goal: l.goal,
+    };
+  }
+
   #restart() {
     this.#close();
     clearTimeout(this.#settling);
@@ -227,6 +324,8 @@ class RelayStore {
     this.history = [];
     this.players = [];
     this.#canAnnounce = false;
+    this.hasLists = false;
+    this.lists = {};
     this.status = null;
     this.error = null;
     this.state = "off";
@@ -242,6 +341,10 @@ class RelayStore {
     const s = this.#socket;
     this.#socket = null;
     s?.close();
+    // The next connection starts over: it names every check again.
+    this.#names.clear();
+    for (const a of this.#asked.values()) a.reject(new Error("The connection to the relay was lost."));
+    this.#asked.clear();
   }
 
   #open() {
@@ -299,6 +402,8 @@ class RelayStore {
         this.error = null;
         this.state = "live";
         this.#canAnnounce = m.announces ?? false;
+        this.hasLists = m.lists ?? false;
+        if (this.#shown.size) this.#watch();
         if (m.announces) for (const r of this.#reports.values()) this.#socket?.send(JSON.stringify(r));
         break;
       case "players":
@@ -307,6 +412,19 @@ class RelayStore {
       case "status":
         this.status = m.status;
         break;
+      case "logic": {
+        const id = relaySlotId(m);
+        // Not when it stopped being shown meanwhile.
+        if ([...this.#shown.values()].includes(id)) this.lists = { ...this.lists, [id]: m.logic && this.#list(id, m.logic) };
+        break;
+      }
+      case "explained": {
+        const a = this.#asked.get(m.id);
+        this.#asked.delete(m.id);
+        if (m.result) a?.resolve(m.result);
+        else a?.reject(new Error(m.error ?? "The relay could not explain this check."));
+        break;
+      }
       case "events":
         this.#cursor = m.events.at(-1)?.id ?? this.#cursor;
         this.#take(m.events);

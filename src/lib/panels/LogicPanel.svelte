@@ -2,7 +2,8 @@
   // One slot's unchecked locations that are in logic now, grouped by
   // region, with sequence breaks marked. It uses the same logic as the map:
   // Universal Tracker's, or the pack's own rules when the map is colored
-  // by them (for the slot the pack tracks).
+  // by them (for the slot the pack tracks). With a relay, slots that are not
+  // connected here can be shown too, from the lists it works out.
   import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import AddIcon from "@lucide/svelte/icons/copy-plus";
@@ -25,6 +26,7 @@
   import PackExplain from "../pack/PackExplain.svelte";
   import { ut } from "../ut/store.svelte";
   import type { UtLocation } from "../ut/types";
+  import { relay, relaySlotId } from "../relay/store.svelte";
   import Explain from "../ut/Explain.svelte";
   import HintNote from "../ap/HintNote.svelte";
   import AskHint from "../ap/AskHint.svelte";
@@ -42,6 +44,7 @@
   /** The slot picked here, by name: ids change between sessions, and the
    *  pick is saved with the layout. */
   let picked: string | null = $state(untrack(() => (typeof dock?.params.slot === "string" ? dock.params.slot : null)));
+  const panelId = untrack(() => dock?.api.id ?? "logic");
   let filter = $state("");
   let showBreaks = $state(true);
   let showOut = $state(false);
@@ -70,16 +73,36 @@
   /** Lists only the locations where the pack and Universal Tracker disagree. */
   let onlyDiff = $state(false);
 
+  /** The slots to choose from: the connected ones, then those only the
+   *  relay follows, whose ids are relaySlotIds. */
+  const choices = $derived.by(() => {
+    const own = ap.connected.map((s) => ({ id: s.id, name: s.name, game: s.game, checked: s.checked, total: s.total, relayId: s.team !== null && s.slot !== null ? relaySlotId({ team: s.team, slot: s.slot }) : null }));
+    if (!relay.hasLists) return own;
+    const others = relay.players.map((p) => ({ id: relaySlotId(p), name: p.name, game: p.game, checked: p.checks, total: p.total ?? 0, relayId: relaySlotId(p) }));
+    return [...own, ...others.filter((p) => !own.some((s) => s.relayId === p.id))];
+  });
   // The slot shown: the user's pick, else the slot the pack tracks, else
   // the first connected one.
   const slotId = $derived.by(() => {
-    const ids = ap.connected.map((s) => s.id);
-    const pick = picked === null ? undefined : ap.connected.find((s) => s.name === picked);
+    const pick = picked === null ? undefined : choices.find((s) => s.name === picked);
     if (pick) return pick.id;
-    if (pack.bound !== null && ids.includes(pack.bound)) return pack.bound;
-    return ids[0] ?? null;
+    if (pack.bound !== null && ap.connected.some((s) => s.id === pack.bound)) return pack.bound;
+    return choices[0]?.id ?? null;
   });
-  const result = $derived(slotId === null ? null : (ut.slots[String(slotId)] ?? null));
+  const choice = $derived(choices.find((s) => s.id === slotId) ?? null);
+  const relayOnly = $derived(slotId !== null && slotId < 0);
+  const local = $derived(slotId === null ? null : (ut.slots[String(slotId)] ?? null));
+  /** The slot to ask the relay for: one it alone follows, or one that
+   *  Universal Tracker has no logic for here. */
+  const askId = $derived(relay.hasLists && !local?.ok ? (choice?.relayId ?? null) : null);
+  $effect(() => {
+    const id = askId;
+    untrack(() => relay.show(panelId, id));
+  });
+  const shared = $derived(askId === null ? null : (relay.lists[askId] ?? null));
+  const result = $derived(shared?.ok || relayOnly ? shared : local);
+  /** The id to explain checks with, where the logic shown came from. */
+  const explainId = $derived(result && result === shared ? askId : slotId);
   const status = $derived(ut.status);
 
   /** Whether the map is colored by the pack's rules for this slot. */
@@ -201,29 +224,31 @@
   const slotView = $derived(ap.connected.find((s) => s.id === slotId) ?? null);
 
   // Several In Logic panels can be open, one per player.
-  const panelId = untrack(() => dock?.api.id ?? "logic");
   $effect(() => {
     logicPanels.set(panelId, slotId);
   });
-  onDestroy(() => logicPanels.delete(panelId));
+  onDestroy(() => {
+    logicPanels.delete(panelId);
+    relay.show(panelId, null);
+  });
   // With more than one open, each tab names its player.
   $effect(() => {
-    dock?.api.setTitle(logicPanels.size > 1 && slotView ? `${def.title} · ${slotView.name}` : def.title);
+    dock?.api.setTitle(logicPanels.size > 1 && choice ? `${def.title} · ${choice.name}` : def.title);
   });
   function pick(name: string | null) {
     picked = name;
     dock?.api.updateParameters({ slot: name ?? undefined });
   }
-  /** The first connected slot no In Logic panel shows yet. */
+  /** The first slot no In Logic panel shows yet. */
   const unshown = $derived.by(() => {
     const shown = new Set(logicPanels.values());
-    return ap.connected.find((s) => !shown.has(s.id)) ?? null;
+    return choices.find((s) => !shown.has(s.id)) ?? null;
   });
   function openAnother() {
     if (!dock || !unshown) return;
     // Settle this panel's player first, so it cannot follow the pack to
     // the one the new panel shows.
-    if (slotView) pick(slotView.name);
+    if (choice) pick(choice.name);
     addCopy(dock.container, def.id, dock.api, { slot: unshown.name });
   }
 
@@ -311,9 +336,9 @@
   });
 
   /** The bar under the counts: every check of the slot, by standing. */
-  const checkedCount = $derived(ap.connected.find((c) => c.id === slotId)?.checked ?? 0);
+  const checkedCount = $derived(choice?.checked ?? 0);
   const bar = $derived.by(() => {
-    const s = ap.connected.find((c) => c.id === slotId);
+    const s = choice;
     const total = Math.max(s?.total ?? 0, (s?.checked ?? 0) + counts.inLogic + counts.breaks + counts.out + counts.skipped);
     if (!total) return [];
     const checked = s?.checked ?? 0;
@@ -337,18 +362,18 @@
     <Select
       label="Slot"
       value={slotId}
-      options={ap.connected.map((s) => ({ value: s.id as number | null, label: s.name, title: s.game ? `${s.name} — ${s.game}` : s.name }))}
-      onchange={(v) => pick(ap.connected.find((s) => s.id === v)?.name ?? null)}
-      disabled={!ap.connected.length}
+      options={choices.map((s) => ({ value: s.id as number | null, label: s.name, title: `${s.name}${s.game ? ` — ${s.game}` : ""}${s.id < 0 ? " (from the relay)" : ""}` }))}
+      onchange={(v) => pick(choices.find((s) => s.id === v)?.name ?? null)}
+      disabled={!choices.length}
       placeholder="No connected slot"
     />
-    {#if dock && ap.connected.length > 1}
+    {#if dock && choices.length > 1}
       <button
         class="another"
         onclick={openAnother}
         disabled={!unshown}
         aria-label="Open another In Logic panel"
-        title={unshown ? `Open another In Logic panel, for ${unshown.name}` : "Every connected slot already has an In Logic panel"}
+        title={unshown ? `Open another In Logic panel, for ${unshown.name}` : "Every slot already has an In Logic panel"}
       >
         <AddIcon size={16} aria-hidden="true" />
       </button>
@@ -373,7 +398,19 @@
     <input class="filter" placeholder="Filter" bind:value={filter} aria-label="Filter locations" />
   </div>
 
-  {#if !packMode && status && (status.state !== "ready" || status.bridge !== "current")}
+  {#if relayOnly && relay.state !== "live"}
+    <div class="status"><p class="dim">Can't reach the relay right now, so this may be out of date.</p></div>
+  {:else if relayOnly && result && !result.ok}
+    <div class="status">
+      <p>The relay can't work out logic for {choice?.name}.</p>
+      <p class="dim">
+        {result.needs_yaml
+          ? "It needs this player's YAML, which can be uploaded on the relay's admin page, under Logic."
+          : "The relay's admin page says why, under Logic."}
+      </p>
+    </div>
+  {/if}
+  {#if !packMode && !relayOnly && !shared?.ok && status && (status.state !== "ready" || status.bridge !== "current")}
     <div class="status">
       {#if !status.ap_dir}
         <p>No Archipelago install found. Set its folder under Options ▸ Archipelago folder.</p>
@@ -399,7 +436,7 @@
   {/if}
   {#if ut.error}<p class="error pad">{ut.error}</p>{/if}
 
-  {#if !packMode && result && !result.ok}
+  {#if !packMode && !relayOnly && result && !result.ok}
     <div class="status">
       <p class="error">{result.error ?? "Universal Tracker could not track this slot."}</p>
       {#if result.needs_yaml}
@@ -503,14 +540,14 @@
                   {#if diffs.has(l.id)}
                     <!-- Both explanations, to see which logic is wrong. -->
                     <p class="explain-head">Universal Tracker</p>
-                    <Explain slot={slotId} location={l.id} />
+                    <Explain slot={explainId ?? slotId} location={l.id} />
                     {#if l.section !== undefined}
                       <p class="explain-head">Pack</p>
                       <PackExplain section={l.section} />
                     {/if}
                   {:else if l.glitched || l.out}
                     <!-- Only what is not in logic needs explaining. -->
-                    {#if packMode && l.section !== undefined}<PackExplain section={l.section} />{:else}<Explain slot={slotId} location={l.id} />{/if}
+                    {#if packMode && l.section !== undefined}<PackExplain section={l.section} />{:else}<Explain slot={explainId ?? slotId} location={l.id} />{/if}
                   {/if}
                   {#if !l.hinted && !l.done && slotView}<AskHint slot={slotView} location={l.name} />{/if}
                   </div>
@@ -524,6 +561,8 @@
     {:else}
       {#if ready}
         <p class="empty">{filter ? "Nothing matches." : "Nothing in logic right now."}</p>
+      {:else if relayOnly}
+        {#if !result && relay.state === "live"}<p class="empty">{askId !== null && askId in relay.lists ? "The relay has no logic for this player yet." : "Asking the relay…"}</p>{/if}
       {:else if !ap.connected.length}
         <p class="empty">Connect a slot to see what is in logic.</p>
       {:else if packMode || (!result && status?.state === "ready")}

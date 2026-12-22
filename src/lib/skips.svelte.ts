@@ -4,6 +4,7 @@
 
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { ap } from "./ap/store.svelte";
+import { relay } from "./relay/store.svelte";
 import type { SlotId } from "./ap/types";
 
 const KEY = "brigantine.skipped";
@@ -24,7 +25,7 @@ class Skips {
    *  is known. */
   private key(slot: SlotId): string | null {
     const seed = ap.room?.seed;
-    const name = ap.slots.find((s) => s.id === slot)?.name;
+    const name = slot < 0 ? relay.player(slot)?.name : ap.slots.find((s) => s.id === slot)?.name;
     return seed && name ? `${seed}:${name}` : null;
   }
 
