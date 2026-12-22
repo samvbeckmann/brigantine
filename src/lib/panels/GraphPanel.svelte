@@ -172,7 +172,7 @@
 
 <div class="graph">
   {#if !relay.link}
-    <p class="empty">The graph comes from a Brigantine Relay, which records the room around the clock. {ap.room ? "Add the room's link" : "Connect a slot, then add the room's link"} under <strong>Relay</strong> in the top bar.</p>
+    <p class="empty">The graph comes from a Brigantine Relay, which records the room around the clock. {ap.room ? "Add the relay link" : "Connect a slot, then add the relay link"} under <strong>Room</strong> in the top bar.</p>
   {:else if !relay.players.length}
     <p class="empty" class:bad={!!relay.error}>{relay.error ?? "Reading the room's history…"}</p>
   {:else}

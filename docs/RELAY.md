@@ -172,7 +172,7 @@ All routes are under `/v1`, over HTTPS only.
 
 ## Changes in the Brigantine app
 
-1. **Relay menu in the top bar,** beside Web tracker. *Built.* Paste a room link, stored per seed. A room can have one relay.
+1. **Room menu in the top bar,** with the web tracker address below it. *Built.* Paste a room link, stored per seed. A room can have one relay.
 2. **Matching the room.** *Built.* When a connected room's seed matches the relay room, the app opens the live WebSocket.
 3. **Feed backlog.** *Built.*
    - Earlier messages fill the Full Feed and your personal feeds, with real times.

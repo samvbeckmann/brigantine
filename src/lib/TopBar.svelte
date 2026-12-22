@@ -9,7 +9,6 @@
   import ConnectionBar from "./ap/ConnectionBar.svelte";
   import { pack } from "./pack/store.svelte";
   import { ap } from "./ap/store.svelte";
-  import Globe from "@lucide/svelte/icons/globe";
   import RadioTower from "@lucide/svelte/icons/radio-tower";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import OptionsDialog from "./OptionsDialog.svelte";
@@ -39,7 +38,7 @@
     onpack: (choice: { path: string; variant: string } | null) => void;
   } = $props();
 
-  type Menu = "panels" | "pack" | "relay" | "room";
+  type Menu = "panels" | "pack" | "room";
   let openMenu: Menu | null = $state(null);
   let optionsOpen = $state(false);
 
@@ -69,6 +68,15 @@
 
   const relayRecording = $derived(relay.state === "live" && (relay.status?.state === "following" || relay.status?.state === "connecting"));
 
+  // One dot for both: the relay's state when there is one, else the web tracker's.
+  const roomDot = $derived.by(() => {
+    if (relay.link) return relay.error ? "bad" : relayRecording ? "on" : relay.state === "live" ? "warn" : "";
+    return webTracker.error ? "bad" : webTracker.data ? "on" : "";
+  });
+  const roomTitle = $derived(
+    relay.link ? `Relay: ${relayNote}` : webTracker.url ? `Web tracker: ${webTracker.error ?? (webTracker.data ? "connected" : "reading…")}` : "The room's relay and web tracker",
+  );
+
   function closeOnOutside(e: MouseEvent) {
     if (openMenu && !(e.target as Element).closest(".menu-root")) openMenu = null;
   }
@@ -89,14 +97,14 @@
 
   {#if ap.room}
     <div class="menu-root">
-      <button class="menu-button" onclick={() => toggle("relay")} aria-expanded={openMenu === "relay"} title={relay.link ? `Relay: ${relayNote}` : "The room's relay"} aria-label="Relay">
-        <span class="wt-dot" class:on={relayRecording} class:warn={relay.state === "live" && !relayRecording} class:bad={!!relay.error} aria-hidden="true"></span>
-        <span class="label">Relay</span><span class="short"><RadioTower size={14} aria-hidden="true" /></span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
+      <button class="menu-button" onclick={() => toggle("room")} aria-expanded={openMenu === "room"} title={roomTitle} aria-label="Room">
+        <span class="wt-dot {roomDot}" aria-hidden="true"></span>
+        <span class="label">Room</span><span class="short"><RadioTower size={14} aria-hidden="true" /></span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
       </button>
-      {#if openMenu === "relay"}
+      {#if openMenu === "room"}
         <div class="menu room" role="menu">
           <label class="field">
-            Room link
+            Relay link
             <!-- The link holds the room's key, so it is hidden while streaming. -->
             <input
               id="relay-link"
@@ -110,24 +118,9 @@
             />
           </label>
           <p class="note" class:bad-text={!!relay.error}>{relayNote}</p>
-        </div>
-      {/if}
-    </div>
-    <div class="menu-root">
-      <button
-        class="menu-button"
-        onclick={() => toggle("room")}
-        aria-expanded={openMenu === "room"}
-        title={webTracker.error ?? "The room's web tracker address"}
-        aria-label="Web tracker"
-      >
-        <span class="wt-dot" class:on={!!webTracker.data} class:bad={!!webTracker.error} aria-hidden="true"></span>
-        <span class="label">Web tracker</span><span class="short"><Globe size={14} aria-hidden="true" /></span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
-      </button>
-      {#if openMenu === "room"}
-        <div class="menu room" role="menu">
+          <hr />
           <label class="field">
-            Room or tracker address
+            Web tracker address
             <input
               placeholder="https://archipelago.gg/room/…"
               type={session.settings.streamer_mode ? "password" : "text"}
@@ -144,7 +137,7 @@
             {:else if webTracker.readAt}
               Read {webTracker.readAt.toLocaleTimeString()}; refreshed every minute
             {:else}
-              Optional. Gives every player's checks and last activity when the server can't, for rooms on a web host.
+              {relay.covers ? "Optional. Adds every player's hints; the relay covers the rest." : "Optional, for rooms on a web host. Gives every player's hints, checks and last activity."}
             {/if}
           </p>
           {#if webTracker.url}

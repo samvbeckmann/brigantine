@@ -78,7 +78,7 @@
 {#if s.room}
   <section class="card">
     <h2>Link for players</h2>
-    <p class="dim">Players paste this into Brigantine, under Relay in the top bar. Anyone with it can read this room's history.</p>
+    <p class="dim">Players paste this into Brigantine, under Room in the top bar. Anyone with it can read this room's history.</p>
     <ShareLink id={s.room.id} link={s.room.link} hasLink={s.room.has_link} />
   </section>
 
