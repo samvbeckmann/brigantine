@@ -26,6 +26,7 @@
   interface Row {
     key: string;
     slot: string;
+    slotMe: boolean;
     item: string;
     flags: number;
     count: number;
@@ -51,11 +52,11 @@
             g.order = Math.max(g.order, r.index);
             continue;
           }
-          const row: Row = { key, slot: s.name, item: r.item, flags: r.flags, count: 1, sender: "", senderMe: false, location: "", order: r.index };
+          const row: Row = { key, slot: s.name, slotMe: s.me, item: r.item, flags: r.flags, count: 1, sender: "", senderMe: false, location: "", order: r.index };
           grouped.set(key, row);
           out.push(row);
         } else {
-          out.push({ key: `${s.id}:${r.index}`, slot: s.name, item: r.item, flags: r.flags, count: 1, sender: r.sender, senderMe: r.sender_me, location: r.location, order: r.index });
+          out.push({ key: `${s.id}:${r.index}`, slot: s.name, slotMe: s.me, item: r.item, flags: r.flags, count: 1, sender: r.sender, senderMe: r.sender_me, location: r.location, order: r.index });
         }
       }
     }
@@ -109,7 +110,7 @@
         {#each rows as r (r.key)}
           <tr>
             {#each cols as c (c.key)}
-              {#if c.key === "slot"}<td>{r.slot}</td>
+              {#if c.key === "slot"}<td><span class="player" class:me={r.slotMe}>{r.slot}</span></td>
               {:else if c.key === "item"}<td><span class={itemClass(r.flags)}>{r.item}</span>{#if r.count > 1}<span class="count"> ×{r.count}</span>{/if}</td>
               {:else if c.key === "from"}<td><span class="player" class:me={r.senderMe}>{r.sender}</span></td>
               {:else}<td class="location">{r.location}</td>{/if}

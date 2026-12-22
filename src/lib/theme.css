@@ -59,8 +59,10 @@
   --border: #1e1e22;
   --border-strong: #2c2c32;
   --text: #e4e4e7;
-  --text-dim: #8b8b93;
-  --text-faint: #5c5c64;
+  --text-dim: #9b9ba4;
+  /* Timestamps and placeholders: the quietest gray that still reads (4.5:1
+     on a field). */
+  --text-faint: #80808a;
   /* Teal: the open or active control, the one primary action, focus.
      Kept apart from every logic color. */
   --accent: #4fb3c8;
@@ -120,6 +122,8 @@
   --logic-note: #f5913e;
 
   color-scheme: dark;
+  /* Native checkboxes. */
+  accent-color: var(--accent);
   font-family: var(--font-ui);
   font-size: 15px;
   color: var(--text);
@@ -225,7 +229,7 @@ button.primary:not(:disabled):hover {
   --dv-tabs-and-actions-container-font-size: 13px;
   --dv-tab-font-size: 13px;
   --dv-tab-margin-block: 6px;
-  --dv-tab-margin-inline: 2px;
+  --dv-tab-margin-inline: 0px;
   --dv-tab-close-icon-size: 9px;
   background-color: var(--bg);
 }
@@ -240,10 +244,20 @@ button.primary:not(:disabled):hover {
 }
 .dockview-theme-abyss-spaced .dv-tab {
   font-family: var(--font-serif);
-  padding: 0 10px;
+  padding: 0 24px 0 10px;
   transition:
     background-color var(--motion-fast) ease-out,
     color var(--motion-fast) ease-out;
+}
+/* The close button sits in the tab's right padding, so it takes no
+   extra room and a tab keeps its width whether or not the button shows. */
+.dockview-theme-abyss-spaced .dv-default-tab .dv-default-tab-content {
+  margin-inline-end: 0;
+}
+.dockview-theme-abyss-spaced .dv-default-tab .dv-default-tab-action {
+  position: absolute;
+  right: -18px;
+  padding: 2px;
 }
 /* Close buttons only on the shown tab, or under the pointer. */
 .dockview-theme-abyss-spaced .dv-tab:not(.dv-active-tab):not(:hover) .dv-default-tab-action {

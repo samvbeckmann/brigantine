@@ -217,7 +217,7 @@
       </div>
     {/if}
     {#each ap.slots as s (s.id)}
-      <div class="chip state-{s.status.state}" class:open={menuFor === s.id} title={statusText(s)}>
+      <div class="chip state-{s.status.state}" class:open={menuFor === s.id} style:--n={s.name.length} title={statusText(s)}>
         <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu" title={s.name}>
           <span class="dot" aria-hidden="true"></span>
           <span class="name" class:me={s.me}>{s.name}</span>
@@ -342,9 +342,10 @@
     flex-wrap: nowrap;
     min-width: 0;
   }
-  /* Shrinks to the dot and a couple of letters, never less. */
+  /* Shrinks to the dot and a couple of letters, never less; a short name
+     (--n letters) needs less than that and gets no spare room. */
   .folded .chip {
-    min-width: 4rem;
+    min-width: min(4rem, calc(var(--n) * 0.9ch + 1.7rem));
     flex-shrink: 1;
   }
   .folded .chip-main {

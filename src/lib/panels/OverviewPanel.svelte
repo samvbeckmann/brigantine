@@ -304,7 +304,6 @@
     font-weight: 700;
   }
   .pct.big {
-    min-width: 3.6rem;
     font-size: 1.1rem;
   }
   .title {

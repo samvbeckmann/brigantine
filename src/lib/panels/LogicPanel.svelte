@@ -754,7 +754,7 @@
     padding: var(--space-2) var(--space-3);
     margin: var(--space-1) 0 var(--space-2);
     border-left: 2px solid var(--note);
-    background: var(--bg-bar);
+    background: var(--bg-field);
     border-radius: 0 var(--radius) var(--radius) 0;
   }
   .note p {
@@ -837,7 +837,7 @@
   }
   /* Skipped: the checked gray, lighter, next to it. */
   .seg-skipped {
-    background: color-mix(in srgb, var(--pin-cleared) 60%, var(--bg-bar));
+    background: color-mix(in srgb, var(--pin-cleared) 60%, var(--bg-field));
   }
   .seg-in {
     background: var(--pin-normal);

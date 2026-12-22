@@ -168,7 +168,7 @@
     padding: var(--space-2) var(--space-3) var(--space-2);
     margin: var(--space-1) 0 var(--space-2);
     border-left: 2px solid var(--edge);
-    background: var(--bg-bar);
+    background: var(--bg-field);
     border-radius: 0 var(--radius) var(--radius) 0;
   }
   p {
