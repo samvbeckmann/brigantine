@@ -3,6 +3,8 @@
   import type { DockviewApi } from "dockview-core";
   import Dock from "$lib/Dock.svelte";
   import TopBar from "$lib/TopBar.svelte";
+  import WindowButtons from "$lib/ui/WindowButtons.svelte";
+  import { dragWindow } from "$lib/window";
   import PackDrop from "$lib/pack/PackDrop.svelte";
   import { addPanel } from "$lib/panels";
   import { backend, type SessionInfo, type Settings } from "$lib/backend";
@@ -101,8 +103,12 @@
     />
     <Dock bind:this={dock} onready={(a) => (api = a)} />
     <PackDrop onopen={choosePack} />
-  {:else if error}
-    <p class="fatal">Brigantine could not start: {error}</p>
+  {:else}
+    <!-- No top bar yet, or ever if starting failed: still a way to move and
+         close the window. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="bare-bar" onmousedown={dragWindow}><WindowButtons /></div>
+    {#if error}<p class="fatal">Brigantine could not start: {error}</p>{/if}
   {/if}
 </div>
 
@@ -111,6 +117,12 @@
     height: 100vh;
     display: flex;
     flex-direction: column;
+  }
+  .bare-bar {
+    display: flex;
+    justify-content: flex-end;
+    min-height: 1.5rem;
+    padding: var(--space-2) var(--space-3);
   }
   .fatal {
     margin: var(--space-6);

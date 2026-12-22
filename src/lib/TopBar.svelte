@@ -1,4 +1,6 @@
 <script lang="ts">
+  import WindowButtons from "./ui/WindowButtons.svelte";
+  import { dragWindow } from "./window";
   // Connection bar, pack, room and panel menus, and Options.
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -55,7 +57,9 @@
 
 <svelte:window onclick={closeOnOutside} />
 
-<header>
+<!-- The window's title bar too: its empty parts move the window. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_static_element_interactions -->
+<header onmousedown={dragWindow}>
   <div class="brand" title="Brigantine">Brigantine</div>
 
   <ConnectionBar settings={session.settings} {onsettings} />
@@ -222,6 +226,8 @@
   </div>
 
   <button class="options" title="Options" aria-label="Options" onclick={() => { openMenu = null; optionsOpen = true; }}><SettingsIcon size={16} /></button>
+
+  <WindowButtons />
 </header>
 
 <OptionsDialog open={optionsOpen} onclose={() => (optionsOpen = false)} settings={session.settings} {onsettings} />
@@ -262,7 +268,7 @@
     color: var(--text);
   }
   /* Narrow window: buttons drop their labels, keeping their dot or value. */
-  @media (max-width: 860px) {
+  @media (max-width: 1000px) {
     header .menu-button .label {
       display: none;
     }

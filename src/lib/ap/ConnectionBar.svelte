@@ -321,7 +321,12 @@
     color: var(--text);
   }
   /* Narrow window: the button keeps only its plus. */
-  @media (max-width: 860px) {
+  @media (max-width: 1000px) {
+    .bar,
+    .connect,
+    .connect:not(.stacked) input {
+      min-width: 0;
+    }
     .add .label,
     .add :global(.chevron) {
       display: none;
