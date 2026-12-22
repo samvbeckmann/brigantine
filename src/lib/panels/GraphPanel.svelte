@@ -58,6 +58,9 @@
   const byDeaths = $derived(prefs.show === "deaths");
   const percent = $derived(!byDeaths && prefs.unit === "percent");
   const lines = $derived(byDeaths ? deathSteps(history) : history.steps);
+  /** Stretches the lines can be wrong in. A gap nothing was checked in
+   *  leaves the checks right; missed deaths can't be learned later. */
+  const gaps = $derived(byDeaths ? history.gaps : history.gaps.filter((g) => g.missed));
 
   const players = $derived(
     relay.players.map((p, i) => {
@@ -169,7 +172,7 @@
     const t = cursor;
     return {
       t,
-      away: history.gaps.some((g) => t >= g.start && t <= g.end),
+      away: gaps.some((g) => t >= g.start && t <= g.end),
       rows: shown
         .map((p) => ({ p, n: at(p.steps, t) }))
         .sort((a, b) => value(b.p, b.n) - value(a.p, a.n)),
@@ -224,7 +227,7 @@
             <clipPath id="graph-clip"><rect x={pad.left} y="0" width={Math.max(width - pad.left - right + 1, 0)} height={height} /></clipPath>
           </defs>
           <g clip-path="url(#graph-clip)">
-            {#each history.gaps as g (g.start)}
+            {#each gaps as g (g.start)}
               {#if g.end > from}
                 <rect class="gap" x={x(g.start)} y={pad.top} width={Math.max(x(g.end) - x(g.start), 1)} height={Math.max(height - pad.top - pad.bottom, 0)} />
               {/if}

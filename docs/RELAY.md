@@ -88,7 +88,7 @@ Most of the hard parts already exist in this repo.
 - **Sleeping rooms.** Looking a room up doesn't wake it; only opening the room's page does. The relay never opens the page. Nobody is playing while a room sleeps, so it checks once a minute and reconnects after a player wakes it.
 - **Trackers don't keep a room awake.** Only new checks count as activity, so the relay doesn't hold idle rooms open.
 - **Wrong room.** Hosts reuse ports. The relay compares the seed before logging in, so it never joins someone else's room on an old port.
-- **Gaps.** While disconnected, the relay records a gap event. Graphs then show the unknown stretch honestly instead of a false flat line.
+- **Gaps.** While disconnected, the relay records a gap event. Coming back, it learns every check and goal it missed, but not when they happened. The checks graph shades a gap only if there were any; in a gap without them, its flat line is right. The deaths graph shades every gap, since missed deaths can't be learned later.
 - **Self-hosted servers** are added as plain `host:port`.
 
 The room behavior comes from reading Archipelago's published source: `/api/room_status/<id>` gives `last_port`, `last_activity`, `timeout` and `players`. Still to confirm with a real room on archipelago.gg, which may run a different version: following it through a shutdown and back.
@@ -183,7 +183,7 @@ All routes are under `/v1`, over HTTPS only.
 5. **Graph panel.** *Built.*
    - Checks over time, a line per player, as a percent of their game or a count.
    - Each player has a color of their own. The Tracker's progress colors would give players at a similar percent the same line.
-   - Deathlinks as skulls on the line of the player who sent them. Gaps shaded.
+   - Deathlinks as skulls on the line of the player who sent them. Gaps shaded where the lines can be wrong.
 6. **Your own slots only.** *Built.* If the relay can't be reached, the app goes back to its own tracker logins until it can. With a relay attached, the app connects only the slots you add, as it does now, and stops its background tracker logins to everyone else's slots. Everyone's progress, check times, deathlinks and in-logic counts come from the relay instead. That also means fewer join messages in the room's chat.
 7. **Logic without connecting or installing anything.** *Built, but for map colors.* The In Logic panel lists every player the relay follows, not only connected slots, and shows their full lists from the relay, with the reasons why a check is out. A connected slot uses this PC's Universal Tracker, and the relay's lists when there is none. The lists come over the live socket, only for the slots an app shows. Coloring the map from them is not built yet.
 8. **Announcements.** *Built.* While a relay is attached, the app's own announcements turn off and the relay's `announce` events show in the feed instead, so nothing posts twice. Without a relay, the app behaves as it does today.

@@ -42,7 +42,8 @@ const browserClient: UtClient = {
   start: unsupported,
   stop: unsupported,
   refresh: async () => {},
-  explain: unsupported,
+  // The players' page has only the relay to ask.
+  explain: (slot, location) => (slot < 0 ? relay.explain(slot, location) : unsupported()),
   position: async () => [],
 };
 

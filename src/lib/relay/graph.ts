@@ -19,11 +19,16 @@ export interface History {
   steps: Map<string, Point[]>;
   deaths: Death[];
   goals: Map<string, number>;
-  /** When the relay was away, and could not see when checks were made. */
-  gaps: { start: number; end: number }[];
+  /** When the relay was away. Coming back, it learns every check and goal
+   *  it missed, though not when; `missed` is whether there were any. */
+  gaps: { start: number; end: number; missed: boolean }[];
   /** The first moment known about; null when nothing is. */
   start: number | null;
 }
+
+/** How long after a gap its missed checks can still come in, as the relay
+ *  logs in to one slot after another. */
+const CATCH_UP = 5 * 60_000;
 
 export function readHistory(events: HistoryEvent[]): History {
   const h: History = { steps: new Map(), deaths: [], goals: new Map(), gaps: [], start: null };
@@ -31,7 +36,9 @@ export function readHistory(events: HistoryEvent[]): History {
     const from = e.kind === "gap" ? e.data.start : e.time;
     h.start = h.start === null ? from : Math.min(h.start, from);
     const key = `${e.team}:${e.slot}`;
-    if (e.kind === "gap") h.gaps.push(e.data);
+    const gap = h.gaps.at(-1);
+    if (gap && (e.kind === "check" || e.kind === "goal") && e.data.late && e.time <= gap.end + CATCH_UP) gap.missed = true;
+    if (e.kind === "gap") h.gaps.push({ ...e.data, missed: false });
     else if (e.kind === "deathlink") {
       // A death from a name the room does not have belongs to no line.
       if (e.slot !== undefined) h.deaths.push({ t: e.time, key, cause: e.data.cause });
