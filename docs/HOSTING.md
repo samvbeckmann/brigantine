@@ -15,7 +15,17 @@ The free machine is too small to compile the relay, so GitHub does it.
 
 ## 2. Make the machine
 
-Open [Cloud Shell](https://shell.cloud.google.com) with your project selected, and paste these one block at a time. The free tier only covers `us-west1`, `us-central1` and `us-east1`.
+Open [Cloud Shell](https://shell.cloud.google.com) and choose the project to use. This lists the ones you have; if there are none, [create one](https://console.cloud.google.com/projectcreate) first. The project needs [billing linked](https://console.cloud.google.com/billing/projects).
+
+```sh
+gcloud projects list
+```
+
+```sh
+gcloud config set project YOUR-PROJECT-ID
+```
+
+Then paste these one block at a time, in the same Cloud Shell session. The free tier only covers `us-west1`, `us-central1` and `us-east1`.
 
 ```sh
 REGION=us-central1
@@ -112,7 +122,10 @@ Run these in `brigantine/deploy` on the machine.
 | Back up now | `sudo ./backup.sh` |
 | Check the nightly backup | `systemctl status brigantine-backup` |
 | Restore a backup | `gcloud storage cp gs://BUCKET/relay-DATE.tar.gz . && sudo ./restore.sh relay-DATE.tar.gz` |
+| Let another computer run updates | See below |
 | Check memory | `free -m` and `sudo docker stats --no-stream` |
+
+**Updates from another computer.** `remote.sh` lets one SSH key run `status`, `stats`, `logs`, `update` and `backup`, and nothing else. On that computer, make a key with `ssh-keygen -t ed25519 -f ~/.ssh/brigantine_relay`. On the machine, run `sudo ./remote.sh allow "PUBLIC KEY"` with the contents of the `.pub` file. Then `ssh -i ~/.ssh/brigantine_relay USER@relay.example.com update` works. `sudo ./remote.sh revoke` takes the access away.
 
 - **Backups are private.** They hold the Discord webhook, room passwords and chat, so never make the bucket public.
 - **If memory runs short,** remove apworlds the room doesn't use, or turn logic off by adding `enabled = false` under `[logic]` in a copy of `relay.toml` and mounting it over `/etc/brigantine/relay.toml`. Announcements then come from players who have Brigantine open.

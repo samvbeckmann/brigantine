@@ -303,7 +303,7 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
 }
 
 /// The picture on Discord posts.
-const ICON: &[u8] = include_bytes!("../../../src-tauri/icons/128x128.png");
+pub const ICON: &[u8] = include_bytes!("../../../src-tauri/icons/128x128@2x.png");
 
 /// What a room link shows when opened in a browser.
 const LINK_PAGE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>\

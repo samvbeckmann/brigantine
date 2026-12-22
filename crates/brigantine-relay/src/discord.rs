@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::settings::Live;
@@ -51,7 +52,9 @@ fn base(public_url: &str) -> Value {
     let mut base = json!({"username": "Brigantine"});
     // Discord fetches the picture itself, so it needs a public address.
     if public_url.starts_with("https://") {
-        base["avatar_url"] = json!(format!("{}/icon.png", public_url.trim_end_matches('/')));
+        // It also keeps pictures by address, so a new picture needs a new one.
+        let version = &format!("{:x}", Sha256::digest(crate::api::ICON))[..8];
+        base["avatar_url"] = json!(format!("{}/icon.png?v={version}", public_url.trim_end_matches('/')));
     }
     base
 }
