@@ -1,5 +1,13 @@
 <script lang="ts" module>
   export type StateKind = "in" | "break" | "out" | "inspect" | "done" | "skipped";
+  export const STATE_LABEL: Record<StateKind, string> = {
+    in: "In logic",
+    break: "Sequence break",
+    out: "Out of logic",
+    inspect: "Can be looked at",
+    done: "Checked",
+    skipped: "Skipped",
+  };
 </script>
 
 <script lang="ts">

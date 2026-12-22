@@ -12,7 +12,6 @@
   // connection only; nothing here marks locations by hand.
   import { prefs } from "../prefs.svelte";
   import X from "@lucide/svelte/icons/x";
-  import HintIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import { pack, type IndexedPin } from "./store.svelte";
   import { packClient } from "./client";
   import { ap } from "../ap/store.svelte";
@@ -23,14 +22,15 @@
   import Explain from "../ut/Explain.svelte";
   import HintNote from "../ap/HintNote.svelte";
   import AskHint from "../ap/AskHint.svelte";
-  import StateIcon, { type StateKind } from "../ui/StateIcon.svelte";
+  import { type StateKind } from "../ui/StateIcon.svelte";
+  import CheckRow from "../ui/CheckRow.svelte";
+  import StateTally from "../ui/StateTally.svelte";
+  import StateBar from "../ui/StateBar.svelte";
   import PackExplain from "./PackExplain.svelte";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import FilterCards from "../ui/FilterCards.svelte";
   import LocateIcon from "@lucide/svelte/icons/locate";
   import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
-  import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
-  import UndoIcon from "@lucide/svelte/icons/undo-2";
   import { skips } from "../skips.svelte";
 
   let { maps }: { maps: string[] } = $props();
@@ -305,7 +305,7 @@
     const { outer } = pinBox(popup.pin);
     const x = tx + popup.pin.x * k + (outer * k) / 2 + 6;
     const y = ty + popup.pin.y * k - 10;
-    const pw = 300;
+    const pw = 340;
     const maxHeight = boxH - 8;
     const h = Math.min(popupH, maxHeight);
     const left = Math.max(4, Math.min(x, boxW - pw - 4));
@@ -421,29 +421,25 @@
     });
   }
 
-  const STATE_LABEL: Record<StateKind, string> = {
-    in: "In logic",
-    break: "Sequence break",
-    out: "Out of logic",
-    inspect: "Can be looked at",
-    done: "Checked",
-    skipped: "Skipped",
-  };
-  function levelClass(l: number): string {
-    switch (l) {
-      case Level.None:
-        return "lvl-none";
-      case Level.Partial:
-        return "lvl-partial";
-      case Level.Inspect:
-        return "lvl-inspect";
-      case Level.SequenceBreak:
-        return "lvl-sequence";
-      case Level.Cleared:
-        return "lvl-cleared";
-      default:
-        return "lvl-normal";
+  /** Checks by state: a pin's listed sections for the title's counts, or all
+   *  of its sections for the progress bar. */
+  function checksByState(sections: { own: number; target: number }[], withChecked = false): { k: StateKind; n: number }[] {
+    const n: Partial<Record<StateKind, number>> = {};
+    const add = (k: StateKind, by: number) => (n[k] = (n[k] ?? 0) + by);
+    for (const { own, target } of sections) {
+      const total = Math.max(1, pack.view?.sections[target].item_count ?? 1);
+      if (pack.sectionDone(target)) {
+        add("done", total);
+        continue;
+      }
+      const skipped = pack.sectionSkips(target);
+      const left = Math.max(1, pack.sections[target] ?? 1);
+      add("skipped", skipped);
+      // A listed section shows its checked part as "2/3 left" instead.
+      if (withChecked) add("done", Math.max(0, total - left));
+      add(levelKind(pack.levels.sections[own] ?? Level.Normal), Math.max(0, left - skipped));
     }
+    return (["in", "break", "inspect", "out", "skipped", "done"] as const).map((k) => ({ k, n: n[k] ?? 0 })).filter((t) => t.n);
   }
 
   // PopTracker's default map colors (src/ui/mapwidget.cpp), indexed by the
@@ -485,17 +481,6 @@
   }
 </script>
 
-{#snippet skipButton(l: { id: number; name: string })}
-  {#if hintSlot}
-    {@const off = skips.has(hintSlot.id, l.id)}
-    <button
-      class="skip-btn"
-      title={off ? "Unskip: back to its logic state" : "Skip this check"}
-      aria-label={off ? `Unskip ${l.name}` : `Skip ${l.name}`}
-      onclick={() => skips.set(hintSlot.id, l.id, !off)}
-    >{#if off}<UndoIcon size={13} aria-hidden="true" />{:else}<SkipIcon size={13} aria-hidden="true" />{/if}</button>
-  {/if}
-{/snippet}
 {#snippet details(l: { id: number; name: string }, s: number)}
   {@const h = hintSlot ? ap.hints[hintSlot.id]?.find((x) => x.finding_me && x.location_id === l.id) : undefined}
   <div class="details">
@@ -514,6 +499,22 @@
       <AskHint slot={hintSlot} location={l.name} />
     {/if}
   </div>
+{/snippet}
+
+{#snippet checkRow(l: { id: number; name: string }, s: number, kind: StateKind, name: string, hint: { color: string; label: string } | null, note: string, sub: boolean)}
+  <CheckRow
+    {kind}
+    {name}
+    {hint}
+    {note}
+    {sub}
+    open={openLoc === l.id}
+    ontoggle={hasDetails(l.id, s) ? () => toggle(l.id) : undefined}
+    skipped={skips.has(hintSlot?.id ?? null, l.id)}
+    onskip={hintSlot ? () => skips.set(hintSlot.id, l.id, !skips.has(hintSlot.id, l.id)) : undefined}
+  >
+    {#if openLoc === l.id}{@render details(l, s)}{/if}
+  </CheckRow>
 {/snippet}
 
 <svelte:window onkeydown={keydown} />
@@ -648,9 +649,14 @@
       {@const loc = pack.view.locations[popup.pin.location]}
       {#key popup.index}
       <div class="popup" bind:offsetHeight={popupH} style:left="{popupPos.left}px" style:top="{popupPos.top}px" style:max-height="{popupPos.maxHeight}px" style:transform-origin={popupPos.origin}>
+        <div class="popup-head">
         <div class="title">
-          <strong>{loc.name}</strong>
+          <span class="area">{loc.name}</span>
+          <StateTally tally={checksByState(shownSections(popup.pin))} />
           <button class="x" onclick={() => (popup = null)} aria-label="Close"><X size={14} /></button>
+        </div>
+        <!-- Every check here, whatever the filter hides. -->
+        <StateBar parts={checksByState(pack.pinSections(popup.pin), true)} />
         </div>
         {#each shownSections(popup.pin) as { own, target: s } (own)}
           {@const def = pack.view.sections[s]}
@@ -661,43 +667,16 @@
           {@const kind = skipped ? "skipped" : levelKind(done ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal))}
           {@const locs = hintSlot && !done ? unchecked(s) : []}
           {@const one = locs.length === 1 ? locs[0] : null}
-          <div class="section {levelClass(pack.levels.sections[own] ?? Level.Normal)}" class:done={done || skipped} class:skipped>
-            {#snippet label()}
-              <!-- As the In Logic rows: state, hint mark, name. -->
-              <span class="state" title={STATE_LABEL[kind]}><StateIcon {kind} /></span>
-              {#if HIGHLIGHT[pack.highlights[s] ?? 0] && !skipped}
-                {@const hl = HIGHLIGHT[pack.highlights[s]]}
-                <span class="hint" style:color={hl.color} title={hl.label}><HintIcon size={13} aria-hidden="true" /></span>
-              {/if}
-              <span class="name">{shownName}</span>
-              {#if def.item_count > 1 && !done && !skipped}<span class="left">{left - pack.sectionSkips(s)}/{def.item_count} left</span>{/if}
-            {/snippet}
-            {#if one}
-              <div class="row">
-                {#if hasDetails(one.id, s)}
-                  <button class="sname open" aria-expanded={openLoc === one.id} onclick={() => toggle(one.id)}>{@render label()}</button>
-                {:else}
-                  <div class="sname">{@render label()}</div>
-                {/if}
-                {@render skipButton(one)}
-              </div>
-              {#if openLoc === one.id}{@render details(one, s)}{/if}
-            {:else}
-              <div class="sname">{@render label()}</div>
-              {#each locs as l (l.id)}
-                {@const off = skips.has(hintSlot?.id ?? null, l.id)}
-                <div class="row sub" class:skipped={off}>
-                  {#if hasDetails(l.id, s)}
-                    <button class="lname" aria-expanded={openLoc === l.id} onclick={() => toggle(l.id)}>{#if off}<span class="state skip-mark"><StateIcon kind="skipped" size={12} /></span>{/if}{l.name}</button>
-                  {:else}
-                    <div class="lname static">{#if off}<span class="state skip-mark"><StateIcon kind="skipped" size={12} /></span>{/if}{l.name}</div>
-                  {/if}
-                  {@render skipButton(l)}
-                </div>
-                {#if openLoc === l.id}{@render details(l, s)}{/if}
-              {/each}
-            {/if}
-          </div>
+          {@const hl = skipped ? null : (HIGHLIGHT[pack.highlights[s] ?? 0] ?? null)}
+          {@const leftText = def.item_count > 1 && !done && !skipped ? `${left - pack.sectionSkips(s)}/${def.item_count} left` : ""}
+          {#if one}
+            {@render checkRow(one, s, kind, shownName, hl, leftText, false)}
+          {:else}
+            <CheckRow {kind} name={shownName} hint={hl} note={leftText} />
+            {#each locs as l (l.id)}
+              {@render checkRow(l, s, skips.has(hintSlot?.id ?? null, l.id) ? "skipped" : kind, l.name, null, "", true)}
+            {/each}
+          {/if}
         {/each}
         {#if shownSections(popup.pin).length === 0}
           <p class="filtered">Every check here is hidden by the map's filter.</p>
@@ -884,23 +863,6 @@
   .shape-concave_kite .fill {
     clip-path: polygon(50% 0, 100% 100%, 50% 70%, 0 100%);
   }
-  /* Section dots in the popup, in the pins' colors. */
-  .lvl-normal {
-    --pin-color: var(--pin-normal);
-  }
-  .lvl-none {
-    --pin-color: var(--pin-none);
-  }
-  .lvl-partial,
-  .lvl-sequence {
-    --pin-color: var(--pin-sequence);
-  }
-  .lvl-inspect {
-    --pin-color: var(--pin-inspect);
-  }
-  .lvl-cleared {
-    --pin-color: var(--pin-cleared);
-  }
   .empty {
     position: absolute;
     inset: 0;
@@ -964,7 +926,7 @@
     cursor: default;
   }
   .filtered {
-    margin: var(--space-2) var(--space-1);
+    margin: var(--space-1) var(--space-3) 0;
     color: var(--text-dim);
   }
   .popup {
@@ -972,23 +934,40 @@
     position: absolute;
     z-index: 10;
     box-sizing: border-box;
-    width: 300px;
+    width: 340px;
     overflow: auto;
-    padding: var(--space-2);
-    font-size: var(--text-sm);
+    /* Its rows run edge to edge, as in In Logic, but start under the title:
+       there is no fold arrow to clear. */
+    --row-start: var(--space-3);
+    padding: 0 0 var(--space-2);
+    font-size: var(--text-md);
     cursor: default;
     background: var(--bg-panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   }
-  /* One line: the close button fits its icon, so it doesn't stretch the row. */
+  /* The title and progress bar stay while the rows scroll under them. */
+  .popup-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-panel);
+  }
+  /* As In Logic's area headers, in small capitals.
+     The close button fits its icon, so it doesn't stretch the row. */
   .title {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-3);
-    margin-bottom: var(--space-2);
+    padding: var(--space-3) var(--space-3) var(--space-1);
+  }
+  .area {
+    min-width: 0;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
   }
   .x {
     flex: none;
@@ -1002,118 +981,8 @@
   .x:hover {
     color: var(--text);
   }
-  .section {
-    padding: var(--space-1) 0;
-    border-top: 1px solid var(--border);
-  }
-  .sname {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    width: 100%;
-    padding: 0;
-    font: inherit;
-    color: inherit;
-    text-align: left;
-    background: none;
-    border: none;
-  }
-  .name {
-    min-width: 0;
-  }
-  button.sname,
-  .lname {
-    cursor: pointer;
-    border-radius: var(--radius-sm);
-  }
-  /* Nothing to open: plain text, not a button. */
-  .lname.static {
-    cursor: default;
-  }
-  button.sname:hover,
-  button.lname:hover,
-  button[aria-expanded="true"] {
-    background: var(--bg-hover);
-  }
-  /* Under the name, past the state icon, as in the In Logic list. */
+  /* Under the name (CheckRow's --indent), as in the In Logic list. */
   .details {
-    margin: var(--space-1) 0 var(--space-2) calc(13px + var(--space-2));
-  }
-  .state {
-    display: inline-flex;
-    flex: none;
-    color: var(--pin-color);
-  }
-  .hint {
-    text-shadow: 0 0 2px #000;
-  }
-  .left {
-    margin-left: auto;
-    font-size: var(--text-xs);
-    color: var(--text-dim);
-  }
-  .section.done .sname {
-    color: var(--text-dim);
-    text-decoration: line-through;
-  }
-  .section.done .state {
-    color: var(--text-dim);
-  }
-  /* A row with its skip button at the right, shown on hover. */
-  .row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-  }
-  .row > .sname,
-  .row > .lname {
-    flex: 1;
-    min-width: 0;
-  }
-  .row.sub {
-    margin-left: var(--space-5);
-  }
-  .skip-btn {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    align-self: center;
-    padding: 2px;
-    color: var(--text-dim);
-    background: none;
-    border-color: transparent;
-    opacity: 0;
-  }
-  .row:hover > .skip-btn,
-  .skip-btn:focus-visible {
-    opacity: 1;
-  }
-  .skip-btn:hover {
-    color: var(--text);
-    background: var(--bg-hover);
-  }
-  /* Skipped: gray like checked, not struck through, with the skip mark. */
-  .section.skipped .sname {
-    text-decoration: none;
-  }
-  .row.sub.skipped .lname {
-    color: var(--text-dim);
-  }
-  .skip-mark {
-    color: var(--text-dim);
-    margin-right: var(--space-1);
-    vertical-align: -1px;
-  }
-  /* One check of a section that holds several, indented under it. */
-  .lname {
-    display: block;
-    padding: 0.05rem var(--space-1);
-    font: inherit;
-    font-size: var(--text-sm);
-    color: var(--text);
-    text-align: left;
-    background: none;
-    border: none;
+    padding: 0 var(--space-3) 0 var(--indent);
   }
 </style>

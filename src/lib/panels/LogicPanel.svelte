@@ -12,7 +12,6 @@
   import ExcludedIcon from "@lucide/svelte/icons/package-x";
   import GoalIcon from "@lucide/svelte/icons/trophy";
   import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
-  import UndoIcon from "@lucide/svelte/icons/undo-2";
   import { skips } from "../skips.svelte";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import FilterCards from "../ui/FilterCards.svelte";
@@ -29,7 +28,9 @@
   import AskHint from "../ap/AskHint.svelte";
   import { prefs } from "../prefs.svelte";
   import Select from "../ui/Select.svelte";
-  import StateIcon from "../ui/StateIcon.svelte";
+  import CheckRow from "../ui/CheckRow.svelte";
+  import StateTally from "../ui/StateTally.svelte";
+  import StateBar from "../ui/StateBar.svelte";
   import type { PanelDef } from "../panels";
   import type { HintView } from "../ap/types";
 
@@ -241,7 +242,6 @@
   type Entry = UtLocation & { out: boolean; section?: number; unmapped?: boolean; done?: boolean; skipped?: boolean };
   type Stand = "in" | "break" | "out";
   const standKind = (l: Entry) => (l.done ? "done" : l.skipped ? "skipped" : l.out ? "out" : l.glitched ? "break" : "in");
-  const KIND_LABEL = { in: "in logic", break: "sequence break", out: "out of logic", skipped: "skipped", done: "checked" } as const;
 
   // A hint mark's color by the hint's priority, as the map's pin glows.
   const HINT_MARK: Record<number, { color: string; label: string }> = {
@@ -287,27 +287,15 @@
     const other = total - checked - counts.inLogic - counts.breaks - counts.out - counts.skipped;
     return [
       // What is left first, by state; what is done closes the bar.
-      { cls: "seg-in", n: counts.inLogic, label: "in logic" },
-      { cls: "seg-break", n: counts.breaks, label: "sequence breaks" },
-      { cls: "seg-out", n: counts.out, label: "out of logic" },
-      { cls: "seg-other", n: other, label: "not rated by the pack" },
-      { cls: "seg-skipped", n: counts.skipped, label: "skipped" },
-      { cls: "seg-done", n: checked, label: "checked" },
-    ]
-      .filter((g) => g.n > 0)
-      .map((g) => ({ ...g, pct: (100 * g.n) / total, title: `${g.n} ${g.label} (${Math.round((100 * g.n) / total)}%)` }));
+      { k: "in" as const, n: counts.inLogic },
+      { k: "break" as const, n: counts.breaks },
+      { k: "out" as const, n: counts.out },
+      { k: "other" as const, n: other },
+      { k: "skipped" as const, n: counts.skipped },
+      { k: "done" as const, n: checked },
+    ];
   });
 </script>
-
-<!-- A row's standing as a shape as well as a color: check, !, or a ban sign.
-     Excluded and hinted are marks beside it, since they combine with any. -->
-{#snippet kindIcon(k: ReturnType<typeof standKind>)}
-  <StateIcon kind={k} />
-{/snippet}
-{#snippet standIcon(l: Entry)}
-  {@const k = standKind(l)}
-  <span class="stand" title={KIND_LABEL[k][0].toUpperCase() + KIND_LABEL[k].slice(1)}>{@render kindIcon(k)}</span>{#if l.excluded}<span class="excl-mark" title="Excluded: will not hold progression"><ExcludedIcon size={13} /></span>{/if}
-{/snippet}
 
 <div class="logic">
   <div class="toolbar">
@@ -422,9 +410,7 @@
       {/if}
     </div>
     {#if bar.length}
-      <div class="bar" role="img" aria-label={bar.map((g) => g.title).join(", ")}>
-        {#each bar as g (g.cls)}<span class={g.cls} style:width="{g.pct}%" title={g.title}></span>{/each}
-      </div>
+      <StateBar parts={bar} />
     {/if}
     </div>
     {/key}
@@ -436,35 +422,22 @@
         <button class="region" aria-expanded={!collapsed[g.region]} onclick={() => (collapsed[g.region] = !collapsed[g.region])}>
           <span class="caret"><ChevronDown size={14} /></span>
           <span class="name">{g.region}</span>
-          <span class="tally">
-            {#if g.hinted}<span class="t-hinted" title="{g.hinted} hinted"><HintIcon size={13} aria-hidden="true" /><span class="num">{g.hinted}</span></span>{/if}
-            {#each g.tally as t (t.k)}
-              <span class="t-{t.k}" title="{t.n} {KIND_LABEL[t.k]}">{@render kindIcon(t.k)}<span class="num">{t.n}</span></span>
-            {/each}
-          </span>
+          <StateTally tally={g.tally} hinted={g.hinted} />
         </button>
         {#if !collapsed[g.region]}
           <ul>
             {#each g.list as l (l.id)}
-              <li class:break={l.glitched} class:out={l.out} class:excluded={l.excluded} class:done={l.done} class:skipped={l.skipped}>
-                {#if !l.done && slotId !== null && !l.unmapped}
-                  <!-- Skip, or unskip: on the row's right, shown on hover. -->
-                  <button
-                    class="skip-btn"
-                    title={l.skipped ? "Unskip: back to its logic state" : "Skip this check"}
-                    aria-label={l.skipped ? `Unskip ${l.name}` : `Skip ${l.name}`}
-                    onclick={() => skips.set(slotId!, l.id, !l.skipped)}
-                  >{#if l.skipped}<UndoIcon size={14} aria-hidden="true" />{:else}<SkipIcon size={14} aria-hidden="true" />{/if}</button>
-                {/if}
-                {#if hasDetails(l)}
-                  <button
-                    class="loc"
-                    aria-expanded={explaining.has(l.id)}
-                    onclick={() => (explaining.has(l.id) ? explaining.delete(l.id) : explaining.add(l.id))}
-                  >{@render standIcon(l)}{#if l.hinted}<span class="hint-mark" style:color={hintMark(l.id).color} title={hintMark(l.id).label}><HintIcon size={13} /></span>{/if}{short(l)}</button>
-                {:else}
-                  <div class="loc static">{@render standIcon(l)}{#if l.hinted}<span class="hint-mark" style:color={hintMark(l.id).color} title={hintMark(l.id).label}><HintIcon size={13} /></span>{/if}{short(l)}</div>
-                {/if}
+              <li>
+                <CheckRow
+                  kind={standKind(l)}
+                  name={short(l)}
+                  excluded={l.excluded}
+                  hint={l.hinted ? hintMark(l.id) : null}
+                  open={explaining.has(l.id)}
+                  ontoggle={hasDetails(l) ? () => (explaining.has(l.id) ? explaining.delete(l.id) : explaining.add(l.id)) : undefined}
+                  skipped={l.skipped}
+                  onskip={!l.done && slotId !== null && !l.unmapped ? () => skips.set(slotId!, l.id, !l.skipped) : undefined}
+                >
                 {#if diffs.get(l.id)}
                   {@const [u, p] = diffs.get(l.id)!}
                   <span class="diff" title="The pack's rules and Universal Tracker disagree here">UT: {u ? STAND_LABEL[u] : "not listed"} · Pack: {p ? STAND_LABEL[p] : "no section"}</span>
@@ -496,6 +469,7 @@
                   {#if !l.hinted && !l.done && slotView}<AskHint slot={slotView} location={l.name} />{/if}
                   </div>
                 {/if}
+                </CheckRow>
               </li>
             {/each}
           </ul>
@@ -538,8 +512,7 @@
     align-items: center;
     gap: var(--space-1);
   }
-  .summary .num,
-  .tally .num {
+  .summary .num {
     font-weight: 600;
   }
   .toolbar {
@@ -573,7 +546,7 @@
   .head {
     border-bottom: 1px solid var(--border);
   }
-  .head:has(.bar) {
+  .head:has(:global(.bar)) {
     border-bottom: none;
   }
   /* Each count stays whole; when the panel is narrow, whole counts wrap. */
@@ -655,103 +628,6 @@
     margin: 0;
     padding: 0 0 var(--space-2);
   }
-  /* State icons in the map's colors. */
-  li {
-    --dot: var(--pin-normal);
-  }
-  li.break {
-    --dot: var(--pin-sequence);
-  }
-  li.out {
-    --dot: var(--pin-none);
-  }
-  /* Checked: gray and struck through, as on the map. */
-  li.done {
-    --dot: var(--pin-cleared);
-  }
-  li.done .loc {
-    color: var(--text-dim);
-    text-decoration: line-through;
-  }
-  /* Skipped: gray like checked, with the skip mark instead of the check. */
-  li.skipped {
-    --dot: var(--pin-cleared);
-  }
-  li.skipped .loc {
-    color: var(--text-dim);
-  }
-  li {
-    position: relative;
-  }
-  /* As tall as the row it sits on (one line plus the row's padding), with
-     its icon in the middle. */
-  .skip-btn {
-    position: absolute;
-    top: 0;
-    right: var(--space-2);
-    z-index: 1;
-    box-sizing: border-box;
-    height: calc(1lh + 2 * var(--space-1));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 4px;
-    color: var(--text-dim);
-    background: var(--bg-hover);
-    border-color: transparent;
-    opacity: 0;
-    transition:
-      opacity var(--motion-fast) ease-out,
-      color var(--motion-fast) ease-out,
-      border-color var(--motion-fast) ease-out;
-  }
-  li:hover > .skip-btn,
-  .skip-btn:focus-visible {
-    opacity: 1;
-  }
-  .skip-btn:hover {
-    color: var(--text);
-    border-color: var(--border);
-  }
-  .excl-mark {
-    color: var(--excluded);
-    margin-right: var(--space-1);
-  }
-  /* A region's tally: one icon and count per state, in the state's color. */
-  .tally {
-    margin-left: auto;
-    display: flex;
-    gap: var(--space-3);
-    font-weight: normal;
-    letter-spacing: 0;
-    font-size: var(--text-sm);
-    color: var(--text-dim);
-  }
-  .tally > span {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-  }
-  .t-hinted :global(svg) {
-    color: var(--hint);
-  }
-  .t-in :global(svg) {
-    color: var(--pin-normal);
-  }
-  .t-break :global(svg) {
-    color: var(--pin-sequence);
-  }
-  .t-out :global(svg) {
-    color: var(--pin-none);
-  }
-  .t-done,
-  .t-skipped {
-    color: var(--text-dim);
-  }
-  .stand {
-    color: var(--dot);
-    margin-right: var(--space-2);
-  }
   /* Hint and excluded notes: boxed like the logic explanation below them,
      edged in their mark's color. */
   .note {
@@ -773,54 +649,10 @@
     color: var(--note);
   }
 
-  /* The whole row is the button, panel edge to panel edge. */
-  .loc {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    /* Static rows are divs: count the padding in the width, as buttons do. */
-    box-sizing: border-box;
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: none;
-    border-radius: 0;
-    padding: var(--space-1) var(--space-3) var(--space-1) 1.4rem;
-    text-align: left;
-    cursor: pointer;
-  }
-  /* Every row lights under the pointer (its skip button is there too);
-     fading like the app's other hovers. */
-  .loc {
-    transition: background-color var(--motion-fast) ease-out;
-  }
-  .loc:hover,
-  li:hover > .loc,
-  .loc[aria-expanded="true"] {
-    background: var(--bg-hover);
-  }
-  /* Nothing to open: plain text, not a button. */
-  .loc.static {
-    cursor: default;
-  }
   .summary .none {
     color: var(--pin-none);
   }
 
-  /* All the slot's checks: done, then in the map's colors. */
-  /* A thin rounded track under the summary. */
-  .bar {
-    display: flex;
-    height: 4px;
-    margin: 0 var(--space-3) var(--space-2);
-    border-radius: 2px;
-    overflow: hidden;
-    background: var(--bg-field);
-  }
-  .bar span {
-    min-width: 1px;
-    transition: width 500ms ease-out;
-  }
   /* Go mode: a filled pill, the one loud thing in the summary. */
   .go {
     display: inline-flex;
@@ -837,25 +669,6 @@
   .go-break {
     background: var(--pin-sequence);
   }
-  .seg-done {
-    background: var(--pin-cleared);
-  }
-  /* Skipped: the checked gray, lighter, next to it. */
-  .seg-skipped {
-    background: color-mix(in srgb, var(--pin-cleared) 60%, var(--bg-field));
-  }
-  .seg-in {
-    background: var(--pin-normal);
-  }
-  .seg-break {
-    background: var(--pin-sequence);
-  }
-  .seg-out {
-    background: var(--pin-none);
-  }
-  .seg-other {
-    background: var(--bg-hover);
-  }
   .diff-toggle {
     font-size: var(--text-sm);
     padding: 0 var(--space-3);
@@ -864,10 +677,7 @@
     border-color: #e0a040;
     color: #e0a040;
   }
-  /* Under the name, past the dot: the diff line and a row's details. */
-  li {
-    --indent: calc(1.4rem + 13px + var(--space-2));
-  }
+  /* Under the name (CheckRow's --indent): the diff line and a row's details. */
   .details {
     padding-left: var(--indent);
     padding-right: var(--space-3);
@@ -883,9 +693,6 @@
     font-size: var(--text-xs);
     font-weight: 600;
     color: var(--text-dim);
-  }
-  .hint-mark {
-    margin-right: var(--space-1);
   }
   .error {
     color: var(--danger);
