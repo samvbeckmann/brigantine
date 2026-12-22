@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 
 use crate::install::Launch;
 
-/// The launcher loads every world before running a component.
-const START_TIMEOUT: Duration = Duration::from_secs(90);
+/// The launcher loads every world before running a component, which takes
+/// minutes on a small server with a slow disk.
+const START_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Bridge {
     child: Child,

@@ -1,6 +1,6 @@
 # Brigantine Relay: Design
 
-**Status:** design agreed in outline, steps 1 to 6 of the build order are built, except running the logic on Linux.
+**Status:** design agreed in outline, steps 1 to 7 of the build order are built. To host it, see [HOSTING.md](HOSTING.md).
 
 **Scope:** one room at a time. The relay follows one active room. Finished rooms stay readable as history until they're deleted.
 
@@ -232,26 +232,26 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
 | Option | Machine | Good for | Catches |
 | --- | --- | --- | --- |
 | **Oracle Cloud Always Free** | ARM VM, 2 OCPUs and 12 GB of memory in total, free with no time limit | Everything, with lots of room | A credit card is needed to sign up. Free capacity in popular regions can be hard to get. Oracle may reclaim Always Free VMs that look idle for 7 days (CPU, network and memory all under 20%), and a quiet relay could look idle. Upgrading the account to Pay As You Go reportedly avoids this while the usage stays within the free allowance. Add a budget alert. |
-| **Google Cloud e2-micro** (chosen) | 2 shared vCPUs (a quarter of a CPU sustained), 1 GB memory, 30 GB standard disk, free with no time limit in us-west1, us-central1 or us-east1 | Everything, for a typical room | By the measurements above, a room of around ten slots should fit in 1 GB; add swap as a safety margin and install only the room's games. Logic updates will be slower on a quarter of a CPU, and logic from the apps remains the fallback. Pick a *standard* disk: the console's default disk type is billed. Only 1 GB a month of outgoing traffic is free; the relay's events are small, but a Cloudflare Tunnel counts against it too. |
+| **Google Cloud e2-micro** (chosen) | 2 shared vCPUs (a quarter of a CPU sustained), 1 GB memory, 30 GB standard disk, free apart from its address, with no time limit, in us-west1, us-central1 or us-east1 | Everything, for a typical room | By the measurements above, a room of around ten slots should fit in 1 GB; add swap as a safety margin and install only the room's games. Logic updates will be slower on a quarter of a CPU, and logic from the apps remains the fallback. The machine needs a public IPv4 address, which Google bills at $0.005 an hour, about $3.65 a month. Pick a *standard* disk: the console's default disk type is billed. Only 1 GB a month of outgoing traffic is free; the relay's events are small, but a Cloudflare Tunnel counts against it too. |
 | **Your own PC** | Whatever you have | Everything, at no cost | Only up while the PC is on. Brigantine could run the relay itself in the background. |
 
 - **Not free:** AWS no longer has a long-term free tier for new accounts. Since July 2025, new accounts get up to $200 in credits on a 6-month free plan. After that, a small instance is roughly $10–15 a month.
 - **HTTPS: `brigantine.gmscreen.org`.**
-  - Reserve a static external IP for the VM. The free tier doesn't charge for the IP while the free VM uses it.
+  - Reserve a static external IP for the VM. Any public IPv4 address costs the same, static or not.
   - Add an `A` record for `brigantine` pointing to that IP, wherever `gmscreen.org`'s DNS is managed.
   - Open ports 80 and 443 in the VM's firewall.
   - Caddy then gets and renews the certificate on its own.
-  - Cloudflare Tunnel isn't needed. It would only matter for running the relay on a home PC.
+  - A tunnel, such as Cloudflare's, doesn't save the address's cost on Google. It would let players in without one, but archipelago.gg and Discord are IPv4 only, so the relay couldn't reach them. Google's way around that, Cloud NAT, needs a paid address too. On a home PC a tunnel does work.
 
 ### Setup on a VM
 
 - **Containers:** Docker Compose with two containers:
-  - **`relay`:** the Rust binary, the admin UI, Python, an Archipelago source checkout, Universal Tracker and the bridge. The bridge runs as a child process. A version file pins the Archipelago and Universal Tracker versions.
+  - **`relay`:** the Rust binary, the admin UI, Python, an Archipelago source checkout, Universal Tracker and the bridge. The bridge runs as a child process. `deploy/Dockerfile` pins the Archipelago and Universal Tracker versions.
   - **`caddy`:** HTTPS for `brigantine.gmscreen.org`, with automatic certificates.
 - **Storage, on a mounted volume:**
   - the SQLite file
   - `custom_worlds/`, for apworlds
-  - `rooms/{room}/Players/`, for each room's YAMLs
+  - `Players/`, for the active room's YAMLs
 - **Backups:** a nightly copy of the SQLite file to Google Cloud Storage. Its free tier includes 5 GB in the same US regions.
 - **Updates:** pull and restart the container. The relay reconnects and records the restart as a gap.
 - **Builds:** an x86 image for Google. ARM can be added if you ever move to Oracle.
@@ -282,11 +282,14 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
 4. **Graph panel** in Brigantine. *Built.*
 5. **Logic and Discord.** *Built, in `src/logic.rs` and `src/discord.rs`; tested against a local room and a stand-in for Discord.*
    - The bridge on the relay and in-logic counts for everyone.
-   - Still to do: check the logic on Linux, and serve full logic results to apps without Universal Tracker.
+   - On Linux it gives the same counts as on Windows, checked with a three-player room.
+   - Still to do: serve full logic results to apps without Universal Tracker.
    - Logic from the apps, for slots the relay can't do.
    - Announcements to Discord, and the app deferring to the relay.
 6. **Admin UI.** *Built.* The active room, switching rooms, archived rooms, slots, uploads, Discord settings and sharing links.
-7. **Deployment.** The Docker image, Compose with Caddy, swap, backups, and a short guide for Google Cloud's free e2-micro at `brigantine.gmscreen.org`.
+7. **Deployment.** *Built, in `deploy/`, with a guide in [HOSTING.md](HOSTING.md); tested in Docker on a PC.* The image (built by the "Relay image" GitHub workflow, since an e2-micro can't compile it), Compose with Caddy, swap, and nightly backups.
+   - With three players, limited to a quarter of a CPU and 750 MB, the relay and Universal Tracker used about 340 MB.
+   - Still to do: run it on Google Cloud.
 8. **Later:** the admin CLI and an optional Discord bot.
 
 Steps 2–4 deliver the graph and deathlink counts without logic. Step 5 adds the Discord announcements.

@@ -84,6 +84,10 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut config: Self = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        // For containers, where the config file is part of the image.
+        if let Some(url) = std::env::var("BRIGANTINE_PUBLIC_URL").ok().filter(|u| !u.trim().is_empty()) {
+            config.server.public_url = url.trim().to_owned();
+        }
         config.data_dir = path.parent().unwrap_or(Path::new(".")).join(&config.data_dir);
         Ok(config)
     }

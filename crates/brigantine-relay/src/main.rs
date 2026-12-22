@@ -6,6 +6,7 @@
 //! brigantine-relay CONFIG stats    print what is recorded
 //! brigantine-relay CONFIG link     make a new link to the room for Brigantine
 //! brigantine-relay CONFIG admin    make a link that sets a new admin password
+//! brigantine-relay CONFIG backup FILE  copy the database, also while running
 //! ```
 
 mod admin;
@@ -47,7 +48,8 @@ async fn main() -> ExitCode {
         [config, "stats"] => stats(Path::new(config)),
         [config, "link"] => link(Path::new(config)),
         [config, "admin"] => new_admin(Path::new(config)),
-        _ => Err("usage: brigantine-relay CONFIG [stats | link | admin]".into()),
+        [config, "backup", file] => backup(Path::new(config), Path::new(file)),
+        _ => Err("usage: brigantine-relay CONFIG [stats | link | admin | backup FILE]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -173,7 +175,7 @@ fn link(path: &Path) -> Result<(), String> {
     let token = api::new_token()?;
     store.set_token(room.id, &api::hash(&token), &token).map_err(db)?;
     println!("{}/r/{}#{token}", config.server.public_url.trim_end_matches('/'), room.id);
-    eprintln!("Paste this link into Brigantine, under Options > Relay. Earlier links to this room no longer work.");
+    eprintln!("Paste this link into Brigantine, under Room in the top bar. Earlier links to this room no longer work.");
     Ok(())
 }
 
@@ -183,6 +185,15 @@ fn new_admin(path: &Path) -> Result<(), String> {
     println!("{}", admin::setup_link(&open(&config)?, &config.server.public_url)?);
     eprintln!("Open this link within a day to choose the admin password. It works once.");
     Ok(())
+}
+
+/// Copies the database to `file`, replacing an earlier copy there.
+fn backup(path: &Path, file: &Path) -> Result<(), String> {
+    let store = open(&Config::load(path)?)?;
+    let part = file.with_extension("part");
+    let _ = std::fs::remove_file(&part);
+    store.copy_to(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+    std::fs::rename(&part, file).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 fn stats(path: &Path) -> Result<(), String> {

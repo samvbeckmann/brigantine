@@ -1,0 +1,4 @@
+{$DOMAIN} {
+	encode
+	reverse_proxy relay:8787
+}

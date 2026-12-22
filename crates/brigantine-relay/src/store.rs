@@ -177,6 +177,11 @@ impl Store {
         Ok(Self { db, added: None })
     }
 
+    /// Writes a complete copy to a new file; the relay can keep running.
+    pub fn copy_to(&self, file: &Path) -> Result<()> {
+        self.db.execute("VACUUM INTO ?1", [file.to_string_lossy()]).map(|_| ())
+    }
+
     /// The room being followed, if any.
     pub fn active_room(&self) -> Result<Option<Room>> {
         self.db

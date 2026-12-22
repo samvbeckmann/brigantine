@@ -1,0 +1,24 @@
+# Only what the image is built from.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!svelte.config.js
+!vite.config.js
+!vite.admin.config.ts
+!Cargo.toml
+!Cargo.lock
+!src
+!static
+!bridge
+!crates
+!src-tauri
+!deploy
+**/target
+**/gen
+**/__pycache__
+**/admin-dist
+**/.env
+**/relay.toml
+!deploy/relay.toml
+**/*.sqlite*

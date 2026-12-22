@@ -1,0 +1,37 @@
+# The relay, with Caddy in front for HTTPS. See docs/HOSTING.md.
+name: brigantine
+
+services:
+  relay:
+    image: ${RELAY_IMAGE:?set it in .env}
+    restart: unless-stopped
+    init: true
+    environment:
+      BRIGANTINE_PUBLIC_URL: https://${DOMAIN:?set it in .env}
+    volumes:
+      - relay-data:/data
+    # Time to close the room's connections and finish writing.
+    stop_grace_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging: *logging
+
+volumes:
+  relay-data:
+  # The HTTPS certificate: keep it, since new ones are rate limited.
+  caddy-data:
+  caddy-config:

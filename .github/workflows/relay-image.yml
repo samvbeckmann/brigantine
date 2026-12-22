@@ -1,0 +1,33 @@
+# Builds the relay's container image and puts it in this repo's packages, as
+# ghcr.io/<owner>/brigantine-relay. Runs by hand, or for a relay-v* tag.
+name: Relay image
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["relay-v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: relay-image
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          image="ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/brigantine-relay"
+          version="$(date -u +%Y%m%d)-$(git rev-parse --short HEAD)"
+          docker build -f deploy/Dockerfile --label "org.opencontainers.image.source=$SOURCE" -t "$image:latest" -t "$image:$version" .
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$OWNER" --password-stdin
+          docker push --all-tags "$image"
+          echo "Pushed \`$image:$version\`" >> "$GITHUB_STEP_SUMMARY"

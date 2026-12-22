@@ -1,0 +1,3 @@
+# Run on Linux, so they need Linux line endings.
+*.sh text eol=lf
+/deploy/** text eol=lf

@@ -1,0 +1,10 @@
+# The relay's config inside its container. The room, Discord and everything
+# else are set on the admin page, and the address comes from .env.
+data_dir = "/data"
+
+[server]
+# Only Caddy can reach this: compose.yaml doesn't publish the port.
+listen = "0.0.0.0:8787"
+
+[logic]
+archipelago_dir = "/opt/archipelago"
