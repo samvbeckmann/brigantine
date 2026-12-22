@@ -785,7 +785,7 @@
     width: 100%;
     height: 100%;
     border-radius: 50%;
-    background: color-mix(in srgb, var(--you) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 40%, transparent);
     animation: here-pulse 1.6s ease-out infinite;
   }
   .here-dot {
@@ -793,10 +793,10 @@
     width: 55%;
     height: 55%;
     border-radius: 50%;
-    /* You: magenta, like your name everywhere else. */
-    background: var(--you);
+    /* The app's accent; magenta marks your name in text, not places. */
+    background: var(--accent);
     border: 2px solid #fff;
-    box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6), 0 0 8px var(--you);
+    box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6), 0 0 8px var(--accent);
   }
   @keyframes here-pulse {
     from {
