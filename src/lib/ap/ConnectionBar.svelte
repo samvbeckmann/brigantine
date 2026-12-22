@@ -226,7 +226,8 @@
           <div class="menu" role="menu">
             <p class="status">{statusText(s)}</p>
             {#if s.slot !== null}<p class="detail">Slot {s.slot} · {s.hint_points} hint points</p>{/if}
-            <label class="me-toggle" title="Your slots' names are marked in teal, and their items and hints go in the Personal Feed. Other slots are still tracked in full.">
+            <hr />
+            <label class="me-toggle" title="Your slots' names are marked in magenta, and their items and hints go in the Personal Feed. Other slots are still tracked in full.">
               <input type="checkbox" checked={s.me} onchange={() => toggleMe(s)} />
               This is me
             </label>
@@ -239,7 +240,8 @@
             {#if s.status.state !== "disconnected"}
               <button role="menuitem" onclick={() => act(s, "disconnect")}>Disconnect</button>
             {/if}
-            <button role="menuitem" onclick={() => act(s, "remove")}>Remove</button>
+            <hr />
+            <button role="menuitem" class="remove" onclick={() => act(s, "remove")}>Remove</button>
           </div>
         {/if}
       </div>
@@ -425,15 +427,31 @@
     left: 0;
     min-width: 14rem;
   }
+  /* Every row starts at the same edge as the menu's buttons. */
+  .menu .status,
+  .menu .detail {
+    margin: 0;
+    padding: var(--space-0) var(--space-3);
+  }
   .menu .detail {
     color: var(--text-dim);
+  }
+  .menu .remove {
+    color: var(--danger);
   }
   .me-toggle {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius);
     cursor: pointer;
+  }
+  .me-toggle:hover {
+    background: var(--bg-float-hover);
+  }
+  .me-toggle input {
+    margin: 0;
   }
   .chip .name.me {
     color: var(--you);

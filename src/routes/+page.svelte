@@ -94,6 +94,7 @@
       {session}
       {error}
       onaddpanel={(id) => api && addPanel(api, id)}
+      ispanelopen={(id) => !!api?.getPanel(id)}
       onresetlayout={() => run(() => dock!.resetLayout())}
       onsettings={saveSettings}
       onpack={choosePack}

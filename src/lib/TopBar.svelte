@@ -1,6 +1,7 @@
 <script lang="ts">
   // Connection bar, pack, room and panel menus, and Options.
   import Anchor from "@lucide/svelte/icons/anchor";
+  import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import type { SessionInfo, Settings } from "./backend";
   import { PANELS } from "./panels";
@@ -19,6 +20,7 @@
     session,
     error,
     onaddpanel,
+    ispanelopen,
     onresetlayout,
     onsettings,
     onpack,
@@ -26,6 +28,8 @@
     session: SessionInfo;
     error: string | null;
     onaddpanel: (id: string) => void;
+    /** Whether a panel is in the layout. Asked each time the menu opens. */
+    ispanelopen: (id: string) => boolean;
     onresetlayout: () => void;
     onsettings: (s: Settings) => void | Promise<void>;
     /** Load a pack (path and variant), or close it with null. */
@@ -203,10 +207,17 @@
     {#if openMenu === "panels"}
       <div class="menu" role="menu">
         {#each PANELS as p (p.id)}
-          <button role="menuitem" onclick={() => { onaddpanel(p.id); openMenu = null; }}>{p.title}</button>
+          {@const open = ispanelopen(p.id)}
+          <button
+            role="menuitem"
+            class="panel-item"
+            title={open ? "Open: brings it to the front" : "Add this panel"}
+            aria-label={open ? `${p.title} (open)` : p.title}
+            onclick={() => { onaddpanel(p.id); openMenu = null; }}
+          ><span class="tick">{#if open}<Check size={14} aria-hidden="true" />{/if}</span>{p.title}</button>
         {/each}
         <hr />
-        <button role="menuitem" onclick={() => { onresetlayout(); openMenu = null; }}>Reset layout</button>
+        <button role="menuitem" class="panel-item" onclick={() => { onresetlayout(); openMenu = null; }}><span class="tick"></span>Reset layout</button>
       </div>
     {/if}
   </div>
@@ -345,6 +356,17 @@
     padding: 0;
     color: var(--text-dim);
     word-break: break-all;
+  }
+  /* Panels: a check beside each one that is open. */
+  .panel-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .tick {
+    display: inline-flex;
+    width: 14px;
+    color: var(--accent);
   }
   .variant {
     padding-left: var(--space-5);

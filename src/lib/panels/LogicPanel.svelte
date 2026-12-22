@@ -393,8 +393,8 @@
         >
       {/if}
       <span class="normal"><InLogicIcon size={13} aria-hidden="true" /> <Count value={counts.inLogic} /> in logic</span>
-      {#if counts.breaks}<span class="break"><BreakIcon size={13} aria-hidden="true" /> <Count value={counts.breaks} /> <span class="opt">sequence </span>break{counts.breaks === 1 ? "" : "s"}</span>{/if}
-      {#if counts.out}<span class="none"><OutIcon size={13} aria-hidden="true" /> <Count value={counts.out} /> out<span class="opt"> of logic</span></span>{/if}
+      {#if counts.breaks}<span class="break"><BreakIcon size={13} aria-hidden="true" /> <Count value={counts.breaks} /> <span class="opt">{"sequence "}</span>break{counts.breaks === 1 ? "" : "s"}</span>{/if}
+      {#if counts.out}<span class="none"><OutIcon size={13} aria-hidden="true" /> <Count value={counts.out} /> out<span class="opt">{" of logic"}</span></span>{/if}
       {#if !packMode && result?.unconnected.length}<span class="dim">{result.unconnected.length} unconnected entrance{result.unconnected.length === 1 ? "" : "s"}</span>{/if}
       {#if canCompare && packLocs && diffs.size}
         <button
@@ -416,7 +416,7 @@
       {#if counts.skipped || checkedCount}
         <!-- Over the gray end of the bar: skipped, then checked. -->
         <span class="grays">
-          {#if counts.skipped}<span class="skipped-count"><SkipIcon size={13} aria-hidden="true" /> <Count value={counts.skipped} /><span class="opt"> skipped</span></span>{/if}
+          {#if counts.skipped}<span class="skipped-count"><SkipIcon size={13} aria-hidden="true" /> <Count value={counts.skipped} /><span class="opt">skipped</span></span>{/if}
           {#if checkedCount}<span class="checked"><Count value={checkedCount} /> checked</span>{/if}
         </span>
       {/if}
@@ -584,6 +584,11 @@
     gap: var(--space-1) var(--space-4);
     padding: var(--space-1) var(--space-3);
     overflow: hidden;
+  }
+  /* Keeps the space at the word's edge, which flex items would drop (and
+     Svelte too, hence the {" of logic"} strings). */
+  .summary .opt {
+    white-space: pre;
   }
   @container logic (width < 30rem) {
     .summary {
