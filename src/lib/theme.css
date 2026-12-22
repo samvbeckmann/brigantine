@@ -1,5 +1,5 @@
 /* App-wide dark theme, "Harbor night": near-black cool grays, panels as
-   rounded cards, brass as the one accent. Panels use these variables;
+   rounded cards, teal as the one accent. Panels use these variables;
    dockview's spaced theme is restyled below to match. */
 
 /* Bundled fonts (SIL Open Font License; see static/fonts): Figtree for the
@@ -61,12 +61,12 @@
   --text: #e4e4e7;
   --text-dim: #8b8b93;
   --text-faint: #5c5c64;
-  /* Brass: your own slots, the open or active control, the one primary
+  /* Teal: your own slots, the open or active control, the one primary
      action, focus. Kept apart from every logic color. */
-  --accent: #d9a35b;
-  --accent-hover: #e6b671;
+  --accent: #4fb3c8;
+  --accent-hover: #6cc4d6;
   /* Text on an accent fill. */
-  --accent-text: #1d1405;
+  --accent-text: #06222a;
   --font-ui: "Figtree", "Segoe UI", system-ui, sans-serif;
   --font-serif: "Libre Baskerville", Georgia, serif;
   /* Numbers that change (counts, progress, times): monospaced, so they

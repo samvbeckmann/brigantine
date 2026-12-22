@@ -263,7 +263,7 @@
     gap: var(--space-2);
   }
   /* The wordmark: small caps, spaced out, in the accent. */
-  /* The wordmark: Libre Baskerville in brass. */
+  /* The wordmark: Libre Baskerville in the accent. */
   .brand {
     font-family: var(--font-serif);
     font-weight: 700;

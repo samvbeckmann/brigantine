@@ -8,13 +8,14 @@
   import HintIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import InLogicIcon from "@lucide/svelte/icons/circle-check";
   import BreakIcon from "@lucide/svelte/icons/circle-exclamation-point";
-  import OutIcon from "@lucide/svelte/icons/circle-slash";
+  import OutIcon from "@lucide/svelte/icons/ban";
   import ExcludedIcon from "@lucide/svelte/icons/package-x";
   import GoalIcon from "@lucide/svelte/icons/trophy";
   import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
   import UndoIcon from "@lucide/svelte/icons/undo-2";
   import { skips } from "../skips.svelte";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
+  import FilterCards from "../ui/FilterCards.svelte";
   import Count from "../ui/Count.svelte";
   import { ap } from "../ap/store.svelte";
   import { pack } from "../pack/store.svelte";
@@ -298,7 +299,7 @@
   });
 </script>
 
-<!-- A row's standing as a shape as well as a color: check, !, or slash.
+<!-- A row's standing as a shape as well as a color: check, !, or a ban sign.
      Excluded and hinted are marks beside it, since they combine with any. -->
 {#snippet kindIcon(k: ReturnType<typeof standKind>)}
   <StateIcon kind={k} />
@@ -319,10 +320,20 @@
       placeholder="No connected slot"
     />
     <OptionsMenu label="Which locations to list">
-      <label class="toggle" title="Reachable only by skipping something the logic expects (the pack's optional requirements, or Universal Tracker's glitch logic)"><input type="checkbox" bind:checked={showBreaks} /> Sequence breaks</label>
-      <label class="toggle" title="Also list unchecked locations that are not in logic"><input type="checkbox" bind:checked={showOut} /> Out of logic</label>
-      <label class="toggle" title="List checks you marked as skipped"><input type="checkbox" bind:checked={showSkipped} /> Skipped</label>
-      <label class="toggle" title="Also list locations already checked (needs Universal Tracker, which knows their regions)"><input type="checkbox" bind:checked={showChecked} /> Checked</label>
+      <FilterCards
+        cards={[
+          { key: "breaks", kind: "break", label: "Sequence breaks", on: showBreaks, title: "Reachable only by skipping something the logic expects (the pack's optional requirements, or Universal Tracker's glitch logic)" },
+          { key: "out", kind: "out", label: "Out of logic", on: showOut, title: "Also list unchecked locations that are not in logic" },
+          { key: "skipped", kind: "skipped", label: "Skipped", on: showSkipped, title: "List checks you marked as skipped" },
+          { key: "checked", kind: "done", label: "Checked", on: showChecked, title: "Also list locations already checked (needs Universal Tracker, which knows their regions)" },
+        ]}
+        onchange={(k, on) => {
+          if (k === "breaks") showBreaks = on;
+          else if (k === "out") showOut = on;
+          else if (k === "skipped") showSkipped = on;
+          else showChecked = on;
+        }}
+      />
     </OptionsMenu>
     <!-- On its own line, under the slot and the list's options. -->
     <input class="filter" placeholder="Filter" bind:value={filter} aria-label="Filter locations" />

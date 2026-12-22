@@ -4,12 +4,12 @@
 
 <script lang="ts">
   // A check's logic state as a shape, so it never rests on color alone:
-  // check, !, slash, an eye for look-only, a gray check once done, and a
+  // check, !, a ban sign, an eye for look-only, a gray check once done, and a
   // skip mark for checks the user chose to skip.
   // Colored by the caller (currentColor).
   import InLogicIcon from "@lucide/svelte/icons/circle-check";
   import BreakIcon from "@lucide/svelte/icons/circle-exclamation-point";
-  import OutIcon from "@lucide/svelte/icons/circle-slash";
+  import OutIcon from "@lucide/svelte/icons/ban";
   import InspectIcon from "@lucide/svelte/icons/eye";
   import SkippedIcon from "@lucide/svelte/icons/circle-chevron-right";
 

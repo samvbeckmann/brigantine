@@ -3,7 +3,7 @@
   // opens a popup. It stays open while options are changed; clicking
   // elsewhere or Escape closes it.
   import type { Snippet } from "svelte";
-  import FilterIcon from "@lucide/svelte/icons/list-filter";
+  import FilterIcon from "@lucide/svelte/icons/funnel";
 
   let { label, children }: { label: string; children: Snippet } = $props();
 
@@ -39,9 +39,14 @@
     padding: var(--space-1) var(--space-2);
     color: var(--text-dim);
   }
-  .options-button:hover,
-  .options-button[aria-expanded="true"] {
+  .options-button:hover {
     color: var(--text);
+  }
+  /* Open: a filled accent button, like the map's follow button when on. */
+  .options-button[aria-expanded="true"],
+  .options-button[aria-expanded="true"]:hover {
+    color: var(--accent-text);
+    background: var(--accent);
   }
   .options-menu {
     right: 0;

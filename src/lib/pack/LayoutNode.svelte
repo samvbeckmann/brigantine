@@ -224,7 +224,7 @@
     color: var(--text);
     background: var(--bg-hover);
   }
-  /* The map shown: brass text on a filled pill. */
+  /* The map shown: accent text on a filled pill. */
   .tabs button.selected {
     color: var(--accent);
     background: var(--bg-selected);

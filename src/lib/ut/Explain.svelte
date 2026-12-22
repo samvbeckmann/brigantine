@@ -87,7 +87,7 @@
   };
 </script>
 
-<!-- One missing requirement: the slash when the check cannot be reached
+<!-- One missing requirement: the ban sign when the check cannot be reached
      without it, the "!" when it is only needed to be in logic. -->
 {#snippet row(m: Missing)}
   <li>

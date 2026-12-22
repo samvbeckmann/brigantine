@@ -26,6 +26,7 @@
   import StateIcon, { type StateKind } from "../ui/StateIcon.svelte";
   import PackExplain from "./PackExplain.svelte";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
+  import FilterCards from "../ui/FilterCards.svelte";
   import LocateIcon from "@lucide/svelte/icons/locate";
   import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
   import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
@@ -559,10 +560,15 @@
           aria-label="Follow the player"
         >{#if following}<LocateFixedIcon size={16} aria-hidden="true" />{:else}<LocateIcon size={16} aria-hidden="true" />{/if}</button>
         <OptionsMenu label="Which checks location popups list">
-          <label class="toggle" title="Checks reachable only by skipping something the logic expects"><input type="checkbox" checked={popupFilter.breaks} onchange={(e) => setPopupFilter("breaks", e.currentTarget.checked)} /> Sequence breaks</label>
-          <label class="toggle" title="Checks that are not in logic"><input type="checkbox" checked={popupFilter.out} onchange={(e) => setPopupFilter("out", e.currentTarget.checked)} /> Out of logic</label>
-          <label class="toggle" title="Checks you marked as skipped"><input type="checkbox" checked={popupFilter.skipped} onchange={(e) => setPopupFilter("skipped", e.currentTarget.checked)} /> Skipped</label>
-          <label class="toggle" title="Checks already done"><input type="checkbox" checked={popupFilter.checked} onchange={(e) => setPopupFilter("checked", e.currentTarget.checked)} /> Checked</label>
+          <FilterCards
+            cards={[
+              { key: "breaks", kind: "break", label: "Sequence breaks", on: popupFilter.breaks, title: "Checks reachable only by skipping something the logic expects" },
+              { key: "out", kind: "out", label: "Out of logic", on: popupFilter.out, title: "Checks that are not in logic" },
+              { key: "skipped", kind: "skipped", label: "Skipped", on: popupFilter.skipped, title: "Checks you marked as skipped" },
+              { key: "checked", kind: "done", label: "Checked", on: popupFilter.checked, title: "Checks already done" },
+            ]}
+            onchange={(k, on) => setPopupFilter(k as keyof typeof popupFilter, on)}
+          />
         </OptionsMenu>
       </div>
       <div class="layer" style:transform="translate({tx}px, {ty}px) scale({k})" class:pixelated={!smooth}>
@@ -728,7 +734,7 @@
   .switch button:hover {
     color: var(--text);
   }
-  /* The map shown: brass text on a filled pill. */
+  /* The map shown: accent text on a filled pill. */
   .switch button.selected {
     color: var(--accent);
     background: var(--bg-selected);
@@ -807,7 +813,7 @@
     width: 55%;
     height: 55%;
     border-radius: 50%;
-    /* You: brass, like your name everywhere else. */
+    /* You: the accent, like your name everywhere else. */
     background: var(--accent);
     border: 2px solid #fff;
     box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6), 0 0 8px var(--accent);
@@ -944,10 +950,12 @@
     color: var(--text);
     background: var(--bg-hover);
   }
-  /* Following: a filled teal button, so it reads as on at a glance. */
+  /* Following, or the filter open: a filled accent button, so it reads as
+     on at a glance. */
   .follow.on,
-  .follow.on:hover:not(:disabled) {
-    color: var(--bg);
+  .follow.on:hover:not(:disabled),
+  .map-controls :global(.options-button[aria-expanded="true"]) {
+    color: var(--accent-text);
     background: var(--accent);
     border-color: var(--accent);
   }
