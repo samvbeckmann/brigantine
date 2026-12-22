@@ -16,7 +16,14 @@
   import { webTracker } from "../overview/store.svelte";
   import type { PanelDef } from "../panels";
 
-  let { def: _def }: { def: PanelDef } = $props();
+  let {
+    def: _def,
+    you = null,
+  }: {
+    def: PanelDef;
+    /** On the relay's web page, where no slot is connected: who is looking. */
+    you?: string | null;
+  } = $props();
 
   let error: string | null = $state(null);
 
@@ -72,15 +79,15 @@
   };
 
   const rows = $derived.by((): Row[] => {
-    const room = ap.room;
-    if (!room) return [];
+    // With no slot connected, on the relay's web page, the relay's are all.
+    const list = ap.room?.players ?? relay.players.map((p) => ({ team: p.team, slot: p.slot, name: p.name, game: p.game, me: p.name === you, status: null }));
     const webBy = new Map((webTracker.data?.players ?? []).map((p) => [`${p.team}:${p.player}`, p]));
     const relayBy = new Map(relay.players.map((p) => [`${p.team}:${p.slot}`, p]));
-    return room.players.map((p) => {
+    return list.map((p) => {
       const key = `${p.team}:${p.slot}`;
       const w = webBy.get(key);
       const r = relayBy.get(key);
-      const relayOk = relay.covers && !!r && r.total !== null;
+      const relayOk = (relay.covers || !ap.room) && !!r && r.total !== null;
       // Our own slots know their progress exactly, without the web host;
       // then the relay; then a live tracker login; then the web host.
       const own = ap.connected.find((s) => s.team === p.team && s.slot === p.slot);
@@ -146,7 +153,7 @@
 </script>
 
 <div class="overview">
-  {#if !ap.room}
+  {#if !ap.room && !relay.players.length}
     <p class="empty">Connect a slot to see the multiworld.</p>
   {:else}
     {#if error}<p class="error">{error}</p>{/if}

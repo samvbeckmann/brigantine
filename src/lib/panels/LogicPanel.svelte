@@ -35,15 +35,25 @@
   import CheckRow from "../ui/CheckRow.svelte";
   import StateTally from "../ui/StateTally.svelte";
   import StateBar from "../ui/StateBar.svelte";
-  import { addCopy, type PanelDef, type PanelDock } from "../panels";
+  import { addCopy } from "../addCopy";
+  import type { PanelDef, PanelDock } from "../panels";
   import { logicPanels } from "./logicPanels.svelte";
   import type { HintView } from "../ap/types";
 
-  let { def, dock }: { def: PanelDef; dock?: PanelDock } = $props();
+  let {
+    def,
+    dock,
+    slot = null,
+  }: {
+    def: PanelDef;
+    dock?: PanelDock;
+    /** Outside the dock (the relay's web page): the slot to start with, by name. */
+    slot?: string | null;
+  } = $props();
 
   /** The slot picked here, by name: ids change between sessions, and the
    *  pick is saved with the layout. */
-  let picked: string | null = $state(untrack(() => (typeof dock?.params.slot === "string" ? dock.params.slot : null)));
+  let picked: string | null = $state(untrack(() => (typeof dock?.params.slot === "string" ? dock.params.slot : slot)));
   const panelId = untrack(() => dock?.api.id ?? "logic");
   let filter = $state("");
   let showBreaks = $state(true);
@@ -249,7 +259,7 @@
     // Settle this panel's player first, so it cannot follow the pack to
     // the one the new panel shows.
     if (choice) pick(choice.name);
-    addCopy(dock.container, def.id, dock.api, { slot: unshown.name });
+    addCopy(dock.container, def, dock.api, { slot: unshown.name });
   }
 
   /** Hints on this slot's own locations, by location id: what each holds. */
@@ -398,7 +408,7 @@
     <input class="filter" placeholder="Filter" bind:value={filter} aria-label="Filter locations" />
   </div>
 
-  {#if relayOnly && relay.state !== "live"}
+  {#if relayOnly && relay.state === "failed"}
     <div class="status"><p class="dim">Can't reach the relay right now, so this may be out of date.</p></div>
   {:else if relayOnly && result && !result.ok}
     <div class="status">

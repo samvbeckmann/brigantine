@@ -198,6 +198,12 @@ impl Admin {
             .route("/admin", page(include_bytes!(concat!(env!("OUT_DIR"), "/index.html")), "text/html; charset=utf-8"))
             .route("/admin/admin.js", page(include_bytes!(concat!(env!("OUT_DIR"), "/admin.js")), "text/javascript"))
             .route("/admin/admin.css", page(include_bytes!(concat!(env!("OUT_DIR"), "/admin.css")), "text/css"))
+            // What a room link opens: the page for players without the app. The
+            // bare address too, since the page remembers the link.
+            .route("/", page(include_bytes!(concat!(env!("OUT_DIR"), "/room/index.html")), "text/html; charset=utf-8"))
+            .route("/r/{room}", page(include_bytes!(concat!(env!("OUT_DIR"), "/room/index.html")), "text/html; charset=utf-8"))
+            .route("/room/room.js", page(include_bytes!(concat!(env!("OUT_DIR"), "/room/room.js")), "text/javascript"))
+            .route("/room/room.css", page(include_bytes!(concat!(env!("OUT_DIR"), "/room/room.css")), "text/css"))
             .route("/fonts/{file}", get(font))
     }
 

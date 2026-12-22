@@ -76,22 +76,6 @@ export function findPanel(api: DockviewApi, id: string) {
   return api.getPanel(id) ?? api.panels.find((p) => p.id.startsWith(`${id}:`));
 }
 
-/** Opens another copy of a panel next to an open one: beside it, or below
- *  when that would leave both too narrow to read. */
-export function addCopy(api: DockviewApi, id: string, beside: DockviewPanelApi, params: Record<string, unknown>) {
-  const def = panelById.get(id);
-  if (!def) return;
-  let n = 2;
-  while (api.getPanel(`${id}:${n}`)) n++;
-  api.addPanel({
-    id: `${id}:${n}`,
-    component: id,
-    title: def.title,
-    params,
-    position: { referencePanel: beside.id, direction: beside.width >= 520 ? "right" : "below" },
-  });
-}
-
 export function addPanel(api: DockviewApi, id: string, position?: AddPanelOptions["position"]) {
   const def = panelById.get(id);
   if (!def) return;

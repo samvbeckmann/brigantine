@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use brigantine_ut::{SlotLogic, UtLocation};
@@ -216,7 +216,6 @@ impl Api {
         Router::new()
             .route("/health", get(|| async { "ok" }))
             .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON) }))
-            .route("/r/{room}", get(|| async { Html(LINK_PAGE) }))
             .route("/v1/rooms/{room}", get(summary))
             .route("/v1/rooms/{room}/events", get(events))
             .route("/v1/rooms/{room}/live", get(live))
@@ -429,12 +428,6 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
 
 /// The picture on Discord posts.
 pub const ICON: &[u8] = include_bytes!("../../../src-tauri/icons/128x128@2x.png");
-
-/// What a room link shows when opened in a browser.
-const LINK_PAGE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>\
-<title>Brigantine Relay</title><style>body{font:16px system-ui;margin:4rem auto;max-width:32rem;padding:0 1rem;\
-background:#14181d;color:#d8dee6}</style><h1>Brigantine Relay</h1><p>This link connects Brigantine to a room's history. \
-Copy the whole address and paste it into Brigantine, under Options, Relay.</p>";
 
 #[cfg(test)]
 mod tests {

@@ -222,6 +222,31 @@ class RelayStore {
   /** The app's own lines already paired with one of the relay's. */
   #paired = new Set<number>();
 
+  /** The seed of the room connected to. */
+  seed: string | null = $state(null);
+  /** Opened from a link alone: any room will do, and only its players and
+   *  logic are wanted. */
+  #bare = false;
+
+  /** Follows a link's room without being connected to it, as the relay's own
+   *  web page does. */
+  open(link: string) {
+    this.#bare = true;
+    this.link = link;
+    this.#restart();
+  }
+
+  /** Back on screen after a while away, when the connection may be dead
+   *  without it showing: connects again, keeping what is shown. */
+  wake() {
+    if (!this.link || this.state === "off" || this.#denied) return;
+    this.#close();
+    this.#failures = 0;
+    if (this.state === "live") this.state = "connecting";
+    this.#open();
+  }
+  #denied = false;
+
   /** Switches to the seed now connected (null when none is). */
   follow(seed: string | null) {
     if (seed === this.#seed) return;
@@ -328,8 +353,10 @@ class RelayStore {
     this.lists = {};
     this.status = null;
     this.error = null;
+    this.seed = null;
+    this.#denied = false;
     this.state = "off";
-    if (this.#seed && this.link) {
+    if ((this.#seed || this.#bare) && this.link) {
       this.state = "connecting";
       this.#open();
     }
@@ -358,7 +385,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap"] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: this.#bare ? ["announce"] : ["message", "announce", "check", "deathlink", "goal", "gap"] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();
@@ -386,6 +413,7 @@ class RelayStore {
 
   /** Stops for good, until the link changes. */
   #stop(error: string) {
+    this.#denied = true;
     this.#close();
     this.state = "failed";
     this.error = error;
@@ -394,9 +422,10 @@ class RelayStore {
   #receive(m: FromRelay) {
     switch (m.type) {
       case "hello":
-        if (m.room.seed !== this.#seed) return this.#stop("That link is for a different room.");
+        if (!this.#bare && m.room.seed !== this.#seed) return this.#stop("That link is for a different room.");
         this.#failures = 0;
         this.#skew = Date.now() - m.now;
+        this.seed = m.room.seed;
         this.status = m.status;
         this.players = m.players;
         this.error = null;

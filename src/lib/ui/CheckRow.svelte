@@ -183,4 +183,14 @@
     color: var(--text);
     border-color: var(--border);
   }
+  /* Without a pointer to hover with, it always shows, in room of its own. */
+  @media (hover: none) {
+    .skip-btn {
+      opacity: 1;
+      background: none;
+    }
+    .skip-btn + .loc {
+      padding-right: 2.4rem;
+    }
+  }
 </style>

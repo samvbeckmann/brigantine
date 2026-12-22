@@ -6,6 +6,7 @@
 !svelte.config.js
 !vite.config.js
 !vite.admin.config.ts
+!vite.room.config.ts
 !Cargo.toml
 !Cargo.lock
 !src

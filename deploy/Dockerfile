@@ -7,7 +7,7 @@ FROM node:22-slim AS admin
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
-COPY tsconfig.json svelte.config.js vite.config.js vite.admin.config.ts ./
+COPY tsconfig.json svelte.config.js vite.config.js vite.admin.config.ts vite.room.config.ts ./
 COPY src src
 COPY static static
 RUN npm run build:admin

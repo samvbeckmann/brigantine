@@ -165,7 +165,7 @@ All routes are under `/v1`, over HTTPS only.
 | `/admin/…` | admin session | What the admin page does: `state`, `room`, `rooms`, `players`, `settings`, `logic`, `files`, `activity`. Requests that change something need the header `X-Brigantine: admin`, which other sites can't send |
 | `GET /health` | none | For monitoring |
 
-- **Room tokens.** Each room has a random read token. Requests are checked against its hash; the token itself is kept only so the admin page can show the link again. You share one link per room, `https://brigantine.gmscreen.org/r/{room}#{token}`, which players paste into Brigantine. A new room gets a new link, so players of one room can't read another. Making a new link for a room ends the old one, including sockets already open on it.
+- **Room tokens.** Each room has a random read token. Requests are checked against its hash; the token itself is kept only so the admin page can show the link again. You share one link per room, `https://brigantine.gmscreen.org/r/{room}#{token}`, which players paste into Brigantine or open in a browser (see Players' page). A new room gets a new link, so players of one room can't read another. Making a new link for a room ends the old one, including sockets already open on it.
 - **Admin password.** Management routes need a sign-in with the admin password; see Admin UI. A CLI can come later.
 
 ## Changes in the Brigantine app
@@ -187,6 +187,14 @@ All routes are under `/v1`, over HTTPS only.
 6. **Your own slots only.** *Built.* If the relay can't be reached, the app goes back to its own tracker logins until it can. With a relay attached, the app connects only the slots you add, as it does now, and stops its background tracker logins to everyone else's slots. Everyone's progress, check times, deathlinks and in-logic counts come from the relay instead. That also means fewer join messages in the room's chat.
 7. **Logic without connecting or installing anything.** *Built, but for map colors.* The In Logic panel lists every player the relay follows, not only connected slots, and shows their full lists from the relay, with the reasons why a check is out. A connected slot uses this PC's Universal Tracker, and the relay's lists when there is none. The lists come over the live socket, only for the slots an app shows. Coloring the map from them is not built yet.
 8. **Announcements.** *Built.* While a relay is attached, the app's own announcements turn off and the relay's `announce` events show in the feed instead, so nothing posts twice. Without a relay, the app behaves as it does today.
+
+## Players' page
+
+*Built, in `src/room`.* A room link opened in a browser shows the app's own In Logic and Tracker panels, for players without Brigantine. It is made for phones: one panel at a time with tabs at the bottom, or both side by side on a wide screen.
+
+- The player picks who they are once. The browser remembers that, the link and any skipped checks, so `https://brigantine.gmscreen.org` alone works from then on.
+- It reads the same live socket as the app, with the same token, and can change nothing in the room.
+- Like the app without a connected slot, it can't ask for hints or show what a hint holds.
 
 ## Admin UI
 

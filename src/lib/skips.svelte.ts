@@ -24,7 +24,7 @@ class Skips {
   /** The seed and slot a slot's marks are kept under; null before the room
    *  is known. */
   private key(slot: SlotId): string | null {
-    const seed = ap.room?.seed;
+    const seed = ap.room?.seed ?? relay.seed;
     const name = slot < 0 ? relay.player(slot)?.name : ap.slots.find((s) => s.id === slot)?.name;
     return seed && name ? `${seed}:${name}` : null;
   }
