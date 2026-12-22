@@ -220,6 +220,9 @@ button.primary:not(:disabled):hover {
   --dv-tab-divider-color: transparent;
   --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 18%, transparent);
   --dv-drag-over-border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  /* The drop preview's border, and a divider being dragged. */
+  --dv-active-sash-color: var(--accent);
+  --dv-edge-dock-indicator-color: var(--accent);
   --dv-icon-hover-background-color: var(--bg-hover);
   --dv-floating-box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
   --dv-spacing-padding: 0px;
@@ -248,6 +251,16 @@ button.primary:not(:disabled):hover {
   transition:
     background-color var(--motion-fast) ease-out,
     color var(--motion-fast) ease-out;
+}
+/* Where a dragged panel will land: the same rounded card whether it joins a
+   group, splits one or docks along the window's edge. Its border counts in
+   its size; added outside, the bottom and right edges were cut off. */
+.dockview-theme-abyss-spaced .dv-drop-target-anchor {
+  box-sizing: border-box;
+}
+.dockview-theme-abyss-spaced .dv-drop-target-anchor.dv-drop-target-content,
+.dockview-theme-abyss-spaced .dv-drop-target-anchor.dv-drop-target-edge {
+  border-radius: var(--radius-card);
 }
 /* The close button sits in the tab's right padding, so it takes no
    extra room and a tab keeps its width whether or not the button shows. */
