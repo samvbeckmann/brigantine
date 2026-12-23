@@ -12,7 +12,6 @@
   import InLogicIcon from "@lucide/svelte/icons/circle-check";
   import BreakIcon from "@lucide/svelte/icons/circle-exclamation-point";
   import OutIcon from "@lucide/svelte/icons/ban";
-  import ExcludedIcon from "@lucide/svelte/icons/package-x";
   import GoalIcon from "@lucide/svelte/icons/trophy";
   import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
   import { skips } from "../skips.svelte";
@@ -33,6 +32,7 @@
   import { prefs } from "../prefs.svelte";
   import Select from "../ui/Select.svelte";
   import CheckRow from "../ui/CheckRow.svelte";
+  import ExcludedNote from "../ui/ExcludedNote.svelte";
   import StateTally from "../ui/StateTally.svelte";
   import StateBar from "../ui/StateBar.svelte";
   import { addCopy } from "../addCopy";
@@ -541,12 +541,7 @@
                   {#if h}
                     <HintNote hint={h} />
                   {/if}
-                  {#if l.excluded}
-                    <div class="note" style:--note="var(--excluded)">
-                      <span class="note-head"><ExcludedIcon size={13} aria-hidden="true" /> Excluded</span>
-                      <p>Will not hold progression.</p>
-                    </div>
-                  {/if}
+                  {#if l.excluded}<ExcludedNote />{/if}
                   {#if diffs.has(l.id)}
                     <!-- Both explanations, to see which logic is wrong. -->
                     <p class="explain-head">Universal Tracker</p>
@@ -737,26 +732,6 @@
     list-style: none;
     margin: 0;
     padding: 0 0 var(--space-2);
-  }
-  /* Hint and excluded notes: boxed like the logic explanation below them,
-     edged in their mark's color. */
-  .note {
-    font-size: var(--text-sm);
-    padding: var(--space-2) var(--space-3);
-    margin: var(--space-1) 0 var(--space-2);
-    border-left: 2px solid var(--note);
-    background: var(--bg-field);
-    border-radius: 0 var(--radius) var(--radius) 0;
-  }
-  .note p {
-    margin: var(--space-1) 0 0;
-  }
-  .note-head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    font-weight: 600;
-    color: var(--note);
   }
 
   .summary .none {

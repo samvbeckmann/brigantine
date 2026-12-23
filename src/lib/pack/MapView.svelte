@@ -25,6 +25,7 @@
   import { hintOnOwn } from "../ap/types";
   import { type StateKind } from "../ui/StateIcon.svelte";
   import CheckRow from "../ui/CheckRow.svelte";
+  import ExcludedNote from "../ui/ExcludedNote.svelte";
   import StateTally from "../ui/StateTally.svelte";
   import StateBar from "../ui/StateBar.svelte";
   import PackExplain from "./PackExplain.svelte";
@@ -355,19 +356,31 @@
   });
   /** Whether Universal Tracker has results for the tracked slot. */
   const utTracking = $derived(!!hintSlot && !!ut.slots[String(hintSlot.id)]?.ok);
+  /** The tracked slot's excluded locations, as Universal Tracker has them. */
+  const excluded = $derived.by(() => {
+    const r = hintSlot ? ut.slots[String(hintSlot.id)] : null;
+    return new Set([...(r?.locations ?? []), ...(r?.out_of_logic ?? []), ...(r?.checked ?? [])].filter((l) => l.excluded).map((l) => l.id));
+  });
+  /** Whether all a section has left (or had, when it is done) is excluded. */
+  function sectionExcluded(section: number): boolean {
+    const left = unchecked(section);
+    const locs = left.length ? left : ((popupLocs as SectionLocations | null)?.sections[String(section)] ?? []);
+    return locs.length > 0 && locs.every((l) => excluded.has(l.id));
+  }
   let openLoc: number | null = $state(null);
   /** Opens a check's details (why it is or is not in logic, and Hint), or
    *  closes them when already open. */
   function toggle(id: number) {
     openLoc = openLoc === id ? null : id;
   }
-  /** Whether a check's details would show anything: its hint, why it is not
-   *  in logic, or the button to ask for a hint. Checks with nothing to show
+  /** Whether a check's details would show anything: its hint, that it is
+   *  excluded, why it is not in logic, or the button to ask for a hint. Checks with nothing to show
    *  are not clickable. */
   function hasDetails(id: number, s: number): boolean {
     const hinted = !!hintSlot && !!hintOnOwn(ap.hints[hintSlot.id], hintSlot, id);
     return (
       hinted ||
+      excluded.has(id) ||
       (pack.levels.sections[s] ?? Level.Normal) !== Level.Normal ||
       (!!hintSlot && (pack.highlights[s] ?? 0) === Highlight.None && prefs.askHints)
     );
@@ -486,6 +499,7 @@
   {@const h = hintSlot ? hintOnOwn(ap.hints[hintSlot.id], hintSlot, l.id) : undefined}
   <div class="details">
     {#if h}<HintNote hint={h} />{/if}
+    {#if excluded.has(l.id)}<ExcludedNote />{/if}
     <!-- Explain with whatever colors the pins: UT, or the pack's rules.
          Only what is not in logic needs explaining. -->
     {#if (pack.levels.sections[s] ?? Level.Normal) !== Level.Normal}
@@ -507,6 +521,7 @@
     {kind}
     {name}
     {hint}
+    excluded={excluded.has(l.id)}
     {note}
     {sub}
     open={openLoc === l.id}
@@ -673,7 +688,7 @@
           {#if one}
             {@render checkRow(one, s, kind, shownName, hl, leftText, false)}
           {:else}
-            <CheckRow {kind} name={shownName} hint={hl} note={leftText} />
+            <CheckRow {kind} name={shownName} hint={hl} excluded={sectionExcluded(s)} note={leftText} />
             {#each locs as l (l.id)}
               {@render checkRow(l, s, skips.has(hintSlot?.id ?? null, l.id) ? "skipped" : kind, l.name, null, "", true)}
             {/each}

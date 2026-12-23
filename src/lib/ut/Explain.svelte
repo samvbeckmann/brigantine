@@ -5,7 +5,7 @@
   // own words for its rule follow when it has them.
   import { utClient } from "./client";
   import StateIcon from "../ui/StateIcon.svelte";
-  import type { Explanation, RulePart } from "./types";
+  import type { Explanation, Needed, RulePart } from "./types";
 
   let { slot, location }: { slot: number; location: number } = $props();
 
@@ -42,11 +42,23 @@
     note?: boolean;
   }
 
-  /** What is missing, as one flat list: the items that would put the
-   *  region in logic, then those the location's own rule names. An item
-   *  wanted by both keeps the larger count, and is hard if either is. */
-  function missingOf(r: Explanation): { rows: Missing[]; anyOf: Missing[] } {
+  /** Different ways to meet one requirement, any one of which will do. */
+  interface Choice {
+    ways: Missing[][];
+    /** There may be ways beyond these. */
+    more: boolean;
+  }
+
+  /** Hard requirements first, each kind in the order found. */
+  const hardFirst = (list: Missing[]) => [...list.filter((m) => m.hard), ...list.filter((m) => !m.hard)];
+
+  /** What is missing: the items that would put the region in logic, then
+   *  those the location's own rule needs. What every way needs is one flat
+   *  list; an item wanted twice keeps the larger count, and is hard if
+   *  either is. Where the ways differ, each is a choice of its own. */
+  function missingOf(r: Explanation): { rows: Missing[]; choices: Choice[] } {
     const rows: Missing[] = [];
+    const choices: Choice[] = [];
     const add = (m: Missing) => {
       const same = m.note ? undefined : rows.find((x) => !x.note && x.name === m.name);
       if (!same) rows.push(m);
@@ -56,25 +68,43 @@
         same.from ??= m.from;
       }
     };
+    // Each item is hard on its own: an area out of reach for want of a key
+    // may also ask for gear that only its logic wants.
+    const item = (n: Needed): Missing => ({ name: n.name, count: n.count, hard: n.hard > 0 });
+    const addWays = (ways: Needed[][], hard: boolean, more: boolean) => {
+      const shared = (n: Needed) => ways.every((w) => w.some((o) => o.name === n.name && o.count === n.count));
+      for (const n of ways[0] ?? []) if (shared(n)) add(item(n));
+      if (ways.length > 1) {
+        choices.push({ ways: ways.map((w) => hardFirst(w.filter((n) => !shared(n)).map(item))), more });
+      } else if (more && ways[0]?.length) add({ name: "There may be other ways", count: 1, hard, note: true });
+    };
+    // An older relay gives one set, hard or not as a whole.
+    const waysOf = (ways: Explanation["region_ways"], needs: Explanation["region_needs"], hard: boolean): Needed[][] | null =>
+      ways ?? (needs ? [needs.map((n) => ({ ...n, hard: hard ? n.count : 0 }))] : null);
     if (!r.region_in_logic) {
       const hard = !r.region_glitched;
-      if (r.region_needs) for (const n of r.region_needs) add({ name: n.name, count: n.count, hard });
+      const ways = waysOf(r.region_ways, r.region_needs, hard);
+      if (ways) addWays(ways, hard, r.region_more);
       else add({ name: `Nothing left in the seed puts ${r.region || "its region"} in logic`, count: 1, hard, note: true });
     }
-    const ruleHard = !r.rule_glitched;
-    const items = r.rule_items.filter((it) => !it.have);
-    const alone = items.filter((it) => it.alone);
-    // Several items that would each pass the rule alone: any one will do.
-    const grouped = alone.length > 1 ? alone : [];
-    for (const it of items) if (!grouped.includes(it)) add({ name: it.name, count: 1, hard: ruleHard, from: it.from });
-    for (const rg of r.rule_regions) if (!rg.in_logic) add({ name: `Reach ${rg.name}`, count: 1, hard: !rg.glitched, note: true });
-    if (!r.rule_passes && !items.length) {
-      if (r.rule_needs) for (const n of r.rule_needs) add({ name: n.name, count: n.count, hard: ruleHard });
-      else add({ name: "Nothing left in the seed passes its rule", count: 1, hard: ruleHard, note: true });
+    if (!r.rule_passes) {
+      const hard = !r.rule_glitched;
+      // Without a way to list, name what the rule mentions.
+      const ways = waysOf(r.rule_ways, r.rule_needs, hard);
+      const all = !ways;
+      const items = r.rule_items.filter((it) => !it.have && (all || it.required));
+      for (const it of items) add({ name: it.name, count: 1, hard, from: it.from });
+      for (const rg of r.rule_regions) if (!rg.in_logic && (all || rg.required)) add({ name: `Reach ${rg.name}`, count: 1, hard: !rg.glitched, note: true });
+      if (ways) addWays(ways, hard, r.rule_more);
+      else if (!items.length) add({ name: "Nothing left in the seed passes its rule", count: 1, hard, note: true });
     }
-    // Hard requirements first, each kind in the order found.
-    const sorted = [...rows.filter((m) => m.hard), ...rows.filter((m) => !m.hard)];
-    return { rows: sorted, anyOf: grouped.map((it) => ({ name: it.name, count: 1, hard: ruleHard, from: it.from })) };
+    // An item already listed for good need not be repeated in a choice, and
+    // a choice with a way that adds nothing is already met.
+    const listed = (m: Missing) => rows.some((x) => !x.note && x.name === m.name && x.count >= m.count);
+    const open = choices
+      .map((c) => ({ ...c, ways: c.ways.map((w) => w.filter((m) => !listed(m))) }))
+      .filter((c) => c.ways.every((w) => w.length));
+    return { rows: hardFirst(rows), choices: open };
   }
 
   /** Archipelago's color names, as used by rule explanations. */
@@ -97,11 +127,16 @@
   </li>
 {/snippet}
 
-{#snippet group(list: Missing[])}
-  <li class="group">
-    <span class="dim">Any one of:</span>
-    <ul>{#each list as m (m.name)}{@render row(m)}{/each}</ul>
-  </li>
+<!-- One choice: each way as its own list, with OR between them. What every
+     way needs is listed above, so a choice after other rows says it adds to
+     them. -->
+{#snippet choice(c: Choice, after: boolean)}
+  {#if after}<p class="label plus">Plus either:</p>{/if}
+  {#each c.ways as way, i (i)}
+    {#if i}<div class="or">OR</div>{/if}
+    <ul>{#each way as m (m.name)}{@render row(m)}{/each}</ul>
+  {/each}
+  {#if c.more}<p class="dim more">There may be other ways.</p>{/if}
 {/snippet}
 
 {#snippet parts(list: RulePart[])}
@@ -124,8 +159,6 @@
     <p class="error">{error}</p>
   {:else if result}
     {@const miss = missingOf(result)}
-    <!-- An "any one of" group sits with the hard or the soft rows, as it is. -->
-    {@const groupHard = miss.anyOf[0]?.hard ?? false}
     <p class="verdict">
       {#if result.in_logic}
         <span class="ok">In logic.</span>
@@ -138,16 +171,17 @@
 
     {#if !result.in_logic}
     <div class="block">
-      <span class="label">Missing requirements</span>
-      <ul>
-        {#each miss.rows.filter((m) => m.hard) as m (m.name)}{@render row(m)}{/each}
-        {#if miss.anyOf.length && groupHard}{@render group(miss.anyOf)}{/if}
-        {#each miss.rows.filter((m) => !m.hard) as m (m.name)}{@render row(m)}{/each}
-        {#if miss.anyOf.length && !groupHard}{@render group(miss.anyOf)}{/if}
-        {#if !miss.rows.length && !miss.anyOf.length}
-          <li class="dim">Universal Tracker cannot tell what is missing.</li>
-        {/if}
-      </ul>
+      <span class="label">Missing requirements:</span>
+      {#if miss.rows.length}
+        <!-- Hard requirements first, each kind in the order found. -->
+        <ul>
+          {#each miss.rows as m (m.name)}{@render row(m)}{/each}
+        </ul>
+      {/if}
+      {#each miss.choices as c, i (i)}{@render choice(c, i > 0 || miss.rows.length > 0)}{/each}
+      {#if !miss.rows.length && !miss.choices.length}
+        <p class="dim">Universal Tracker cannot tell what is missing.</p>
+      {/if}
       {#if !result.complete}<p class="dim">The search ran out of time: these items work, but fewer may do.</p>{/if}
     </div>
     {/if}
@@ -196,9 +230,26 @@
     padding-left: var(--space-1);
     list-style: none;
   }
-  /* "Any one of" items sit under their heading. */
-  .group ul {
-    padding-left: var(--space-3);
+  .plus {
+    margin: var(--space-2) 0 0;
+  }
+  .more {
+    margin: var(--space-1) 0 0;
+  }
+  /* Between two ways: OR, with a line running on to the edge. */
+  .or {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-1) 0 var(--space-0);
+    color: var(--text-dim);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+  .or::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--border-strong);
   }
   /* Wrapped lines hang past the mark, so the marks stay a clean column. */
   li {

@@ -55,6 +55,8 @@ export interface Needed {
   name: string;
   /** How many more than the slot has: what it still needs. */
   count: number;
+  /** How many of those even sequence breaks cannot do without. */
+  hard: number;
 }
 
 /** Why a location is or is not in logic (`ut_explain`), as its requirements:
@@ -69,18 +71,28 @@ export interface Explanation {
   region_in_logic: boolean;
   /** Reachable with sequence breaks (true whenever in logic). */
   region_glitched: boolean;
-  /** One set of items that would put the region in logic; null when it is
-   *  in logic, or when nothing the seed still holds would. */
-  region_needs: Needed[] | null;
+  /** The different sets of items that would put the region in logic,
+   *  smallest first; null when it is in logic, or when nothing the seed
+   *  still holds would. */
+  region_ways?: Needed[][] | null;
+  /** One such set, without `hard`: from a relay that is not updated yet. */
+  region_needs?: Omit<Needed, "hard">[] | null;
+  /** There are, or may be, more ways than those listed. */
+  region_more: boolean;
   rule_passes: boolean;
   rule_glitched: boolean;
   /** Items the rule names: how many the slot has, and the location that
-   *  gives it when that is fixed. `alone`: this one item would pass the rule. */
-  rule_items: { name: string; have: number; from: string | null; alone: boolean }[];
+   *  gives it when that is fixed. `alone`: this one item would pass the rule.
+   *  `required`: an event no way around the rule does without. */
+  rule_items: { name: string; have: number; from: string | null; alone: boolean; required: boolean }[];
   /** Regions the rule names (some rules count the places you can reach). */
-  rule_regions: { name: string; in_logic: boolean; glitched: boolean }[];
-  /** For a failing rule that names no items: what would pass it. */
-  rule_needs: Needed[] | null;
+  rule_regions: { name: string; in_logic: boolean; glitched: boolean; required: boolean }[];
+  /** For a failing rule: the sets of items that would pass it, with how many
+   *  more of each, once its required regions are reached. */
+  rule_ways?: Needed[][] | null;
+  /** As `region_needs`, for the rule. */
+  rule_needs?: Omit<Needed, "hard">[] | null;
+  rule_more: boolean;
   /** False when the search ran out of time: the sets work, but may not be the smallest. */
   complete: boolean;
 }

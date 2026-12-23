@@ -298,12 +298,12 @@ class Bridge:
                 counts.setdefault(item.name, 0)
         return {n: c - state.count(n, player) for n, c in counts.items() if c > state.count(n, player)}
 
-    def _needs(self, core, state, test, deadline: float) -> tuple[list[dict] | None, bool]:
+    def _needs(self, core, state, test, deadline: float, pool: dict[str, int]) -> tuple[dict[str, int] | None, bool]:
         """One small set of items that, added to `state`, makes `test` pass:
-        start from everything the seed could still give, then drop each item
-        (or lower its count) while the test still passes. None when even
-        everything is not enough. The flag is False when time ran out (the
-        set still works, it may just not be the smallest)."""
+        start from everything in `pool`, then drop each item (or lower its
+        count) while the test still passes. None when even everything is not
+        enough. The flag is False when time ran out (the set still works, it
+        may just not be the smallest)."""
         mw, player = core.multiworld, core.player_id
         events = [loc for loc in mw.get_locations(player) if not loc.address]
 
@@ -318,7 +318,7 @@ class Bridge:
             except Exception:
                 return False
 
-        extra = self._pool(core, state)
+        extra = dict(pool)
         if not passes(extra):
             return None, True
         complete = True
@@ -340,7 +340,96 @@ class Bridge:
                 else:
                     lo = mid + 1
             extra[name] = hi
-        return [{"name": n, "count": c} for n, c in sorted(extra.items()) if c], complete
+        return {n: c for n, c in sorted(extra.items()) if c}, complete
+
+    # How many different ways to list for one requirement, and how long to
+    # look for others once the first is known.
+    MAX_WAYS = 3
+    WAYS_SECONDS = 1.5
+
+    def _ways(self, core, state, glitches, test, deadline: float) -> tuple[list[list[dict]] | None, bool, bool]:
+        """The different sets of items that would make `test` pass, smallest
+        first: find one, then look again with less of each of its items than
+        it uses, which only another way can get by with. Each item says how
+        many of it (`hard`) even sequence breaks (the `glitches` state)
+        cannot do without: the rest only puts it in logic. Returns the ways
+        (None when nothing left in the seed passes), whether there are or
+        may be more than listed, and whether the first search finished."""
+        pool = self._pool(core, state)
+        first, complete = self._needs(core, state, test, deadline, pool)
+        if first is None:
+            return None, False, True
+        ways, more = [first], not complete
+        stop = min(deadline, time.monotonic() + self.WAYS_SECONDS)
+        # Each entry: the most of some items allowed, and the way found so.
+        queue: list[tuple[dict[str, int], dict[str, int]]] = [({}, first)] if complete else []
+        tried: set[frozenset] = set()
+        while queue and not more:
+            caps, way = queue.pop(0)
+            for name, count in way.items():
+                if time.monotonic() > stop:
+                    more = True
+                    break
+                less = {**caps, name: count - 1}
+                key = frozenset(less.items())
+                if key in tried:
+                    continue
+                tried.add(key)
+                other, finished = self._needs(
+                    core, state, test, stop, {n: min(c, less.get(n, c)) for n, c in pool.items()}
+                )
+                if other is None:
+                    continue
+                if not finished:
+                    more = True
+                    break
+                queue.append((less, other))
+                if other not in ways:
+                    if len(ways) == self.MAX_WAYS:
+                        more = True
+                        break
+                    ways.append(other)
+        ways.sort(key=lambda w: (sum(w.values()), len(w)))
+        listed = []
+        for way in ways:
+            hard = None
+            if glitches is not None:
+                hard, _ = self._needs(core, glitches, test, deadline, way)
+            listed.append([{"name": n, "count": c, "hard": c if hard is None else hard.get(n, 0)} for n, c in way.items()])
+        return listed, more, complete
+
+    def _required_refs(self, core, state, rule, events: list[str], regions: list) -> tuple[set[str], list]:
+        """Which of the rule's event items and unreached regions it cannot do
+        without: those it still fails without when it has everything else the
+        seed could give. The others are only one way among several."""
+        mw, player = core.multiworld, core.player_id
+        spots = [loc for loc in mw.get_locations(player) if not loc.address]
+
+        def full(without: str | None = None):
+            trial = state.copy()
+            for name, n in self._pool(core, state).items():
+                for _ in range(n):
+                    trial.collect(mw.create_item(name, player), True)
+            trial.sweep_for_advancements(
+                locations=[s for s in spots if s.item is None or s.item.name != without]
+            )
+            return trial
+
+        def fails(trial) -> bool:
+            try:
+                return not rule(trial)
+            except Exception:
+                return False
+
+        need_items = {name for name in events if fails(full(name))}
+        need_regions = []
+        for region in regions:
+            trial = full()
+            if region.can_reach(trial):  # also brings its regions up to date
+                trial.reachable_regions[player].discard(region)
+                if fails(trial):
+                    need_regions.append(region)
+        return need_items, need_regions
 
     def explain(self, req: dict) -> dict:
         key = str(req["key"])
@@ -392,9 +481,9 @@ class Bridge:
         # Requirement 1: reaching the location's region.
         region = loc.parent_region
         region_ok, region_break = reach(region) if region is not None else (True, True)
-        region_needs, region_complete = None, True
+        region_ways, region_more, region_complete = None, False, True
         if region is not None and not region_ok:
-            region_needs, region_complete = self._needs(core, state, region.can_reach, deadline)
+            region_ways, region_more, region_complete = self._ways(core, state, glitches, region.can_reach, deadline)
 
         # Requirement 2: the location's own rule, as the items and regions it
         # names. Items that a fixed location gives say where they come from.
@@ -416,17 +505,36 @@ class Bridge:
                 trial = state.copy()
                 trial.collect(mw.create_item(ref, player), True)
                 alone = rule_passes(trial)
-            items.append({"name": ref, "have": have, "from": source.get(ref), "alone": alone})
+            items.append({"name": ref, "have": have, "from": source.get(ref), "alone": alone, "required": False})
         region_names = {r.name for r in mw.get_regions(player)}
         regions = []
         for ref in sorted(refs & region_names):
             ok, brk = reach(mw.get_region(ref, player))
-            regions.append({"name": ref, "in_logic": ok, "glitched": brk})
-        # A failing rule whose named items are all there (it wants more
-        # copies, or checks something else) is explained by what passes it.
-        rule_needs, rule_complete = None, True
-        if not passes_now and all(i["have"] for i in items):
-            rule_needs, rule_complete = self._needs(core, state, rule_passes, deadline)
+            regions.append({"name": ref, "in_logic": ok, "glitched": brk, "required": False})
+        # The names alone do not tell how many of each the rule wants, nor
+        # which go together: work out the sets of items that would pass it.
+        # Regions it cannot do without are named instead of the way to them.
+        rule_ways, rule_more, rule_complete = None, False, True
+        if not passes_now:
+            needed_items, needed_regions = self._required_refs(
+                core,
+                state,
+                rule_passes,
+                [i["name"] for i in items if i["from"] and not i["have"]],
+                [mw.get_region(r["name"], player) for r in regions if not r["in_logic"]],
+            )
+            for i in items:
+                i["required"] = i["name"] in needed_items
+            for r in regions:
+                r["required"] = any(r["name"] == n.name for n in needed_regions)
+
+            def passes_there(s) -> bool:
+                for r in needed_regions:
+                    r.can_reach(s)
+                    s.reachable_regions[player].add(r)
+                return rule_passes(s)
+
+            rule_ways, rule_more, rule_complete = self._ways(core, state, glitches, passes_there, deadline)
 
         return {
             "ok": True,
@@ -437,12 +545,14 @@ class Bridge:
             "region": region.name if region else "",
             "region_in_logic": region_ok,
             "region_glitched": region_break,
-            "region_needs": region_needs,
+            "region_ways": region_ways,
+            "region_more": region_more,
             "rule_passes": passes_now,
             "rule_glitched": passes_now or rule_passes(glitches),
             "rule_items": items,
             "rule_regions": regions,
-            "rule_needs": rule_needs,
+            "rule_ways": rule_ways,
+            "rule_more": rule_more,
             "complete": region_complete and rule_complete,
             "seconds": round(time.monotonic() - started, 3),
         }
