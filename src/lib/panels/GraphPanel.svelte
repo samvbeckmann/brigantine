@@ -2,11 +2,12 @@
   // Checks or deaths over time, a line per player, from the room's relay. A
   // skull on a checks line is a deathlink that player sent; shaded spans are
   // when the relay was away, so checks made then show up at the end of the
-  // span, and deaths then are not known.
+  // span, and deaths then are not known. Stretches when nothing happened for
+  // hours are cut out.
   import { onMount } from "svelte";
   import { ap } from "../ap/store.svelte";
   import { relay } from "../relay/store.svelte";
-  import { at, deathSteps, readHistory, timeTicks, valueTicks } from "../relay/graph";
+  import { at, deathSteps, duration, quietCuts, readHistory, timeScale, timeTicks, valueTicks } from "../relay/graph";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import Select from "../ui/Select.svelte";
   import Toggle from "../ui/Toggle.svelte";
@@ -34,8 +35,8 @@
     { value: "checks", label: "Checks" },
     { value: "deaths", label: "Deaths", title: "Deathlinks each player has sent" },
   ];
-  type Prefs = { show: Show; range: number; unit: "percent" | "count"; deaths: boolean };
-  let prefs: Prefs = $state({ show: "checks", range: 0, unit: "percent", deaths: true });
+  type Prefs = { show: Show; range: number; unit: "percent" | "count"; deaths: boolean; cut: boolean };
+  let prefs: Prefs = $state({ show: "checks", range: 0, unit: "percent", deaths: true, cut: true });
   try {
     Object.assign(prefs, JSON.parse(localStorage.getItem(KEY) ?? "{}"));
   } catch {
@@ -81,9 +82,11 @@
 
   // -- scales --
 
+  /** The height a name at a line end needs. */
+  const NAME = 16;
+
   let width = $state(0);
   let height = $state(0);
-  const pad = { top: 10, bottom: 22, left: 44 };
 
   /** The newest moment: now, unless the room is over. */
   const to = $derived(relay.status?.state === "archived" ? (relay.history.at(-1)?.time ?? now) : Math.max(now, relay.history.at(-1)?.time ?? 0));
@@ -93,25 +96,81 @@
     return Math.min(prefs.range ? Math.max(first, to - prefs.range) : first, to - HOUR / 6);
   });
 
+  /** The same for checks and deaths, and whoever is hidden, so the graph
+   *  does not shift when switching between them. */
+  const cuts = $derived(prefs.cut ? quietCuts(history.active, from, to) : []);
+  /** With room above for the lengths of the cuts, when there are any. */
+  const pad = $derived({ top: cuts.length ? 22 : 10, bottom: 22, left: 44 });
+
   const value = (p: Player, n: number) => (!percent ? n : p.total ? (n / p.total) * 100 : 0);
 
   const ticks = $derived(valueTicks(Math.max(...shown.map((p) => value(p, p.steps.at(-1)?.n ?? 0)), percent ? 4 : 5), Math.floor((height - pad.top - pad.bottom) / 40)));
   const top = $derived(ticks.at(-1)!);
 
-  /** Names at the line ends, when there are few and they do not collide. */
+  /** Names at the line ends, when there are few. Ones that would collide are
+   *  moved apart, in the lines' order and as little as they can be. */
   const labels = $derived.by(() => {
     if (shown.length > 4 || width < 420) return [];
     const list = shown
       .filter((p) => p.steps.length)
       .map((p) => ({ p, y: y(value(p, p.steps.at(-1)!.n)) }))
       .sort((a, b) => a.y - b.y);
-    return list.every((l, i) => !i || l.y - list[i - 1].y >= 15) ? list : [];
+    const room = height - pad.top - pad.bottom - (list.length - 1) * NAME;
+    if (room < 0) return [];
+    // With the space the names above it need taken off, a name collides when
+    // it is higher than the one before; those that do share their average.
+    const groups: { y: number; n: number }[] = [];
+    list.forEach((l, i) => {
+      let g = { y: l.y - i * NAME, n: 1 };
+      while (groups.length && groups.at(-1)!.y > g.y) {
+        const b = groups.pop()!;
+        g = { y: (b.y * b.n + g.y * g.n) / (b.n + g.n), n: b.n + g.n };
+      }
+      groups.push(g);
+    });
+    const spots = groups.flatMap((g) => Array<number>(g.n).fill(Math.min(Math.max(g.y, pad.top), pad.top + room)));
+    return list.map((l, i) => ({ p: l.p, y: spots[i] + i * NAME }));
   });
-  const right = $derived(shown.length <= 4 && width >= 420 ? 96 : 14);
+  const right = $derived(shown.length <= 4 && width >= 420 ? 110 : 14);
 
-  const x = (t: number) => pad.left + ((t - from) / (to - from)) * Math.max(width - pad.left - right, 1);
+  const plotWidth = $derived(Math.max(width - pad.left - right, 1));
+  const scale = $derived(timeScale(from, to, cuts, plotWidth, 6));
+  const x = (t: number) => pad.left + scale.x(t);
   const y = (v: number) => height - pad.bottom - (v / top) * Math.max(height - pad.top - pad.bottom, 1);
-  const times = $derived(timeTicks(from, to, Math.floor((width - pad.left - right) / 90)));
+  /** How long each cut is, to the hour, over it. One that would run into the
+   *  one before is left out; hovering still tells. */
+  const lengths = $derived.by(() => {
+    const out: { x: number; label: string; half: number }[] = [];
+    for (const c of cuts) {
+      const label = duration(Math.round((c.quiet.end - c.quiet.start) / HOUR) * HOUR);
+      const l = { x: (x(c.start) + x(c.end)) / 2, label, half: label.length * 3.5 + 3 };
+      const before = out.at(-1);
+      if (!before || l.x - l.half >= before.x + before.half) out.push(l);
+    }
+    return out;
+  });
+
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  /** Round times, and first the time after each cut, with its date when that
+   *  is another day. Whichever would run into those is left out. */
+  const times = $derived.by(() => {
+    const round = timeTicks(from, to, Math.floor(plotWidth / 90), scale.kept);
+    if (!cuts.length) return round;
+    const out: { t: number; label: string }[] = [];
+    const half = (label: string) => label.length * 3.1 + 5;
+    const add = (tick: { t: number; label: string }) => {
+      const px = x(tick.t);
+      const w = half(tick.label);
+      if (px + w > width || out.some((o) => Math.abs(x(o.t) - px) < half(o.label) + w)) return;
+      out.push(tick);
+    };
+    for (const c of cuts) {
+      const sameDay = new Date(c.start).toDateString() === new Date(c.end).toDateString();
+      add({ t: c.end, label: (sameDay ? clock : stamp).format(c.end) });
+    }
+    for (const r of round) if (!cuts.some((c) => r.t > c.start && r.t < c.end)) add(r);
+    return out;
+  });
 
   function path(p: Player): string {
     const start = at(p.steps, from);
@@ -133,28 +192,25 @@
       const near = last.get(d.key);
       if (near && px - near.x < 18) {
         near.n++;
-        near.cause = d.cause ?? near.cause;
         continue;
       }
-      const m = { x: px, y: y(value(p, at(p.steps, d.t))), p, n: 1, cause: d.cause };
+      const m = { x: px, y: y(value(p, at(p.steps, d.t))), p, n: 1 };
       last.set(d.key, m);
       out.push(m);
     }
     return out;
   });
-  type Mark = { x: number; y: number; p: Player; n: number; cause: string | null };
+  type Mark = { x: number; y: number; p: Player; n: number };
 
   // -- readout --
 
   let cursor: number | null = $state(null);
-  const span = $derived(to - from);
 
   function point(e: PointerEvent) {
     const box = (e.currentTarget as Element).getBoundingClientRect();
     // The app can be zoomed, so go by proportion, not pixels.
     const px = ((e.clientX - box.left) / box.width) * width;
-    const t = from + ((px - pad.left) / Math.max(width - pad.left - right, 1)) * span;
-    cursor = Math.min(Math.max(t, from), to);
+    cursor = Math.min(Math.max(scale.t(px - pad.left), from), to);
   }
 
   function key(e: KeyboardEvent) {
@@ -162,7 +218,7 @@
     if (e.key === "Escape") cursor = null;
     if (!dir) return;
     e.preventDefault();
-    cursor = Math.min(Math.max((cursor ?? to) + (dir * span) / 40, from), to);
+    cursor = Math.min(Math.max(scale.t(scale.x(cursor ?? to) + (dir * plotWidth) / 40), from), to);
   }
 
   const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -170,9 +226,11 @@
   const readout = $derived.by(() => {
     if (cursor === null) return null;
     const t = cursor;
+    const cut = cuts.find((c) => t > c.start && t < c.end) ?? null;
     return {
       t,
-      away: gaps.some((g) => t >= g.start && t <= g.end),
+      cut,
+      away: gaps.some((g) => (cut?.end ?? t) >= g.start && (cut?.start ?? t) <= g.end),
       rows: shown
         .map((p) => ({ p, n: at(p.steps, t) }))
         .sort((a, b) => value(b.p, b.n) - value(a.p, a.n)),
@@ -203,10 +261,13 @@
           </button>
         {/each}
       </div>
-      {#if !byDeaths}<OptionsMenu label="Graph options">
+      <OptionsMenu label="Graph options">
+        <Toggle checked={prefs.cut} onchange={(on) => set({ cut: on })} title="Leave out stretches of two hours or more when nothing happened">Cut out quiet stretches</Toggle>
+        {#if !byDeaths}
         <Toggle checked={prefs.unit === "percent"} onchange={(on) => set({ unit: on ? "percent" : "count" })} title="Off: the number of checks, so bigger games rise higher">Percent of each game</Toggle>
         <Toggle checked={prefs.deaths} onchange={(on) => set({ deaths: on })}>Deathlinks</Toggle>
-      </OptionsMenu>{/if}
+        {/if}
+      </OptionsMenu>
     </div>
     <div class="plot" bind:clientWidth={width} bind:clientHeight={height}>
       {#if width && height}
@@ -225,6 +286,10 @@
         >
           <defs>
             <clipPath id="graph-clip"><rect x={pad.left} y="0" width={Math.max(width - pad.left - right + 1, 0)} height={height} /></clipPath>
+            <pattern id="graph-cut" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect class="cut-back" width="4" height="4" />
+              <rect class="cut-stripe" width="1.5" height="4" />
+            </pattern>
           </defs>
           <g clip-path="url(#graph-clip)">
             {#each gaps as g (g.start)}
@@ -239,6 +304,13 @@
           {/each}
           {#each times as t (t.t)}
             <text class="tick" x={x(t.t)} y={height - 6} text-anchor="middle">{t.label}</text>
+          {/each}
+          <!-- Over the gridlines, under the players' lines. -->
+          {#each cuts as c (c.start)}
+            <rect class="cut" x={x(c.start)} y={pad.top} width={x(c.end) - x(c.start)} height={Math.max(height - pad.top - pad.bottom, 0)} fill="url(#graph-cut)" />
+          {/each}
+          {#each lengths as l (l.x)}
+            <text class="tick" x={l.x} y={pad.top - 7} text-anchor="middle">{l.label}</text>
           {/each}
           <g clip-path="url(#graph-clip)">
             {#each shown as p (p.key)}
@@ -260,7 +332,8 @@
             {#if m.n > 1}<text class="deaths" x={m.x} y={m.y < 26 ? m.y + 20 : m.y - 11} text-anchor="middle">{m.n}</text>{/if}
           {/each}
           {#each labels as l (l.p.key)}
-            <text class="name" x={width - right + 8} y={l.y} dy="0.32em">{l.p.name.length > 12 ? `${l.p.name.slice(0, 11)}…` : l.p.name}</text>
+            <line class="series" x1={width - right + 8} x2={width - right + 16} y1={l.y} y2={l.y} stroke={l.p.color} />
+            <text class="name" x={width - right + 22} y={l.y} dy="0.32em">{l.p.name.length > 12 ? `${l.p.name.slice(0, 11)}…` : l.p.name}</text>
           {/each}
           {#if readout}
             <line class="cross" x1={x(readout.t)} x2={x(readout.t)} y1={pad.top} y2={height - pad.bottom} />
@@ -277,12 +350,17 @@
             style:left={x(readout.t) < width / 2 ? `${x(readout.t) + 12}px` : null}
             style:right={x(readout.t) < width / 2 ? null : `${width - x(readout.t) + 12}px`}
           >
-            <div class="when">{stamp.format(readout.t)}</div>
+            {#if readout.cut}
+              <div class="when">{stamp.formatRange(readout.cut.quiet.start, readout.cut.quiet.end)}</div>
+              <div class="when">{duration(readout.cut.quiet.end - readout.cut.quiet.start)} of inactivity</div>
+            {:else}
+              <div class="when">{stamp.format(readout.t)}</div>
+            {/if}
             {#each readout.rows as r (r.p.key)}
               <div class="r"><span class="line" style:background={r.p.color}></span><strong>{percent ? pct(r.p, r.n) : r.n}</strong><span class="who">{r.p.name}</span>{#if !byDeaths}<span class="alt">{percent ? `${r.n} / ${r.p.total ?? "?"}` : pct(r.p, r.n)}</span>{/if}</div>
             {/each}
             {#each readout.deaths as d, i (i)}
-              <div class="death">{d.p.name} died{d.n > 1 ? ` ${d.n} times` : ""}{d.cause ? `${d.n > 1 ? ", last" : ""}: ${d.cause}` : ""}</div>
+              <div class="death">{d.p.name} died{d.n > 1 ? ` ${d.n} times` : ""}</div>
             {/each}
             {#if readout.away}<div class="away">The relay was away{byDeaths ? ", so deaths then are missing" : ""}</div>{/if}
           </div>
@@ -364,6 +442,13 @@
   .gap {
     fill: var(--text-dim);
     opacity: 0.12;
+  }
+  .cut-back {
+    fill: var(--bg-panel);
+  }
+  .cut-stripe {
+    fill: var(--text-faint);
+    opacity: 0.6;
   }
   .tick {
     fill: var(--text-dim);
