@@ -1,6 +1,8 @@
 // The loaded pack and its tracker state, shared by the map and item panels.
 
 import type { PackChoice } from "../backend";
+import { ap } from "../ap/store.svelte";
+import { HINT_STATUS } from "../ap/types";
 import { packClient } from "./client";
 import { skips } from "../skips.svelte";
 import { Highlight, Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin, type SectionLocations } from "./types";
@@ -12,6 +14,13 @@ export interface IndexedPin {
   /** Index in `PackView.pins`, for its logic level. */
   index: number;
 }
+
+/** PopTracker's highlight for each hint status. */
+const HINT_HIGHLIGHT: Record<number, number> = {
+  [HINT_STATUS.no_priority]: Highlight.NoPriority,
+  [HINT_STATUS.avoid]: Highlight.Avoid,
+  [HINT_STATUS.priority]: Highlight.Priority,
+};
 
 const noLevels: Levels = { sections: [], section_visible: [], pins: [], pin_visible: [] };
 
@@ -269,6 +278,37 @@ class PackStore {
     return mask;
   }
 
+  /** Highlights of the tracked slot's open hints, by location id. Many packs
+   *  never set `Highlight` themselves. */
+  hintedLocs: ReadonlyMap<number, number> = $derived.by(() => {
+    const m = new Map<number, number>();
+    const slot = ap.connected.find((s) => s.id === this.bound);
+    if (!slot) return m;
+    for (const h of ap.hints[slot.id] ?? []) {
+      if (h.finding_player === slot.slot && !h.found) m.set(h.location_id, HINT_HIGHLIGHT[h.status] ?? Highlight.Unspecified);
+    }
+    return m;
+  });
+
+  /** The highest highlight of each section's hinted locations. */
+  #hintedSections: ReadonlyMap<number, number> = $derived.by(() => {
+    const m = new Map<number, number>();
+    const sl = this.sectionLocs;
+    if (!sl || sl.slot !== this.bound || !this.hintedLocs.size) return m;
+    for (const [i, locs] of Object.entries(sl.sections)) {
+      for (const l of locs) {
+        const v = l.checked ? undefined : this.hintedLocs.get(l.id);
+        if (v !== undefined) m.set(Number(i), Math.max(v, m.get(Number(i)) ?? v));
+      }
+    }
+    return m;
+  });
+
+  /** A section's hint highlight: the pack's own, else from the hints. */
+  sectionHighlight(i: number): number {
+    return this.highlights[i] || (this.#hintedSections.get(i) ?? Highlight.None);
+  }
+
   /** A pin's hint highlight: the highest of its open sections (PopTracker's
    *  CalculateLocationHighlight), so Avoid shows only when every hinted
    *  open section is Avoid. */
@@ -277,7 +317,7 @@ class PackStore {
     for (const { own, target } of this.pinSections(pin)) {
       if (!(this.levels.section_visible[own] ?? true)) continue;
       if (this.sectionDone(target) || this.sectionSkipped(target)) continue;
-      const v = this.highlights[target] ?? Highlight.None;
+      const v = this.sectionHighlight(target);
       if (h === null || v > h) h = v;
     }
     return h ?? Highlight.None;

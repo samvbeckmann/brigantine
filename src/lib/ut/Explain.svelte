@@ -2,7 +2,7 @@
   // Why one location is or is not in logic, from Universal Tracker, as the
   // requirements still missing: one row per item, marked hard (can't reach
   // the check without it) or soft (only needed to be in logic). The world's
-  // own words for its rule follow when it has them.
+  // own words for its rule, when it has them, are folded away below.
   import { utClient } from "./client";
   import StateIcon from "../ui/StateIcon.svelte";
   import type { Explanation, Needed, RulePart } from "./types";
@@ -107,6 +107,22 @@
     return { rows: hardFirst(rows), choices: open };
   }
 
+  /** A rule message without the pointers to Universal Tracker's own commands,
+   *  which can't be used here, and with half the indent, for narrow panels.
+   *  What goes can run across parts, so it is found in the whole text. */
+  function plain(list: RulePart[]): RulePart[] {
+    const whole = list.map((p) => p.text ?? "").join("");
+    const cut: [number, number][] = [];
+    for (const m of whole.matchAll(/ *\[use `\/explain_more \d+` to explain\]/g)) cut.push([m.index, m.index + m[0].length]);
+    for (const m of whole.matchAll(/\n( +)/g)) cut.push([m.index + 1, m.index + 1 + Math.floor(m[1].length / 2)]);
+    let at = 0;
+    return list.map((p) => {
+      const start = at;
+      at += p.text?.length ?? 0;
+      return { ...p, text: (p.text ?? "").split("").filter((_, k) => !cut.some(([a, b]) => start + k >= a && start + k < b)).join("") };
+    });
+  }
+
   /** Archipelago's color names, as used by rule explanations. */
   const COLOR: Record<string, string> = {
     green: "var(--pin-normal)",
@@ -140,15 +156,8 @@
 {/snippet}
 
 {#snippet parts(list: RulePart[])}
-  {#each list as p, i (i)}
-    {#if p.type === "color"}
-      <span style:color={COLOR[p.color ?? ""] ?? null}>{p.text}</span>
-    {:else if p.type === "item_name" || p.type === "location_name" || p.type === "entrance_name"}
-      <span class="name">{p.text}</span>
-    {:else}
-      {p.text}
-    {/if}
-  {/each}
+  <!-- No spaces between parts: the text keeps its own line breaks. -->
+  {#each list as p, i (i)}{#if p.type === "color"}<span style:color={COLOR[p.color ?? ""] ?? null}>{p.text}</span>{:else if p.type === "item_name" || p.type === "location_name" || p.type === "entrance_name"}<span class="name">{p.text}</span>{:else}{p.text}{/if}{/each}
 {/snippet}
 
 <!-- The box's edge takes the verdict's color. -->
@@ -187,10 +196,10 @@
     {/if}
 
     {#if result.rule.length}
-      <div class="block">
-        <span class="label">Rule</span>
-        {#each result.rule as msg, i (i)}<div class="rule">{@render parts(msg)}</div>{/each}
-      </div>
+      <details class="block">
+        <summary title="The game's own description of its logic">Full rule</summary>
+        {#each result.rule as msg, i (i)}<div class="rule">{@render parts(plain(msg))}</div>{/each}
+      </details>
     {/if}
   {/if}
 </div>
@@ -219,7 +228,16 @@
     font-weight: 600;
     margin-right: var(--space-2);
   }
+  summary {
+    width: fit-content;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  summary:hover {
+    color: var(--text);
+  }
   .rule {
+    white-space: pre-wrap;
     margin: var(--space-0) 0 var(--space-0) var(--space-3);
     font-family: ui-monospace, monospace;
     font-size: var(--text-xs);

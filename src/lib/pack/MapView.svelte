@@ -15,7 +15,7 @@
   import { pack, type IndexedPin } from "./store.svelte";
   import { packClient } from "./client";
   import { ap } from "../ap/store.svelte";
-  import { Highlight, Level, type Pin, type SectionLocations } from "./types";
+  import { Highlight, Level, type Pin, type PackLocationLevel, type SectionLocations } from "./types";
   import { ut } from "../ut/store.svelte";
   import { utClient } from "../ut/client";
   import type { PositionPoint } from "../ut/types";
@@ -333,6 +333,21 @@
     );
     return () => (stale = true);
   });
+  // Each check's own level under the pack's rules, while a popup is open.
+  let packRated: Map<number, PackLocationLevel> = $state.raw(new Map());
+  $effect(() => {
+    void pack.levels; // ask again when the pack's state changes
+    void pack.sections;
+    if (!popup || !pack.bound) return;
+    let stale = false;
+    packClient.locationLevels().then(
+      (r) => {
+        if (!stale) packRated = new Map(r.slot === pack.bound ? r.locations.map((l) => [l.id, l]) : []);
+      },
+      () => {},
+    );
+    return () => (stale = true);
+  });
   // Every section's locations, so skipped checks gray their pins.
   $effect(() => {
     void pack.sections; // fetch again when checks come in
@@ -373,16 +388,17 @@
   function toggle(id: number) {
     openLoc = openLoc === id ? null : id;
   }
+  /** The hint on one of the tracked slot's checks. */
+  const hintOf = (id: number) => (hintSlot ? hintOnOwn(ap.hints[hintSlot.id], hintSlot, id) : undefined);
   /** Whether a check's details would show anything: its hint, that it is
    *  excluded, why it is not in logic, or the button to ask for a hint. Checks with nothing to show
    *  are not clickable. */
-  function hasDetails(id: number, s: number): boolean {
-    const hinted = !!hintSlot && !!hintOnOwn(ap.hints[hintSlot.id], hintSlot, id);
+  function hasDetails(id: number, own: number): boolean {
     return (
-      hinted ||
+      !!hintOf(id) ||
       excluded.has(id) ||
-      (pack.levels.sections[s] ?? Level.Normal) !== Level.Normal ||
-      (!!hintSlot && (pack.highlights[s] ?? 0) === Highlight.None && prefs.askHints)
+      checkLevel(id, own) !== Level.Normal ||
+      (!!hintSlot && prefs.askHints)
     );
   }
 
@@ -396,8 +412,29 @@
 
   const unchecked = (section: number) => ((popupLocs as SectionLocations | null)?.sections[String(section)] ?? []).filter((l) => !l.checked);
 
+  /** Universal Tracker's level for each unchecked location, while it colors
+   *  the map. */
+  const utRated = $derived.by(() => {
+    const m = new Map<number, number>();
+    const r = pack.logic?.active === "ut" && hintSlot ? ut.slots[String(hintSlot.id)] : null;
+    if (!r?.ok) return m;
+    for (const l of r.locations) m.set(l.id, l.glitched ? Level.SequenceBreak : Level.Normal);
+    for (const l of r.out_of_logic) m.set(l.id, Level.None);
+    return m;
+  });
+  /** A check's own level, as In Logic has it: a group's section is reachable
+   *  as soon as one of its checks is. The section's when it has none. */
+  function checkLevel(id: number, own: number): number {
+    const u = utRated.get(id);
+    const p = packRated.get(id)?.level;
+    // The pack's sequence breaks stay, as on the pins.
+    if (u === Level.None && (p === Level.SequenceBreak || p === Level.Partial)) return p;
+    return u ?? p ?? pack.levels.sections[own] ?? Level.Normal;
+  }
+  /** A section's unchecked checks, each with its own state. */
+  const checksOf = (target: number, own: number) =>
+    unchecked(target).map((l) => ({ l, kind: skips.has(hintSlot?.id ?? null, l.id) ? ("skipped" as const) : levelKind(checkLevel(l.id, own)) }));
 
-  /** CSS class for an accessibility level. */
   /** A section's level as the In Logic panel's state icons. */
   function levelKind(l: number): StateKind {
     if (l === Level.Cleared) return "done";
@@ -423,15 +460,22 @@
     popupFilter = { ...popupFilter, [key]: on };
     localStorage.setItem(FILTER_KEY, JSON.stringify(popupFilter));
   }
+  /** Whether the popup filter lists checks in a state. */
+  function listed(kind: StateKind): boolean {
+    if (kind === "skipped") return popupFilter.skipped;
+    if (kind === "done") return popupFilter.checked;
+    if (kind === "break") return popupFilter.breaks;
+    if (kind === "out") return popupFilter.out;
+    return true;
+  }
   /** A pin's sections that the popup filter lets through. */
   function shownSections(p: Pin) {
     return pack.pinSections(p).filter(({ own, target }) => {
-      if (pack.sectionSkipped(target)) return popupFilter.skipped;
-      const kind = levelKind(pack.sectionDone(target) ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal));
-      if (kind === "done") return popupFilter.checked;
-      if (kind === "break") return popupFilter.breaks;
-      if (kind === "out") return popupFilter.out;
-      return true;
+      if (pack.sectionSkipped(target)) return listed("skipped");
+      if (pack.sectionDone(target)) return listed("done");
+      const checks = checksOf(target, own);
+      if (checks.length) return checks.some((c) => listed(c.kind));
+      return listed(levelKind(pack.levels.sections[own] ?? Level.Normal));
     });
   }
 
@@ -448,9 +492,14 @@
       }
       const skipped = pack.sectionSkips(target);
       const left = Math.max(1, pack.sections[target] ?? 1);
-      add("skipped", skipped);
       // A listed section shows its checked part as "2/3 left" instead.
       if (withChecked) add("done", Math.max(0, total - left));
+      const checks = checksOf(target, own);
+      if (checks.length) {
+        for (const c of checks) if (withChecked || listed(c.kind)) add(c.kind, 1);
+        continue;
+      }
+      add("skipped", skipped);
       add(levelKind(pack.levels.sections[own] ?? Level.Normal), Math.max(0, left - skipped));
     }
     return (["in", "break", "inspect", "out", "skipped", "done"] as const).map((k) => ({ k, n: n[k] ?? 0 })).filter((t) => t.n);
@@ -495,28 +544,28 @@
   }
 </script>
 
-{#snippet details(l: { id: number; name: string }, s: number)}
-  {@const h = hintSlot ? hintOnOwn(ap.hints[hintSlot.id], hintSlot, l.id) : undefined}
+{#snippet details(l: { id: number; name: string }, s: number, own: number)}
+  {@const h = hintOf(l.id)}
   <div class="details">
     {#if h}<HintNote hint={h} />{/if}
     {#if excluded.has(l.id)}<ExcludedNote />{/if}
     <!-- Explain with whatever colors the pins: UT, or the pack's rules.
          Only what is not in logic needs explaining. -->
-    {#if (pack.levels.sections[s] ?? Level.Normal) !== Level.Normal}
+    {#if checkLevel(l.id, own) !== Level.Normal}
       {#if pack.logic?.active === "ut" && hintSlot && utTracking}
         <Explain slot={hintSlot.id} location={l.id} />
       {:else}
-        <PackExplain section={s} />
+        <PackExplain section={packRated.get(l.id)?.section ?? s} />
       {/if}
     {/if}
-    {#if hintSlot && (pack.highlights[s] ?? 0) === Highlight.None}
+    {#if hintSlot && !h}
       <!-- Last, after everything known about the check; asks first. -->
       <AskHint slot={hintSlot} location={l.name} />
     {/if}
   </div>
 {/snippet}
 
-{#snippet checkRow(l: { id: number; name: string }, s: number, kind: StateKind, name: string, hint: { color: string; label: string } | null, note: string, sub: boolean)}
+{#snippet checkRow(l: { id: number; name: string }, s: number, own: number, kind: StateKind, name: string, hint: { color: string; label: string } | null, note: string, sub: boolean)}
   <CheckRow
     {kind}
     {name}
@@ -525,11 +574,11 @@
     {note}
     {sub}
     open={openLoc === l.id}
-    ontoggle={hasDetails(l.id, s) ? () => toggle(l.id) : undefined}
+    ontoggle={hasDetails(l.id, own) ? () => toggle(l.id) : undefined}
     skipped={skips.has(hintSlot?.id ?? null, l.id)}
     onskip={hintSlot ? () => skips.set(hintSlot.id, l.id, !skips.has(hintSlot.id, l.id)) : undefined}
   >
-    {#if openLoc === l.id}{@render details(l, s)}{/if}
+    {#if openLoc === l.id}{@render details(l, s, own)}{/if}
   </CheckRow>
 {/snippet}
 
@@ -681,16 +730,17 @@
           {@const done = pack.sectionDone(s)}
           {@const skipped = pack.sectionSkipped(s)}
           {@const kind = skipped ? "skipped" : levelKind(done ? Level.Cleared : (pack.levels.sections[own] ?? Level.Normal))}
-          {@const locs = hintSlot && !done ? unchecked(s) : []}
-          {@const one = locs.length === 1 ? locs[0] : null}
-          {@const hl = skipped ? null : (HIGHLIGHT[pack.highlights[s] ?? 0] ?? null)}
+          {@const checks = hintSlot && !done ? checksOf(s, own) : []}
+          {@const one = checks.length === 1 ? checks[0] : null}
+          {@const hl = skipped ? null : (HIGHLIGHT[pack.sectionHighlight(s)] ?? null)}
           {@const leftText = def.item_count > 1 && !done && !skipped ? `${left - pack.sectionSkips(s)}/${def.item_count} left` : ""}
           {#if one}
-            {@render checkRow(one, s, kind, shownName, hl, leftText, false)}
+            {@render checkRow(one.l, s, own, one.kind, shownName, hl, leftText, false)}
           {:else}
             <CheckRow {kind} name={shownName} hint={hl} excluded={sectionExcluded(s)} note={leftText} />
-            {#each locs as l (l.id)}
-              {@render checkRow(l, s, skips.has(hintSlot?.id ?? null, l.id) ? "skipped" : kind, l.name, null, "", true)}
+            {#each checks.filter((c) => listed(c.kind)) as c (c.l.id)}
+              {@const l = c.l}
+              {@render checkRow(l, s, own, c.kind, l.name, c.kind === "skipped" ? null : (HIGHLIGHT[pack.hintedLocs.get(l.id) ?? 0] ?? null), "", true)}
             {/each}
           {/if}
         {/each}

@@ -495,7 +495,7 @@ pub async fn pack_explain(state: State<'_, AppState>, section: usize) -> CmdResu
 pub struct PackLocationLevel {
     id: i64,
     name: String,
-    /// The best level of the sections it maps to.
+    /// The level of the section most its own; see `own_section`.
     level: u8,
     /// The section to explain it with.
     section: usize,
@@ -510,6 +510,15 @@ pub struct PackLocationLevels {
     locations: Vec<PackLocationLevel>,
 }
 
+/// The section that rates a location, and its level, from those it maps to as
+/// (section, how many locations map there, level). Packs may list a check by
+/// itself and again in a group ("Floors 45-80") that is reachable as soon as
+/// any check in it is, so the section with the fewest checks speaks for it;
+/// between equals, the best-rated one.
+fn own_section(sections: impl Iterator<Item = (usize, usize, u8)>) -> Option<(usize, u8)> {
+    sections.min_by_key(|&(_, size, level)| (size, std::cmp::Reverse(level))).map(|(s, _, level)| (s, level))
+}
+
 /// Every unchecked location of the tracked slot with its level under the
 /// pack's rules, so the In Logic panel can agree with a map colored by them.
 #[tauri::command]
@@ -521,19 +530,19 @@ pub async fn pack_location_levels(state: State<'_, AppState>) -> CmdResult<PackL
             let Some(l) = h.loaded.as_ref() else { return (None, HashMap::new()) };
             let map = l.rt.location_mapping();
             let c = l.rt.core();
+            let mut sizes: HashMap<usize, usize> = HashMap::new();
+            for (_, secs) in map.iter() {
+                for &s in secs.iter() {
+                    *sizes.entry(s).or_default() += 1;
+                }
+            }
             let mut rated: HashMap<i64, (u8, usize, String, bool)> = HashMap::new();
             for (id, secs) in map.iter() {
-                for &s in secs.iter() {
-                    let Some(&lvl) = c.levels.sections.get(s) else { continue };
-                    let hinted = c.highlights.get(s).is_some_and(|&h| h != 0);
-                    let group = c.pack.locations.locations[c.pack.locations.sections[s].location].name.clone();
-                    let e = rated.entry(*id).or_insert((lvl, s, group.clone(), hinted));
-                    // The best-rated section stands for the location.
-                    if lvl > e.0 {
-                        (e.0, e.1, e.2) = (lvl, s, group);
-                    }
-                    e.3 |= hinted;
-                }
+                let levels = secs.iter().filter_map(|&s| Some((s, sizes[&s], *c.levels.sections.get(s)?)));
+                let Some((s, level)) = own_section(levels) else { continue };
+                let hinted = secs.iter().any(|&s| c.highlights.get(s).is_some_and(|&h| h != 0));
+                let group = c.pack.locations.locations[c.pack.locations.sections[s].location].name.clone();
+                rated.insert(*id, (level, s, group, hinted));
             }
             (l.bound, rated)
         })
@@ -683,6 +692,17 @@ mod tests {
         assert_eq!(percent_decode("/3/images/a%20b.png"), "/3/images/a b.png");
         assert_eq!(percent_decode("/caf%C3%A9.png"), "/café.png");
         assert_eq!(percent_decode("/bad%2"), "/bad%2");
+    }
+
+    #[test]
+    fn a_checks_own_section_rates_it() {
+        // A reachable group of eight, and the check's own entry, which is not.
+        assert_eq!(own_section([(132, 8, 6), (3545, 1, 0)].into_iter()), Some((3545, 0)));
+        assert_eq!(own_section([(3545, 1, 0), (132, 8, 6)].into_iter()), Some((3545, 0)));
+        // Equally specific: the best-rated one.
+        assert_eq!(own_section([(1, 1, 0), (2, 1, 6)].into_iter()), Some((2, 6)));
+        assert_eq!(own_section([(132, 8, 6)].into_iter()), Some((132, 6)));
+        assert_eq!(own_section(std::iter::empty()), None);
     }
 
     #[test]
