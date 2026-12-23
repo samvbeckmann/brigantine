@@ -108,11 +108,11 @@
   const def = (id: string, title: string) => ({ id, title }) as PanelDef;
 </script>
 
-<svelte:head><title>{you && known ? `${you} · Brigantine` : "Brigantine"}</title></svelte:head>
+<svelte:head><title>{you && known ? `Brigantine · ${you}` : "Brigantine"}</title></svelte:head>
 
 <div class="page">
   <header>
-    <span class="brand"><Logo size={24} />Brigantine</span>
+    <span class="brand"><Logo size={24} /><span>Brigantine<span class="web">Web</span></span></span>
     {#if you && known && !choosing}
       <button class="you" onclick={() => (choosing = true)} title="Not you?" aria-label="You are {you}. Change">{you}</button>
     {/if}
@@ -196,6 +196,8 @@
     padding: var(--space-3) var(--space-5);
   }
   .brand {
+    flex: none;
+    white-space: nowrap;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -203,6 +205,10 @@
     font-weight: 700;
     font-size: 1.15rem;
     color: var(--accent);
+  }
+  .web {
+    color: var(--text-dim);
+    font-weight: 400;
   }
   .you {
     min-width: 0;

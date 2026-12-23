@@ -265,7 +265,12 @@
   /** Hints on this slot's own locations, by location id: what each holds. */
   const hintAt = $derived.by(() => {
     const m = new Map<number, HintView>();
-    if (!slotView) return m;
+    if (!slotView) {
+      // Not connected here: the relay knows every player's hints.
+      const id = choice?.relayId ?? null;
+      for (const h of relay.hints) if (relaySlotId({ team: h.team, slot: h.finding_player }) === id) m.set(h.location_id, h);
+      return m;
+    }
     // By slot number: `finding_me` is only true for slots marked as "you".
     for (const h of ap.hints[slotView.id] ?? []) if (h.finding_player === slotView.slot) m.set(h.location_id, h);
     return m;

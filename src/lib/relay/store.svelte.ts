@@ -105,7 +105,7 @@ interface RelayHint {
   status: number;
 }
 
-/** Only asked for when `alone`; the app has its own. */
+/** Items are only asked for when `alone`; the app has its own. */
 type Belongings = { id: number; time: number; team: number; slot: number } & (
   | { kind: "item"; data: { list: RelayItem[] } }
   | { kind: "hint"; data: { list: RelayHint[] } }
@@ -220,7 +220,7 @@ class RelayStore {
 
   /** Items each player received, in order, by relaySlotId; when `alone`. */
   #items: Record<number, RelayItem[]> = $state.raw({});
-  /** Hints by "team:finder:location"; when `alone`. */
+  /** Hints by "team:finder:location". */
   #hints: ReadonlyMap<string, RelayHint & { team: number }> = $state.raw(new Map());
 
   /** The slot of whoever is looking, when `alone`. */
@@ -236,14 +236,16 @@ class RelayStore {
   );
 
   /** Every player's hints; none can be changed from here. */
-  hints: HintView[] = $derived(
-    [...this.#hints.values()].map((h) => {
-      const mine = h.team === this.me?.team ? this.me.slot : null;
+  hints: (HintView & { team: number })[] = $derived.by(() => {
+    const me = this.alone ? (this.me ? [this.me] : []) : (ap.room?.players.filter((p) => p.me) ?? []);
+    const mine = (team: number, slot: number) => me.some((p) => p.team === team && p.slot === slot);
+    return [...this.#hints.values()].map((h) => {
       return {
+        team: h.team,
         receiving: h.to_name,
-        receiving_me: h.to === mine,
+        receiving_me: mine(h.team, h.to),
         finding: h.from_name,
-        finding_me: h.from === mine,
+        finding_me: mine(h.team, h.from),
         item: h.item,
         item_flags: h.flags,
         location: h.location_name,
@@ -255,8 +257,8 @@ class RelayStore {
         location_id: h.location,
         can_update: false,
       };
-    }),
-  );
+    });
+  });
 
   /** The app's own log with the relay's lines put in by time. */
   feed: FeedEntry[] = $derived.by(() => {
@@ -460,7 +462,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap", ...(this.alone ? ["item", "hint"] : [])] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap", "hint", ...(this.alone ? ["item"] : [])] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();

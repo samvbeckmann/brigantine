@@ -31,7 +31,7 @@
 <svelte:window onhashchange={() => (tab = fromHash())} />
 
 <header>
-  <span class="mark"><Logo size={24} /> Brigantine <span class="relay">Relay</span></span>
+  <span class="mark"><Logo size={24} /><span>Brigantine<span class="relay">Relay</span></span></span>
   {#if admin.signedIn}
     <nav>
       {#each Object.entries(TABS) as [id, [name]] (id)}

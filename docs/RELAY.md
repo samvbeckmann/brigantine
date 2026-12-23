@@ -197,7 +197,7 @@ All routes are under `/v1`, over HTTPS only.
 - It reads the same live socket as the app, with the same token, and can change nothing in the room.
 - Items and hints come from the `item` and `hint` events, so they also show while the room sleeps. Hints start with only the player's own. Where a table would not fit, both are lists.
 - Packs (the map and the item grid) are left to the desktop app for now.
-- Like the app without a connected slot, it can't ask for hints or show what a hint holds.
+- Like the app without a connected slot, it can't ask for hints.
 
 ## Admin UI
 
