@@ -679,11 +679,11 @@
   .summary > * {
     white-space: nowrap;
   }
-  /* The counts in their states' colors; rows show theirs in the icon only. */
-  .summary .normal {
+  /* Each count's icon in its state's color, as in the rows. */
+  .summary .normal :global(svg) {
     color: var(--pin-normal);
   }
-  .summary .break {
+  .summary .break :global(svg) {
     color: var(--pin-sequence);
   }
   .dim {
@@ -734,7 +734,7 @@
     padding: 0 0 var(--space-2);
   }
 
-  .summary .none {
+  .summary .none :global(svg) {
     color: var(--pin-none);
   }
 

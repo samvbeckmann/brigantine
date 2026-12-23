@@ -98,7 +98,7 @@
   });
 </script>
 
-<div class="dock" bind:this={host}></div>
+<div class="dock"><div class="host" bind:this={host}></div></div>
 
 <style>
   /* The page shows round the cards: a margin on the sides and bottom. */
@@ -106,6 +106,12 @@
     flex: 1;
     min-height: 0;
     margin: 0 6px 6px;
+  }
+  /* Dockview lays out in whole pixels, rounding up what it measures; with a
+     fraction to spare, the bottom and right edges would be cut off. */
+  .host {
+    width: round(down, 100%, 1px);
+    height: round(down, 100%, 1px);
   }
   .dock :global(.panel-host) {
     height: 100%;

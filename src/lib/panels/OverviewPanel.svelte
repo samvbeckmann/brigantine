@@ -68,8 +68,6 @@
     status: number | null;
     done: number | null;
     total: number | null;
-    /** When they last did something, in milliseconds. */
-    activity: number | null;
     /** Deathlinks sent, which only a relay counts. */
     deaths: number;
     /** Checks in logic now: this app's own answer, else the relay's. */
@@ -102,7 +100,6 @@
         status: r?.goal ? 30 : (p.status ?? w?.status ?? null),
         done: own ? own.checked : relayOk ? r.checks : liveOk ? o.checked : (w?.checks_done ?? null),
         total: own ? own.total : relayOk ? r.total : liveOk ? o.total : (w?.total ?? null),
-        activity: r?.last_check ?? (w?.last_activity ? new Date(w.last_activity).getTime() : null),
         deaths: r?.deaths ?? 0,
         inLogic: r?.goal ? null : mine?.ok ? mine.locations.filter((l) => !l.glitched).length : relayOk ? (r.logic?.in_logic ?? null) : null,
         note: !own && !relayOk && o?.error ? o.error : null,
@@ -118,25 +115,6 @@
       known: known.length,
     };
   });
-
-  // Ticks so "5 min ago" stays right between updates.
-  let now = $state(Date.now());
-  onMount(() => {
-    const t = setInterval(() => (now = Date.now()), 30_000);
-    return () => clearInterval(t);
-  });
-
-  function ago(t: number | null): string {
-    if (!t) return "";
-    const ms = Math.max(now - t, 0);
-    if (!Number.isFinite(ms)) return "";
-    const m = Math.round(ms / 60_000);
-    if (m < 1) return "just now";
-    if (m < 60) return `${m} min ago`;
-    const h = Math.round(m / 60);
-    if (h < 48) return `${h} h ago`;
-    return `${Math.round(h / 24)} days ago`;
-  }
 
   const pct = (d: number, t: number) => (t > 0 ? Math.round((d / t) * 100) : 0);
 
@@ -191,7 +169,6 @@
             <span class="who">
               <span class="player name" class:me={r.me}>{r.name}</span>
               <span class="dim game">{r.game}</span>
-              {#if r.activity}<span class="dim">· {ago(r.activity)}</span>{/if}
             </span>
             {#if known}
               <span class="right">
