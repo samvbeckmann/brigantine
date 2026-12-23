@@ -103,6 +103,7 @@ All data lives in one SQLite file (via `rusqlite`) on the server's disk.
 - `events`, append-only: `id` (the cursor clients page by), room, time, kind, team, slot, and JSON data. The kinds:
   - `check`: a slot's newly checked locations. These come from the slot's own connection, so every check has a time. Checks made while the relay was away are marked `late`: only the time it learned of them is known. Items and goals are marked the same way.
   - `item`: an item a slot received, with sender, location and flags.
+  - `hint`: hints that are new or changed (found, or another status). The latest one for a check is how it stands now.
   - `deathlink`: who died and the cause, from the death notice's source and cause.
   - `message`: a feed line, as the parts `Session` already produces.
   - `logic`: a slot's in-logic, sequence-break and out-of-logic counts after each logic update.
@@ -190,10 +191,12 @@ All routes are under `/v1`, over HTTPS only.
 
 ## Players' page
 
-*Built, in `src/room`.* A room link opened in a browser shows the app's own In Logic, Tracker and Full Feed panels, with the graph under the Tracker, for players without Brigantine. It is made for phones: one panel at a time with tabs at the bottom. A larger screen shows In Logic beside the Tracker or the feed, and a wide one all three.
+*Built, in `src/room`.* A room link opened in a browser shows the app's own In Logic, Tracker, Received Items, Hints and Full Feed panels, with the graph under the Tracker, for players without Brigantine. It is made for phones: one panel at a time with tabs at the bottom. A larger screen shows In Logic beside one of the others, and a wide one In Logic, the Tracker and one more.
 
 - The player picks who they are once. The browser remembers that, the link and any skipped checks, so `https://brigantine.gmscreen.org` alone works from then on.
 - It reads the same live socket as the app, with the same token, and can change nothing in the room.
+- Items and hints come from the `item` and `hint` events, so they also show while the room sleeps. Hints start with only the player's own. Where a table would not fit, both are lists.
+- Packs (the map and the item grid) are left to the desktop app for now.
 - Like the app without a connected slot, it can't ask for hints or show what a hint holds.
 
 ## Admin UI

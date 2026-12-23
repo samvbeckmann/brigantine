@@ -82,6 +82,7 @@ export interface HintView {
   entrance: string;
   found: boolean;
   status: number;
+  receiving_player: number;
   finding_player: number;
   location_id: number;
   can_update: boolean;

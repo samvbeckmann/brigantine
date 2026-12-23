@@ -126,6 +126,7 @@ pub struct HintView {
     pub entrance: String,
     pub found: bool,
     pub status: u8,
+    pub receiving_player: i64,
     /// Needed to send UpdateHint.
     pub finding_player: i64,
     pub location_id: i64,
@@ -538,6 +539,7 @@ impl Session {
                 entrance: h.entrance.clone(),
                 found: h.found,
                 status: h.status.into(),
+                receiving_player: h.receiving_player,
                 finding_player: h.finding_player,
                 location_id: h.location,
                 can_update: s.slot == Some(h.receiving_player) && !h.found,
@@ -561,6 +563,7 @@ impl Session {
                 entrance: h.entrance.clone(),
                 found: h.found,
                 status: h.status.into(),
+                receiving_player: h.receiving_player,
                 finding_player: h.finding_player,
                 location_id: h.location,
                 can_update: false,

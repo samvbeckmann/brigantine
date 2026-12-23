@@ -1,14 +1,18 @@
 <script lang="ts">
-  // What a room link opens in a browser: In Logic, the Tracker and the feed,
-  // fed by the relay alone, for players without Brigantine. The link and who
+  // What a room link opens in a browser: In Logic, the Tracker, received
+  // items, hints and the feed, fed by the relay alone, for players without Brigantine. The link and who
   // is looking are remembered, so the bare address works from then on.
   import { onMount } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import Burger from "@lucide/svelte/icons/hamburger";
   import LogicIcon from "@lucide/svelte/icons/list-checks";
-  import TrackerIcon from "@lucide/svelte/icons/users";
+  import TrackerIcon from "@lucide/svelte/icons/chart-bar-big";
+  import ItemsIcon from "@lucide/svelte/icons/package";
+  import HintsIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import FeedIcon from "@lucide/svelte/icons/scroll-text";
   import FeedPanel from "../lib/panels/FeedPanel.svelte";
+  import HintsPanel from "../lib/panels/HintsPanel.svelte";
+  import ReceivedPanel from "../lib/panels/ReceivedPanel.svelte";
   import LogicPanel from "../lib/panels/LogicPanel.svelte";
   import OverviewPanel from "../lib/panels/OverviewPanel.svelte";
   import GraphPanel from "../lib/panels/GraphPanel.svelte";
@@ -25,20 +29,25 @@
   let you: string | null = $state(null);
   let choosing = $state(false);
 
-  type View = "logic" | "tracker" | "feed";
+  type View = "logic" | "tracker" | "items" | "hints" | "feed";
   const VIEWS = [
     { id: "logic", title: "In Logic", icon: LogicIcon },
-    { id: "tracker", title: "Tracker", icon: TrackerIcon },
     { id: "feed", title: "Feed", icon: FeedIcon },
+    { id: "tracker", title: "Tracker", icon: TrackerIcon },
+    { id: "hints", title: "Hints", icon: HintsIcon },
+    { id: "items", title: "Items", icon: ItemsIcon },
   ] as const;
   let tab = $state<View>("logic");
   // One panel at a time on a phone; In Logic beside one of the others where
-  // there is room for two; all three on a wide screen.
+  // there is room for two; In Logic, the Tracker and one more on a wide
+  // screen. The buttons switch the last panel shown.
   const two = new MediaQuery("width >= 56rem");
   const three = new MediaQuery("width >= 84rem");
-  const beside = $derived(tab === "feed" ? "feed" : "tracker");
-  const views = $derived<View[]>(three.current ? ["logic", "tracker", "feed"] : two.current ? ["logic", beside] : [tab]);
-  const tabs = $derived(three.current ? [] : two.current ? VIEWS.filter((v) => v.id !== "logic") : VIEWS);
+  const last = $derived<View>(
+    three.current ? (tab === "logic" || tab === "tracker" ? "feed" : tab) : two.current && tab === "logic" ? "tracker" : tab,
+  );
+  const views = $derived<View[]>(three.current ? ["logic", "tracker", last] : two.current ? ["logic", last] : [tab]);
+  const tabs = $derived(VIEWS.filter((v) => !views.includes(v.id) || v.id === last));
 
   function open() {
     const here = location.origin + location.pathname + location.hash;
@@ -153,17 +162,21 @@
         <OverviewPanel def={def("overview", "Tracker")} {you} />
         <div class="chart"><GraphPanel def={def("graph", "Graph")} /></div>
       </section>
+      <section class:off={!views.includes("items")} aria-label="Items">
+        <ReceivedPanel def={def("received", "Items")} />
+      </section>
+      <section class:off={!views.includes("hints")} aria-label="Hints">
+        <HintsPanel def={def("hints", "Hints")} />
+      </section>
       <section class:off={!views.includes("feed")} aria-label="Feed">
         <FeedPanel def={def("feed", "Full Feed")} />
       </section>
     </main>
-    {#if tabs.length}
-      <nav class:half={two.current}>
-        {#each tabs as v (v.id)}
-          <button aria-current={(two.current ? beside : tab) === v.id ? "page" : undefined} onclick={() => (tab = v.id)}><v.icon size={20} aria-hidden="true" /> {v.title}</button>
-        {/each}
-      </nav>
-    {/if}
+    <nav class:half={two.current && !three.current} class:third={three.current}>
+      {#each tabs as v (v.id)}
+        <button aria-current={last === v.id ? "page" : undefined} onclick={() => (tab = v.id)}><v.icon size={20} aria-hidden="true" /> {v.title}</button>
+      {/each}
+    </nav>
   {/if}
 </div>
 
@@ -342,6 +355,19 @@
   /* Under the panel it switches. */
   nav.half {
     margin-left: 50%;
+  }
+  nav.third {
+    margin-left: 66.6%;
+  }
+  /* Five across a phone: the name goes under the icon. */
+  @media (width < 40rem) {
+    nav button {
+      flex-direction: column;
+      gap: 2px;
+      padding-inline: 0;
+      font-size: var(--text-sm);
+      white-space: nowrap;
+    }
   }
   .panels:last-child {
     padding-bottom: var(--space-3);

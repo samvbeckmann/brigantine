@@ -1,10 +1,12 @@
 <script lang="ts">
   // Every item the user's slots have received. "Collapse" groups repeats of
-  // the same item into one row with a count.
+  // the same item into one row with a count. On the relay's web page the
+  // slots are the room's players, and a narrow panel lists items instead.
   import { ap } from "../ap/store.svelte";
   import Select from "../ui/Select.svelte";
   import type { PanelDef } from "../panels";
-  import { itemClass } from "../ap/types";
+  import { relay, relaySlotId } from "../relay/store.svelte";
+  import { itemClass, type SlotId } from "../ap/types";
   import { ColumnLayout } from "../ui/columns.svelte";
 
   type Col = "slot" | "item" | "from" | "location";
@@ -16,12 +18,19 @@
   ]);
   // The slot column only with several slots; who sent it and from where
   // only when repeats aren't collapsed into one row.
-  const available = (k: Col) => (k === "slot" ? ap.slots.length > 1 : k === "from" || k === "location" ? !collapse : true);
+  const available = (k: Col) => (k === "slot" ? slots.length > 1 && !(relay.alone && slotFilter !== "all") : k === "from" || k === "location" ? !collapse : true);
   const cols = $derived(layout.visible(available));
 
   let filter = $state("");
   let collapse = $state(true);
-  let slotFilter: number | "all" = $state("all");
+  const slots = $derived(relay.alone ? relay.players.map((p) => ({ id: relaySlotId(p), name: p.name, me: p === relay.me })) : ap.slots);
+  const received = $derived(relay.alone ? relay.received : ap.received);
+  // The id alone: `relay.me` is new with every check, which would undo a pick.
+  const mine = $derived(relay.me ? relaySlotId(relay.me) : null);
+  /** Starts at whoever is looking on the web page, and follows them. */
+  let slotFilter: SlotId | "all" = $derived(mine ?? "all");
+  let width = $state(0);
+  const narrow = $derived(relay.alone && width < 560);
 
   interface Row {
     key: string;
@@ -40,9 +49,9 @@
     const needle = filter.trim().toLowerCase();
     const out: Row[] = [];
     const grouped = new Map<string, Row>();
-    for (const s of ap.slots) {
+    for (const s of slots) {
       if (slotFilter !== "all" && s.id !== slotFilter) continue;
-      for (const r of ap.received[s.id] ?? []) {
+      for (const r of received[s.id] ?? []) {
         if (needle && ![r.item, r.sender, r.location].some((v) => v.toLowerCase().includes(needle))) continue;
         if (collapse) {
           const key = `${s.id}:${r.item}`;
@@ -68,19 +77,36 @@
   let { def: _def }: { def: PanelDef } = $props();
 </script>
 
-<div class="received">
+<div class="received" bind:clientWidth={width}>
   <div class="toolbar">
     <input placeholder="Filter" bind:value={filter} aria-label="Filter received items" />
-    {#if ap.slots.length > 1}
+    {#if slots.length > 1}
       <Select
         label="Slot"
         value={slotFilter}
-        options={[{ value: "all" as typeof slotFilter, label: "All slots" }, ...ap.slots.map((s) => ({ value: s.id as typeof slotFilter, label: s.name }))]}
+        options={[{ value: "all" as typeof slotFilter, label: "All slots" }, ...slots.map((s) => ({ value: s.id as typeof slotFilter, label: s.name }))]}
         onchange={(v) => (slotFilter = v)}
       />
     {/if}
     <label><input type="checkbox" bind:checked={collapse} /> Collapse</label>
   </div>
+  {#if narrow}
+    <ul class="scroll rows">
+      {#each rows as r (r.key)}
+        <li>
+          <div><span class={itemClass(r.flags)}>{r.item}</span>{#if r.count > 1}<span class="count"> ×{r.count}</span>{/if}</div>
+          {#if slotFilter === "all" || !collapse}
+            <div class="sub">
+              {#if slotFilter === "all"}<span class="player" class:me={r.slotMe}>{r.slot}</span>{/if}
+              {#if !collapse}from <span class="player" class:me={r.senderMe}>{r.sender}</span> · {r.location}{/if}
+            </div>
+          {/if}
+        </li>
+      {:else}
+        <li class="empty">No items received yet.</li>
+      {/each}
+    </ul>
+  {:else}
   <div class="scroll">
     <table class="cols" style:min-width="{layout.total(available)}px">
       <colgroup>
@@ -118,11 +144,12 @@
             <td></td>
           </tr>
         {:else}
-          <tr><td colspan={cols.length + 1} class="empty">{ap.slots.length ? "No items received yet." : "Connect a slot to see received items."}</td></tr>
+          <tr><td colspan={cols.length + 1} class="empty">{slots.length ? "No items received yet." : "Connect a slot to see received items."}</td></tr>
         {/each}
       </tbody>
     </table>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -137,6 +164,7 @@
     overflow: auto;
   }
   .count {
+    margin-left: 0.3em;
     color: var(--text-dim);
   }
 </style>

@@ -7,11 +7,11 @@
 
 use std::collections::HashMap;
 
-use brigantine_ap::session::{MessageKind, Part, ReceivedView, RoomView};
+use brigantine_ap::session::{HintView, MessageKind, Part, ReceivedView, RoomView};
 use brigantine_ap::{ConnEvent, Session, SlotId, TrackerEvent, UiEvent, protocol::ServerMessage};
 use serde_json::{Value, json};
 
-use crate::store::{Known, Player, Store};
+use crate::store::{HintKey, Known, Player, Store};
 
 /// Tags the relay logs in with. Deaths reach every login; the session
 /// reports each once.
@@ -36,11 +36,13 @@ pub struct Recorder {
     /// while the relay was away, not the state it first found.
     resumed: bool,
     known: HashMap<Player, Known>,
+    /// Each hint as last recorded.
+    hints: HashMap<HintKey, Value>,
 }
 
 impl Recorder {
     pub fn new(store: &Store, room: i64, resumed: bool) -> Result<Self> {
-        Ok(Self { room, resumed, known: store.known(room)? })
+        Ok(Self { room, resumed, known: store.known(room)?, hints: store.hints(room)? })
     }
 
     /// Records what one connection event led to. `event` is the event as it
@@ -73,6 +75,11 @@ impl Recorder {
                 UiEvent::Received { items, .. } => {
                     if let Some(p) = player {
                         news.picked_up |= self.items(store, session, id, p, items, late, now)? && !late;
+                    }
+                }
+                UiEvent::Hints { hints, .. } => {
+                    if let Some(p) = player {
+                        self.hints(store, p, hints, late, now)?;
                     }
                 }
                 UiEvent::Room(room) => news.goals.extend(self.goals(store, room, late, now)?),
@@ -127,6 +134,28 @@ impl Recorder {
         }
         known.items = items.iter().map(|i| i.index + 1).max().unwrap_or(0).max(known.items);
         store.add_event(self.room, now, "item", Some(p), &event_data(list, late)).map(|_| true)
+    }
+
+    /// Records hints that are new or changed (found, or another status). A
+    /// hint reaches both the finder's and the receiver's login.
+    fn hints(&mut self, store: &Store, p: Player, hints: &[HintView], late: bool, now: i64) -> Result<()> {
+        let mut list = Vec::new();
+        for h in hints {
+            let hint = json!({
+                "item": h.item, "flags": h.item_flags, "to": h.receiving_player, "to_name": h.receiving,
+                "from": h.finding_player, "from_name": h.finding, "location": h.location_id, "location_name": h.location,
+                "entrance": h.entrance, "found": h.found, "status": h.status,
+            });
+            let key = (p.0, h.finding_player, h.location_id);
+            if self.hints.get(&key) != Some(&hint) {
+                list.push(hint.clone());
+                self.hints.insert(key, hint);
+            }
+        }
+        if list.is_empty() {
+            return Ok(());
+        }
+        store.add_event(self.room, now, "hint", Some(p), &event_data(list, late)).map(|_| ())
     }
 
     /// Records goals not seen before; returns those worth telling people.
@@ -230,6 +259,41 @@ mod tests {
         assert_eq!(source_player(&r, "Cass"), None);
         assert_eq!(source_player(&r, ""), None);
         assert_eq!(source_player(&room(&["Ana", "Ana"]), "Ana"), None);
+    }
+
+    #[test]
+    fn records_hints_once_and_when_they_change() {
+        let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let room = store.open_room("x:1", "A", 0).unwrap().id;
+        let hint = |location_id, found| HintView {
+            receiving: "Ana".into(),
+            receiving_me: false,
+            finding: "Bo".into(),
+            finding_me: false,
+            item: "Key".into(),
+            item_flags: 1,
+            location: "Chest".into(),
+            entrance: String::new(),
+            found,
+            status: if found { 40 } else { 30 },
+            receiving_player: 1,
+            finding_player: 2,
+            location_id,
+            can_update: false,
+        };
+        let count = |s: &Store| s.counts(room).unwrap().first().map_or(0, |c| c.1);
+        let mut r = Recorder::new(&store, room, false).unwrap();
+        r.hints(&store, (0, 1), &[hint(7, false), hint(8, false)], true, 1).unwrap();
+        // The same hints from the finder's login.
+        r.hints(&store, (0, 2), &[hint(7, false), hint(8, false)], true, 2).unwrap();
+        assert_eq!(count(&store), 1);
+        // After a restart only the change is news.
+        let mut r = Recorder::new(&store, room, true).unwrap();
+        r.hints(&store, (0, 1), &[hint(7, true), hint(8, false)], false, 3).unwrap();
+        assert_eq!(count(&store), 2);
+        let last = &store.recent(room, 1).unwrap()[0].data;
+        assert_eq!((last["list"].as_array().unwrap().len(), &last["list"][0]["found"]), (1, &json!(true)));
+        assert_eq!(store.hints(room).unwrap().len(), 2);
     }
 
     #[test]

@@ -130,9 +130,9 @@ export function createDemoClient(): ApClient {
         Object.assign(view, { status: { state: "connected" }, team: 0, slot: p.slot, game: p.game, hint_points: 3, checked: 12, total: 121 });
         received.set(id, []);
         hints.set(id, [
-          { receiving: p.name, receiving_me: true, finding: "Nix", finding_me: false, item: "Translator", item_flags: 1, location: "Duelist: Seto Drop", entrance: "", found: false, status: 30, finding_player: 4, location_id: 1, can_update: true },
-          { receiving: "Dave", receiving_me: false, finding: p.name, finding_me: true, item: "Ultra Ball", item_flags: 2, location: LOCATIONS[0], entrance: "Hidden Path", found: false, status: 0, finding_player: p.slot, location_id: 2, can_update: false },
-          { receiving: p.name, receiving_me: true, finding: "Cassian", finding_me: false, item: "Potion", item_flags: 0, location: LOCATIONS[1], entrance: "", found: true, status: 40, finding_player: 1, location_id: 3, can_update: false },
+          { receiving: p.name, receiving_me: true, finding: "Nix", finding_me: false, item: "Translator", item_flags: 1, location: "Duelist: Seto Drop", entrance: "", found: false, status: 30, receiving_player: p.slot, finding_player: 4, location_id: 1, can_update: true },
+          { receiving: "Dave", receiving_me: false, finding: p.name, finding_me: true, item: "Ultra Ball", item_flags: 2, location: LOCATIONS[0], entrance: "Hidden Path", found: false, status: 0, receiving_player: 3, finding_player: p.slot, location_id: 2, can_update: false },
+          { receiving: p.name, receiving_me: true, finding: "Cassian", finding_me: false, item: "Potion", item_flags: 0, location: LOCATIONS[1], entrance: "", found: true, status: 40, receiving_player: p.slot, finding_player: 1, location_id: 3, can_update: false },
         ]);
         message(id, "local", [{ type: "text", text: `Connected as ${p.name} (slot ${p.slot}, ${p.game}).` }]);
         room();

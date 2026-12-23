@@ -52,6 +52,8 @@
         return `${who(e)} checked ${n === 1 ? e.data.list[0].name : `${n} locations`}`;
       case "item":
         return `${who(e)} received ${n === 1 ? "an item" : `${n} items`}`;
+      case "hint":
+        return n === 1 ? `Hint for ${e.data.list[0].to_name}: ${e.data.list[0].item}${e.data.list[0].found ? " (found)" : ""}` : `${n} hints`;
       case "logic":
         return e.data.in_logic == null ? `No logic for ${who(e)}` : `${who(e)} has ${e.data.in_logic} in logic`;
       case "announce":

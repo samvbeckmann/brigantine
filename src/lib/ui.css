@@ -143,6 +143,21 @@ table.cols td {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+/* The same rows as a list, two lines each, where columns would not fit. */
+ul.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rows li {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.rows .sub {
+  margin-top: var(--space-1);
+  color: var(--text-dim);
+}
 /* The grab strip on a header's right edge. */
 .col-resize {
   position: absolute;

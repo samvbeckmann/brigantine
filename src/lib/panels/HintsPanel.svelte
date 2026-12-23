@@ -2,7 +2,8 @@
   // Hints for all connected slots in one sortable table, plus every other
   // player's when the room's web tracker is set. The receiving slot can set
   // a hint's status (priority, avoid, …) from the status column. Columns can
-  // be resized, hidden and reordered.
+  // be resized, hidden and reordered. The relay's web page shows the room's
+  // hints from the relay, as a list where a table would not fit.
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import Select from "../ui/Select.svelte";
@@ -13,6 +14,7 @@
   import type { PanelDef } from "../panels";
   import { apClient } from "../ap/client";
   import { webTracker } from "../overview/store.svelte";
+  import { relay } from "../relay/store.svelte";
   import { HINT_STATUS, HINT_STATUS_LABEL, ITEM_FLAGS, itemClass, type HintView, type SlotId } from "../ap/types";
 
   type Col = "item" | "receiving" | "location" | "finding" | "entrance" | "status";
@@ -40,13 +42,17 @@
 
   let filter = $state("");
   let hideFound = $state(localStorage.getItem("brigantine.hints.hideFound") !== "false");
-  let everyone = $state(localStorage.getItem("brigantine.hints.everyone") !== "false");
+  // On the web page only your own hints, until you ask for the rest.
+  let everyone = $state((localStorage.getItem("brigantine.hints.everyone") ?? String(!relay.alone)) !== "false");
+  let width = $state(0);
+  const narrow = $derived(relay.alone && width < 640);
   $effect(() => localStorage.setItem("brigantine.hints.everyone", String(everyone)));
   $effect(() => localStorage.setItem("brigantine.hints.hideFound", String(hideFound)));
 
   const key = (h: HintView) => `${h.finding_player}:${h.location_id}`;
   // Our own connections' hints, then the web tracker's for everyone else.
   const all = $derived.by(() => {
+    if (relay.alone) return relay.hints.filter((h) => everyone || h.receiving_me || h.finding_me).map((hint) => ({ hint, slot: -1 as SlotId }));
     const own = ap.allHints;
     const web = webTracker.data?.hints ?? [];
     if (!everyone || !web.length) return own;
@@ -123,21 +129,35 @@
   {/if}
 {/snippet}
 
-<div class="hints">
+<div class="hints" bind:clientWidth={width}>
   <div class="toolbar">
     <input placeholder="Filter" bind:value={filter} aria-label="Filter hints" />
     <span class="count">{rows.length} hint{rows.length === 1 ? "" : "s"}</span>
     <OptionsMenu label="Hint options and columns">
       <label class="toggle"><input type="checkbox" bind:checked={hideFound} /> Hide found</label>
-      {#if webTracker.data}
-        <label class="toggle" title="Include every player's hints from the room's web tracker">
+      {#if webTracker.data || relay.alone}
+        <label class="toggle" title={relay.alone ? "Include hints that don't involve you" : "Include every player's hints from the room's web tracker"}>
           <input type="checkbox" bind:checked={everyone} /> All players
         </label>
       {/if}
-      <ColumnOptions {layout} />
+      {#if !narrow}<ColumnOptions {layout} />{/if}
     </OptionsMenu>
   </div>
   {#if error}<p class="error">{error}</p>{/if}
+  {#if narrow}
+    <ul class="scroll rows">
+      {#each rows as { hint: h } (key(h))}
+        <li class:found={h.found}>
+          <div class="top"><span><span class="player" class:me={h.receiving_me}>{h.receiving}'s</span> <span class={itemClass(h.item_flags)}>{h.item}</span></span>{#if h.status !== HINT_STATUS.unspecified}<span class="status s{h.status}">{HINT_STATUS_LABEL[h.status] ?? h.status}</span>{/if}</div>
+          <div class="sub">
+            <span class="player" class:me={h.finding_me}>{h.finding}'s</span> {h.location}{h.entrance ? ` (${h.entrance})` : ""}
+          </div>
+        </li>
+      {:else}
+        <li class="empty">No hints.</li>
+      {/each}
+    </ul>
+  {:else}
   <div class="scroll">
     <table class="cols" style:min-width="{layout.total()}px">
       <colgroup>
@@ -175,11 +195,12 @@
             <td></td>
           </tr>
         {:else}
-          <tr><td colspan={cols.length + 1} class="empty">{ap.slots.length ? "No hints." : "Connect a slot to see hints."}</td></tr>
+          <tr><td colspan={cols.length + 1} class="empty">{ap.slots.length || relay.alone ? "No hints." : "Connect a slot to see hints."}</td></tr>
         {/each}
       </tbody>
     </table>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -211,6 +232,12 @@
   .status-cell {
     overflow: visible;
   }
+  .top {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  li.found,
   tr.found td {
     opacity: 0.55;
   }

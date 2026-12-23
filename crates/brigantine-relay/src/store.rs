@@ -60,6 +60,9 @@ PRAGMA user_version = 1;
 /// (team, slot)
 pub type Player = (i64, i64);
 
+/// A hint: team, finding slot, location id.
+pub type HintKey = (i64, i64, i64);
+
 /// What is already recorded for one player.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Known {
@@ -374,6 +377,20 @@ impl Store {
         self.each(room, "goal", |_, p, _| {
             if let Some(p) = p {
                 out.entry(p).or_default().goal = true;
+            }
+        })?;
+        Ok(out)
+    }
+
+    /// Every hint as last recorded.
+    pub fn hints(&self, room: i64) -> Result<HashMap<HintKey, Value>> {
+        let mut out = HashMap::new();
+        self.each(room, "hint", |_, p, data| {
+            let Some((team, _)) = p else { return };
+            for h in list(&data) {
+                if let Some((from, location)) = h["from"].as_i64().zip(h["location"].as_i64()) {
+                    out.insert((team, from, location), h.clone());
+                }
             }
         })?;
         Ok(out)

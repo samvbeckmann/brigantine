@@ -5,7 +5,7 @@
 // logins to other players' slots.
 
 import { ap } from "../ap/store.svelte";
-import { partsText, type LogEntry, type MessageKind, type Part, type SlotId } from "../ap/types";
+import { partsText, type HintView, type LogEntry, type MessageKind, type Part, type ReceivedView, type SlotId } from "../ap/types";
 import type { Explanation, SlotLogic, UtLocation } from "../ut/types";
 
 export interface RelayPlayer {
@@ -80,7 +80,38 @@ export type HistoryEvent = { id: number; time: number; team?: number; slot?: num
   | { kind: "gap"; data: { start: number; end: number } }
 );
 
-type RelayEvent = RelayLine | Announcement | HistoryEvent;
+interface RelayItem {
+  index: number;
+  name: string;
+  flags: number;
+  /** The slot that found it; 0 when the server gave it. */
+  from: number;
+  from_name: string;
+  location_name: string;
+}
+
+/** A hint as it is now; a later one for the same check replaces it. */
+interface RelayHint {
+  item: string;
+  flags: number;
+  to: number;
+  to_name: string;
+  from: number;
+  from_name: string;
+  location: number;
+  location_name: string;
+  entrance: string;
+  found: boolean;
+  status: number;
+}
+
+/** Only asked for when `alone`; the app has its own. */
+type Belongings = { id: number; time: number; team: number; slot: number } & (
+  | { kind: "item"; data: { list: RelayItem[] } }
+  | { kind: "hint"; data: { list: RelayHint[] } }
+);
+
+type RelayEvent = RelayLine | Announcement | HistoryEvent | Belongings;
 
 type FromRelay =
   | { type: "hello"; room: { id: number; seed: string }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; lists?: boolean }
@@ -186,6 +217,46 @@ class RelayStore {
 
   /** Every check, deathlink, goal and gap so far, in order. */
   history: HistoryEvent[] = $state.raw([]);
+
+  /** Items each player received, in order, by relaySlotId; when `alone`. */
+  #items: Record<number, RelayItem[]> = $state.raw({});
+  /** Hints by "team:finder:location"; when `alone`. */
+  #hints: ReadonlyMap<string, RelayHint & { team: number }> = $state.raw(new Map());
+
+  /** The slot of whoever is looking, when `alone`. */
+  me = $derived.by(() => (this.alone ? (this.players.find((p) => p.name === this.you) ?? null) : null));
+
+  received: Record<number, ReceivedView[]> = $derived(
+    Object.fromEntries(
+      Object.entries(this.#items).map(([id, list]) => {
+        const mine = this.me && Math.floor((-1 - Number(id)) / 100_000) === this.me.team ? this.me.slot : null;
+        return [id, list.map((i) => ({ index: i.index, item: i.name, flags: i.flags, sender: i.from_name, sender_me: i.from === mine, location: i.location_name }))];
+      }),
+    ),
+  );
+
+  /** Every player's hints; none can be changed from here. */
+  hints: HintView[] = $derived(
+    [...this.#hints.values()].map((h) => {
+      const mine = h.team === this.me?.team ? this.me.slot : null;
+      return {
+        receiving: h.to_name,
+        receiving_me: h.to === mine,
+        finding: h.from_name,
+        finding_me: h.from === mine,
+        item: h.item,
+        item_flags: h.flags,
+        location: h.location_name,
+        entrance: h.entrance,
+        found: h.found,
+        status: h.status,
+        receiving_player: h.to,
+        finding_player: h.from,
+        location_id: h.location,
+        can_update: false,
+      };
+    }),
+  );
 
   /** The app's own log with the relay's lines put in by time. */
   feed: FeedEntry[] = $derived.by(() => {
@@ -349,6 +420,8 @@ class RelayStore {
     this.#paired.clear();
     this.#lines = [];
     this.history = [];
+    this.#items = {};
+    this.#hints = new Map();
     this.players = [];
     this.#canAnnounce = false;
     this.hasLists = false;
@@ -387,7 +460,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap"] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap", ...(this.alone ? ["item", "hint"] : [])] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();
@@ -469,15 +542,26 @@ class RelayStore {
   #take(events: RelayEvent[]) {
     const news: HistoryEvent[] = [];
     const said: RelayLine[] = [];
+    let items: Record<number, RelayItem[]> | null = null;
+    let hints: Map<string, RelayHint & { team: number }> | null = null;
     for (const e of events) {
       const time = e.time + this.#skew;
       if (e.kind === "message") this.#fresh.push({ ...e, time });
       else if (e.kind === "announce") {
         const p = this.players.find((p) => p.team === e.team && p.slot === e.slot);
         if (p) said.push({ id: e.id, time, kind: "message", data: { kind: "logic", parts: announcement(p.name, e.data.new, false) } });
+      } else if (e.kind === "item") {
+        items ??= { ...this.#items };
+        const id = relaySlotId(e);
+        items[id] = (items[id] ?? []).concat(e.data.list);
+      } else if (e.kind === "hint") {
+        hints ??= new Map(this.#hints);
+        for (const h of e.data.list) hints.set(`${e.team}:${h.from}:${h.location}`, { ...h, team: e.team });
       } else if (e.kind === "gap") news.push({ ...e, time, data: { start: e.data.start + this.#skew, end: e.data.end + this.#skew } });
       else news.push({ ...e, time });
     }
+    if (items) this.#items = items;
+    if (hints) this.#hints = hints;
     if (news.length) this.history = this.history.concat(news);
     // Shown at once: while the relay announces, the app does not.
     this.#add(said);
