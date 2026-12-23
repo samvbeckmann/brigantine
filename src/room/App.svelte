@@ -13,6 +13,7 @@
   import OverviewPanel from "../lib/panels/OverviewPanel.svelte";
   import GraphPanel from "../lib/panels/GraphPanel.svelte";
   import { parseLink, relay } from "../lib/relay/store.svelte";
+  import Logo from "../lib/ui/Logo.svelte";
   import StateIcon from "../lib/ui/StateIcon.svelte";
   import type { PanelDef } from "../lib/panels";
 
@@ -102,7 +103,7 @@
 
 <div class="page">
   <header>
-    <span class="brand">Brigantine</span>
+    <span class="brand"><Logo size={24} />Brigantine</span>
     {#if you && known && !choosing}
       <button class="you" onclick={() => (choosing = true)} title="Not you?" aria-label="You are {you}. Change">{you}</button>
     {/if}
@@ -182,6 +183,9 @@
     padding: var(--space-3) var(--space-5);
   }
   .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     font-family: var(--font-serif);
     font-weight: 700;
     font-size: 1.15rem;

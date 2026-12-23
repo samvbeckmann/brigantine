@@ -35,12 +35,12 @@
 
 <style>
   /* As tall as the bar and flush with the window's corner, so the pointer can
-     be thrown there: this undoes the bar's padding (--space-2, --space-3). */
+     be thrown there: this undoes the bar's padding. */
   .window-buttons {
     display: flex;
     flex-shrink: 0;
     align-self: stretch;
-    margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-3)) calc(-1 * var(--space-2)) 0;
+    margin: calc(-1 * var(--bar-y)) calc(-1 * var(--bar-x)) calc(-1 * var(--bar-y)) 0;
   }
   button {
     display: flex;

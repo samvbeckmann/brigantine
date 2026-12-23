@@ -288,6 +288,9 @@
   .connect .password {
     width: 6.5rem;
   }
+  .connect:not(.stacked) :is(input, button) {
+    height: var(--bar-button);
+  }
   /* In the Add slot popup: one field per line. */
   .connect.stacked {
     flex-direction: column;
@@ -309,6 +312,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
+    height: var(--bar-button);
+    padding: 0 var(--bar-button-x);
     white-space: nowrap;
     background: none;
     color: var(--text-dim);
@@ -352,7 +357,7 @@
   /* Shrinks to the dot and a couple of letters, never less; a short name
      (--n letters) needs less than that and gets no spare room. */
   .folded .chip {
-    min-width: min(4rem, calc(var(--n) * 0.9ch + 1.7rem));
+    min-width: min(4rem, calc(var(--n) * 0.9ch + 2.1rem));
     flex-shrink: 1;
   }
   .folded .chip-main {
@@ -389,7 +394,9 @@
     border: none;
     background: none;
     border-radius: var(--radius);
-    padding: var(--space-1) var(--space-3);
+    /* The chip's border makes up the rest of the height. */
+    height: calc(var(--bar-button) - 2px);
+    padding: 0 var(--bar-button-x);
     white-space: nowrap;
   }
   .dot {

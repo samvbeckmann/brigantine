@@ -7,6 +7,7 @@
   import type { SessionInfo, Settings } from "./backend";
   import { PANELS } from "./panels";
   import ConnectionBar from "./ap/ConnectionBar.svelte";
+  import Logo from "./ui/Logo.svelte";
   import { pack } from "./pack/store.svelte";
   import { ap } from "./ap/store.svelte";
   import RadioTower from "@lucide/svelte/icons/radio-tower";
@@ -87,7 +88,7 @@
 <!-- The window's title bar too: its empty parts move the window. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_static_element_interactions -->
 <header onmousedown={dragWindow}>
-  <div class="brand" title="Brigantine">Brigantine</div>
+  <div class="brand" title="Brigantine"><Logo size={25} />Brigantine</div>
 
   <ConnectionBar settings={session.settings} {onsettings} />
 
@@ -273,11 +274,14 @@
   header {
     display: flex;
     align-items: center;
-    gap: var(--space-4);
-    padding: var(--space-2) var(--space-3);
-    /* The title lines up with the first tab's text below it: the dock's gap,
-       the panel's edge, its tab strip's inset and the tab's own padding. */
-    padding-left: calc(6px + 1px + 5px + 10px);
+    gap: var(--space-3);
+    /* Named, as the window buttons undo it to reach the window's edges. */
+    --bar-y: 0.45rem;
+    --bar-x: 0.75rem;
+    /* How tall everything clickable in the bar is, and its sides. */
+    --bar-button: 2rem;
+    --bar-button-x: 0.7rem;
+    padding: var(--bar-y) var(--bar-x);
     background: var(--bg-bar);
     font-size: var(--text-md);
   }
@@ -288,7 +292,12 @@
   .options {
     flex-shrink: 0;
     display: inline-flex;
-    padding: var(--space-1);
+    align-items: center;
+    justify-content: center;
+    width: var(--bar-button);
+    height: var(--bar-button);
+    padding: 0;
+    background: none;
     color: var(--text-dim);
   }
   .options:hover {
@@ -296,6 +305,8 @@
   }
   /* Quiet until used: no fill or edge, gray text; filled while open. */
   header .menu-button {
+    height: var(--bar-button);
+    padding: 0 var(--bar-button-x);
     white-space: nowrap;
     background: none;
     color: var(--text-dim);
@@ -325,11 +336,15 @@
     align-items: center;
     gap: var(--space-2);
   }
-  /* The wordmark: Libre Baskerville in the accent. */
+  /* The logo and wordmark: Libre Baskerville in the accent. */
   .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     font-family: var(--font-serif);
     font-weight: 700;
-    font-size: 1rem;
+    font-size: 1.22rem;
+    line-height: 1;
     letter-spacing: 0.01em;
     color: var(--accent);
     white-space: nowrap;

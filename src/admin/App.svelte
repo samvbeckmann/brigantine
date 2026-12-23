@@ -1,7 +1,7 @@
 <script lang="ts">
   // The relay's admin page: sign in, then one tab per subject.
   import { onMount } from "svelte";
-  import Anchor from "@lucide/svelte/icons/anchor";
+  import Logo from "../lib/ui/Logo.svelte";
   import SignIn from "./SignIn.svelte";
   import RoomTab from "./RoomTab.svelte";
   import DiscordTab from "./DiscordTab.svelte";
@@ -31,7 +31,7 @@
 <svelte:window onhashchange={() => (tab = fromHash())} />
 
 <header>
-  <span class="mark"><Anchor size={18} aria-hidden="true" /> Brigantine <span class="relay">Relay</span></span>
+  <span class="mark"><Logo size={24} /> Brigantine <span class="relay">Relay</span></span>
   {#if admin.signedIn}
     <nav>
       {#each Object.entries(TABS) as [id, [name]] (id)}
@@ -65,6 +65,9 @@
     box-sizing: border-box;
   }
   .mark {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     color: var(--accent);
     font-family: var(--font-serif);
     font-size: 1.15rem;
