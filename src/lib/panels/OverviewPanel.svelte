@@ -27,6 +27,12 @@
 
   let error: string | null = $state(null);
 
+  // The room the list's scrollbar takes: none on phones, which draw it over
+  // the content. All Checks, outside the list, keeps the same room.
+  let outer = $state(0);
+  let inner = $state(0);
+  const gutter = $derived(Math.max(outer - inner, 0));
+
   // Other players' progress from tracker logins, by "team:slot".
   let observed: Record<string, SlotProgress> = $state({});
   const keep = (p: SlotProgress) => (observed = { ...observed, [`${p.team}:${p.slot}`]: p });
@@ -130,7 +136,7 @@
   }
 </script>
 
-<div class="overview">
+<div class="overview" style:--gutter="{gutter}px">
   {#if !ap.room && !relay.players.length}
     <p class="empty">Connect a slot to see the multiworld.</p>
   {:else}
@@ -159,7 +165,7 @@
         {/if}
       </div>
     </div>
-    <div class="scroll">
+    <div class="scroll" bind:offsetWidth={outer} bind:clientWidth={inner}>
       {#each rows as r (r.key)}
         {@const known = r.done !== null && r.total !== null}
         {@const p = known ? pct(r.done!, r.total!) : 0}
@@ -209,10 +215,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    /* The scrollbar's room is always kept, as the right padding, so the
-       numbers line up with All Checks whether or not the list scrolls. */
+    /* The scrollbar's room is always kept, as (part of) the right padding, so
+       the bars line up with All Checks whether or not the list scrolls. */
     scrollbar-gutter: stable;
-    padding: var(--space-1) 0 var(--space-2) var(--space-2);
+    padding: var(--space-1) max(var(--space-2) - var(--gutter), 0px) var(--space-2) var(--space-2);
   }
   /* --c is the row's color: set from its progress (progressColor), blue once
      a player has reached their goal, the accent until there is a count. */
@@ -231,7 +237,7 @@
   /* All checks: a heading over the player bars, on its own thin track. */
   .overall {
     flex: none;
-    margin: var(--space-2) 10px var(--space-1) var(--space-2);
+    margin: var(--space-2) max(var(--space-2), var(--gutter)) var(--space-1) var(--space-2);
     padding-block: var(--space-2);
   }
   .fill {

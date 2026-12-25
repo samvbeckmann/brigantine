@@ -697,6 +697,9 @@
   .scroll {
     flex: 1;
     overflow: auto;
+    /* Its own layer: else Safari on phones draws the lifted headers above
+       the whole list, over its scroll bar. */
+    isolation: isolate;
   }
   .region {
     display: flex;

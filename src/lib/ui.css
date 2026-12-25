@@ -114,6 +114,11 @@ svg.lucide {
 
 /* Tables with columns the user can resize (see ui/columns.svelte.ts). The
    columns keep their set widths; an empty last column takes what's left. */
+/* Its own layer, so Safari doesn't draw the sticky headings over the
+   scroll bar on phones and tablets. */
+:has(> table.cols) {
+  isolation: isolate;
+}
 table.cols {
   table-layout: fixed;
   width: 100%;
