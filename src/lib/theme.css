@@ -203,8 +203,10 @@ button.primary:not(:disabled):hover {
 }
 
 /* The dock: dockview's spaced theme, as rounded cards on the page with a
-   small gap, and pill tabs in Libre Baskerville. */
-.dockview-theme-abyss-spaced {
+   small gap, and pill tabs in Libre Baskerville. Dockview adds its own
+   stylesheet when it loads, which is after this one in a built app, so
+   these rules start with :root to win in either order. */
+:root .dockview-theme-abyss-spaced {
   --dv-group-view-background-color: var(--bg-panel);
   --dv-tabs-and-actions-container-background-color: var(--bg-panel);
   --dv-separator-border: transparent;
@@ -237,15 +239,15 @@ button.primary:not(:disabled):hover {
   background-color: var(--bg);
 }
 /* The grid itself is see-through, so the gaps between cards show the page. */
-.dockview-theme-abyss-spaced .dv-dockview {
+:root .dockview-theme-abyss-spaced .dv-dockview {
   background-color: transparent;
 }
 /* Each card gets a hairline edge. */
-.dockview-theme-abyss-spaced .dv-groupview {
+:root .dockview-theme-abyss-spaced .dv-groupview {
   border: 1px solid var(--border);
   box-sizing: border-box;
 }
-.dockview-theme-abyss-spaced .dv-tab {
+:root .dockview-theme-abyss-spaced .dv-tab {
   font-family: var(--font-serif);
   padding: 0 24px 0 10px;
   transition:
@@ -255,25 +257,25 @@ button.primary:not(:disabled):hover {
 /* Where a dragged panel will land: the same rounded card whether it joins a
    group, splits one or docks along the window's edge. Its border counts in
    its size; added outside, the bottom and right edges were cut off. */
-.dockview-theme-abyss-spaced .dv-drop-target-anchor {
+:root .dockview-theme-abyss-spaced .dv-drop-target-anchor {
   box-sizing: border-box;
 }
-.dockview-theme-abyss-spaced .dv-drop-target-anchor.dv-drop-target-content,
-.dockview-theme-abyss-spaced .dv-drop-target-anchor.dv-drop-target-edge {
+:root .dockview-theme-abyss-spaced .dv-drop-target-anchor.dv-drop-target-content,
+:root .dockview-theme-abyss-spaced .dv-drop-target-anchor.dv-drop-target-edge {
   border-radius: var(--radius-card);
 }
 /* The close button sits in the tab's right padding, so it takes no
    extra room and a tab keeps its width whether or not the button shows. */
-.dockview-theme-abyss-spaced .dv-default-tab .dv-default-tab-content {
+:root .dockview-theme-abyss-spaced .dv-default-tab .dv-default-tab-content {
   margin-inline-end: 0;
 }
-.dockview-theme-abyss-spaced .dv-default-tab .dv-default-tab-action {
+:root .dockview-theme-abyss-spaced .dv-default-tab .dv-default-tab-action {
   position: absolute;
   right: -18px;
   padding: 2px;
 }
 /* Close buttons only on the shown tab, or under the pointer. */
-.dockview-theme-abyss-spaced .dv-tab:not(.dv-active-tab):not(:hover) .dv-default-tab-action {
+:root .dockview-theme-abyss-spaced .dv-tab:not(.dv-active-tab):not(:hover) .dv-default-tab-action {
   visibility: hidden;
 }
 

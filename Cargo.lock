@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "brigantine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "brigantine-ap",
  "brigantine-core",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "brigantine-ap"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures-util",
  "log",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "brigantine-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs 6.0.0",
  "serde",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "brigantine-pack"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "mlua",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "brigantine-relay"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "axum",
@@ -491,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "brigantine-ut"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "brigantine-ap",
  "log",
