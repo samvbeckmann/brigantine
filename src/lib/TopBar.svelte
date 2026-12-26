@@ -11,11 +11,13 @@
   import { pack } from "./pack/store.svelte";
   import { ap } from "./ap/store.svelte";
   import RadioTower from "@lucide/svelte/icons/radio-tower";
+  import UpdateIcon from "@lucide/svelte/icons/circle-arrow-up";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import OptionsDialog from "./OptionsDialog.svelte";
   import Select from "./ui/Select.svelte";
   import { webTracker } from "./overview/store.svelte";
   import { relay } from "./relay/store.svelte";
+  import { updates } from "./updates.svelte";
   import { openExternal } from "./overview/client";
   import type { LogicSource } from "./pack/types";
 
@@ -94,6 +96,16 @@
 
   {#if error}
     <div class="error" role="alert">{error}</div>
+  {/if}
+
+  {#if updates.found}
+    <button
+      class="update"
+      class:bad-text={!!updates.error}
+      disabled={updates.busy !== null}
+      title={updates.error ?? `Brigantine ${updates.found.version} is out. Click to install it: the app closes and opens again by itself.`}
+      onclick={() => updates.install()}
+    ><UpdateIcon size={14} aria-hidden="true" />{updates.busy === "installing" ? "Updating…" : updates.error ? "Update failed" : "Update"}</button>
   {/if}
 
   {#if ap.room}
@@ -288,6 +300,22 @@
   /* The menus keep their size; when the bar runs short the slot chips give way. */
   .menu-root {
     flex-shrink: 0;
+  }
+  header .update {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: var(--bar-button);
+    padding: 0 var(--bar-button-x);
+    border-color: var(--accent);
+    background: none;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  header .update.bad-text {
+    border-color: var(--danger);
+    color: var(--danger);
   }
   .options {
     flex-shrink: 0;

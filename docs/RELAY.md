@@ -17,7 +17,7 @@ It replaces the "N new checks in logic" announcements the app makes today. It al
 ## Goals
 
 1. **Complete, timed history.** Every check, item, deathlink and feed message, timed, for every player, including while nobody has Brigantine open.
-2. **Stats.** Checks over time for each player (the graph), deathlinks sent by each player, checks per hour, time since last check, in-logic counts for everyone, and goal times.
+2. **Stats.** Checks done and in logic over time for each player (the graph), deathlinks sent by each player, checks per hour, time since last check, in-logic counts for everyone, and goal times.
 3. **Logic for everyone.** In-logic counts and "new checks in logic" for every slot whose apworld the relay has, not only the slots someone has open in Brigantine.
 4. **Discord.** A post when a player gets new checks in logic, and when a player reaches their goal.
 5. **Brigantine integration.** When you connect to a room the relay tracks, Brigantine:
@@ -88,7 +88,7 @@ Most of the hard parts already exist in this repo.
 - **Sleeping rooms.** Looking a room up doesn't wake it; only opening the room's page does. The relay never opens the page. Nobody is playing while a room sleeps, so it checks once a minute and reconnects after a player wakes it.
 - **Trackers don't keep a room awake.** Only new checks count as activity, so the relay doesn't hold idle rooms open.
 - **Wrong room.** Hosts reuse ports. The relay compares the seed before logging in, so it never joins someone else's room on an old port.
-- **Gaps.** While disconnected, the relay records a gap event. Coming back, it learns every check and goal it missed, but not when they happened. The checks graph shades a gap only if there were any; in a gap without them, its flat line is right. The deaths graph shades every gap, since missed deaths can't be learned later.
+- **Gaps.** While disconnected, the relay records a gap event. Coming back, it learns every check and goal it missed, but not when they happened. The checks graph shades a gap only if there were any; in a gap without them, its flat line is right. The in-logic graph shades the same gaps. The deaths graph shades every gap, since missed deaths can't be learned later.
 - **Self-hosted servers** are added as plain `host:port`.
 
 The room behavior comes from reading Archipelago's published source: `/api/room_status/<id>` gives `last_port`, `last_activity`, `timeout` and `players`. Still to confirm with a real room on archipelago.gg, which may run a different version: following it through a shutdown and back.
@@ -175,7 +175,7 @@ All routes are under `/v1`, over HTTPS only.
 2. **Matching the room.** *Built.* When a connected room's seed matches the relay room, the app opens the live WebSocket.
 3. **Feed backlog.** *Built.*
    - Earlier messages fill the Full Feed and your personal feeds, with real times.
-   - Lines from before you connected are dimmed, above a "You connected" divider. Each new day gets a heading.
+   - Lines from before you connected look like the rest. Each new day gets a heading.
    - Lines the app also received itself are shown once.
 4. **Tracker panel.** *Built.*
    - In-logic count for every player.

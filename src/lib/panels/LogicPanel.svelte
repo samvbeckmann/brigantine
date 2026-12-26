@@ -607,7 +607,7 @@
     align-items: center;
     gap: var(--space-1);
   }
-  .summary .num {
+  .summary :global(.num) {
     font-weight: 600;
   }
   .toolbar {
@@ -684,11 +684,11 @@
   .summary > * {
     white-space: nowrap;
   }
-  /* Each count's icon in its state's color, as in the rows. */
-  .summary .normal :global(svg) {
+  /* Each count and its icon in its state's color; the words stay plain. */
+  .summary .normal :global(:is(svg, .num)) {
     color: var(--pin-normal);
   }
-  .summary .break :global(svg) {
+  .summary .break :global(:is(svg, .num)) {
     color: var(--pin-sequence);
   }
   .dim {
@@ -742,7 +742,7 @@
     padding: 0 0 var(--space-2);
   }
 
-  .summary .none :global(svg) {
+  .summary .none :global(:is(svg, .num)) {
     color: var(--pin-none);
   }
 

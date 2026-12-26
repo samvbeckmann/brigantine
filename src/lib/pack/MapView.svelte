@@ -317,12 +317,17 @@
     return { left, top, maxHeight, origin };
   });
 
+  /** A pack that counts too few checks in a section does not change when a
+   *  later one comes in, but this does. */
+  const checkedCount = $derived(ap.connected.find((s) => s.id === pack.bound)?.checked);
+
   // The tracked slot's AP locations behind the open popup's sections, for
   // hinting them.
   let popupLocs: SectionLocations | null = $state(null);
   $effect(() => {
     const p = popup;
     void pack.sections; // fetch again when checks come in
+    void checkedCount;
     if (!p || !pack.bound) return;
     let stale = false;
     packClient.sectionLocations([...new Set(p.pin.sections)]).then(
@@ -351,6 +356,7 @@
   // Every section's locations, so skipped checks gray their pins.
   $effect(() => {
     void pack.sections; // fetch again when checks come in
+    void checkedCount;
     const n = pack.view?.sections.length ?? 0;
     if (!pack.bound || !n) {
       pack.sectionLocs = null;
@@ -485,13 +491,13 @@
     const n: Partial<Record<StateKind, number>> = {};
     const add = (k: StateKind, by: number) => (n[k] = (n[k] ?? 0) + by);
     for (const { own, target } of sections) {
-      const total = Math.max(1, pack.view?.sections[target].item_count ?? 1);
+      const total = Math.max(1, pack.sectionTotal(target));
       if (pack.sectionDone(target)) {
         add("done", total);
         continue;
       }
       const skipped = pack.sectionSkips(target);
-      const left = Math.max(1, pack.sections[target] ?? 1);
+      const left = Math.max(1, pack.sectionLeft(target));
       // A listed section shows its checked part as "2/3 left" instead.
       if (withChecked) add("done", Math.max(0, total - left));
       const checks = checksOf(target, own);
@@ -725,7 +731,7 @@
         </div>
         {#each shownSections(popup.pin) as { own, target: s } (own)}
           {@const def = pack.view.sections[s]}
-          {@const left = pack.sections[s]}
+          {@const total = pack.sectionTotal(s)}
           {@const shownName = pack.view.sections[own].name || def.name || loc.name}
           {@const done = pack.sectionDone(s)}
           {@const skipped = pack.sectionSkipped(s)}
@@ -733,7 +739,7 @@
           {@const checks = hintSlot && !done ? checksOf(s, own) : []}
           {@const one = checks.length === 1 ? checks[0] : null}
           {@const hl = skipped ? null : (HIGHLIGHT[pack.sectionHighlight(s)] ?? null)}
-          {@const leftText = def.item_count > 1 && !done && !skipped ? `${left - pack.sectionSkips(s)}/${def.item_count} left` : ""}
+          {@const leftText = total > 1 && !done && !skipped ? `${pack.sectionLeft(s) - pack.sectionSkips(s)}/${total} left` : ""}
           {#if one}
             {@render checkRow(one.l, s, own, one.kind, shownName, hl, leftText, false)}
           {:else}

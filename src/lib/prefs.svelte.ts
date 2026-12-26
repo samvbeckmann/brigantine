@@ -6,6 +6,7 @@ const KEY = "brigantine.prefs";
 interface Stored {
   askHints?: boolean;
   announceLogic?: boolean;
+  checkUpdates?: boolean;
 }
 
 class Prefs {
@@ -13,12 +14,15 @@ class Prefs {
   askHints = $state(false);
   /** Say in the room's chat how many checks a pickup put in logic. */
   announceLogic = $state(true);
+  /** Look for new versions of the app now and then. */
+  checkUpdates = $state(true);
 
   constructor() {
     try {
       const s: Stored = JSON.parse(localStorage.getItem(KEY) ?? "{}");
       if (typeof s.askHints === "boolean") this.askHints = s.askHints;
       if (typeof s.announceLogic === "boolean") this.announceLogic = s.announceLogic;
+      if (typeof s.checkUpdates === "boolean") this.checkUpdates = s.checkUpdates;
     } catch {
       // Unreadable: keep the defaults.
     }
@@ -34,8 +38,13 @@ class Prefs {
     this.save();
   }
 
+  setCheckUpdates(on: boolean) {
+    this.checkUpdates = on;
+    this.save();
+  }
+
   private save() {
-    localStorage.setItem(KEY, JSON.stringify({ askHints: this.askHints, announceLogic: this.announceLogic } satisfies Stored));
+    localStorage.setItem(KEY, JSON.stringify({ askHints: this.askHints, announceLogic: this.announceLogic, checkUpdates: this.checkUpdates } satisfies Stored));
   }
 }
 

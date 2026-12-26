@@ -1,6 +1,7 @@
 mod ap;
 mod commands;
 mod pack;
+mod update;
 mod ut;
 mod webtracker;
 
@@ -57,6 +58,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::FoundUpdate::default())
         .manage(AppState {
             store,
             profile: Mutex::new(profile),
@@ -107,6 +110,9 @@ pub fn run() {
             pack::pack_explain,
             pack::pack_location_levels,
             webtracker::web_tracker,
+            update::update_version,
+            update::update_check,
+            update::update_install,
             ut::ut_explain,
             ut::ut_position,
             ut::ut_snapshot,

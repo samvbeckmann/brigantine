@@ -76,6 +76,8 @@ export type HistoryEvent = { id: number; time: number; team?: number; slot?: num
   | { kind: "check"; data: { list: { id: number; name: string }[]; late?: boolean } }
   | { kind: "deathlink"; data: { source: string | null; cause: string | null } }
   | { kind: "goal"; data: { late?: boolean } }
+  /** A slot's counts, whenever they change; none when the relay can't tell. */
+  | { kind: "logic"; data: { in_logic?: number } }
   /** The relay was away, in milliseconds. */
   | { kind: "gap"; data: { start: number; end: number } }
 );
@@ -143,9 +145,6 @@ type RelayList =
  *  are never negative. */
 export const relaySlotId = (p: { team: number; slot: number }): SlotId => -1 - (p.team * 100_000 + p.slot);
 
-/** A feed line; `past` ones come from the relay, not this app's connection. */
-export type FeedEntry = LogEntry & { past?: boolean };
-
 const storageKey = (seed: string) => `brigantine.relay.${seed}`;
 /** How much of the earlier feed to load. */
 const BACKLOG = 3000;
@@ -202,8 +201,8 @@ class RelayStore {
   /** Full logic, by relaySlotId, of the slots asked for with `show`; null
    *  when the relay has none. Absent until it answers. */
   lists: Record<number, SlotLogic | null> = $state.raw({});
-  /** The slot each reader shows. */
-  #shown = new Map<string, SlotId>();
+  /** The slots each reader shows. */
+  #shown = new Map<string, SlotId[]>();
   /** Check names so far, per slot shown on this connection. */
   #names = new Map<SlotId, Map<number, [string, string]>>();
   #asked = new Map<number, { resolve: (e: Explanation) => void; reject: (e: Error) => void }>();
@@ -215,7 +214,7 @@ class RelayStore {
   /** Lines only the relay has, oldest first. */
   #lines: RelayLine[] = $state.raw([]);
 
-  /** Every check, deathlink, goal and gap so far, in order. */
+  /** Every check, deathlink, goal, gap and in-logic count so far, in order. */
   history: HistoryEvent[] = $state.raw([]);
 
   /** Items each player received, in order, by relaySlotId; when `alone`. */
@@ -261,17 +260,16 @@ class RelayStore {
   });
 
   /** The app's own log with the relay's lines put in by time. */
-  feed: FeedEntry[] = $derived.by(() => {
+  feed: LogEntry[] = $derived.by(() => {
     if (!this.#lines.length) return ap.log;
     const mine = new Set(this.alone ? [this.you] : ap.room?.players.filter((p) => p.me).map((p) => p.name));
-    const start = ap.log[0]?.time ?? Infinity;
-    const past = this.#lines.map((e): FeedEntry => {
+    const past = this.#lines.map((e): LogEntry => {
       const parts = e.data.parts.map((p) => (p.type === "player" ? { ...p, me: mine.has(p.text) } : p));
       const personal = (e.data.kind === "item" || e.data.kind === "logic" || e.data.kind === "hint" || e.data.kind === "death_link") && parts.some((p) => p.type === "player" && p.me);
       // Far below the app's own ids, which are small in either direction.
-      return { id: -1e9 - e.id, time: e.time, kind: e.data.kind, parts, personal, slot: 0, past: !this.alone && (e.data.kind !== "logic" || e.time < start) };
+      return { id: -1e9 - e.id, time: e.time, kind: e.data.kind, parts, personal, slot: 0 };
     });
-    const out: FeedEntry[] = [];
+    const out: LogEntry[] = [];
     let i = 0;
     for (const e of ap.log) {
       while (i < past.length && past[i].time < e.time) out.push(past[i++]);
@@ -356,18 +354,19 @@ class RelayStore {
     return this.players.find((p) => relaySlotId(p) === id) ?? null;
   }
 
-  /** Says which slot (a relaySlotId) a reader shows, so that `lists` has it;
-   *  null when it no longer needs one. */
-  show(reader: string, id: SlotId | null) {
-    if ((this.#shown.get(reader) ?? null) === id) return;
-    if (id === null) this.#shown.delete(reader);
-    else this.#shown.set(reader, id);
+  /** Says which slots (relaySlotIds) a reader shows, so that `lists` has
+   *  them; null when it no longer needs any. */
+  show(reader: string, id: SlotId | SlotId[] | null) {
+    const ids = id === null ? [] : [id].flat();
+    if ((this.#shown.get(reader) ?? []).join() === ids.join()) return;
+    if (!ids.length) this.#shown.delete(reader);
+    else this.#shown.set(reader, ids);
     this.#watch();
   }
 
   /** Tells the relay which slots are shown, and forgets the others. */
   #watch() {
-    const ids = new Set(this.#shown.values());
+    const ids = new Set([...this.#shown.values()].flat());
     for (const id of this.#names.keys()) if (!ids.has(id)) this.#names.delete(id);
     if (Object.keys(this.lists).some((k) => !ids.has(Number(k)))) {
       this.lists = Object.fromEntries(Object.entries(this.lists).filter(([k]) => ids.has(Number(k))));
@@ -462,7 +461,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap", "hint", ...(this.alone ? ["item"] : [])] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap", "logic", "hint", ...(this.alone ? ["item"] : [])] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();
@@ -521,7 +520,7 @@ class RelayStore {
       case "logic": {
         const id = relaySlotId(m);
         // Not when it stopped being shown meanwhile.
-        if ([...this.#shown.values()].includes(id)) this.lists = { ...this.lists, [id]: m.logic && this.#list(id, m.logic) };
+        if ([...this.#shown.values()].some((ids) => ids.includes(id))) this.lists = { ...this.lists, [id]: m.logic && this.#list(id, m.logic) };
         break;
       }
       case "explained": {

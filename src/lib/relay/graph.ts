@@ -16,6 +16,8 @@ export interface Death {
 export interface History {
   /** Steps per player, by "team:slot", oldest first. */
   steps: Map<string, Point[]>;
+  /** Checks in logic per player, as steps up and down. */
+  logic: Map<string, Point[]>;
   deaths: Death[];
   goals: Map<string, number>;
   /** When the relay was away. Coming back, it learns every check and goal
@@ -31,9 +33,26 @@ export interface History {
  *  logs in to one slot after another. */
 const CATCH_UP = 5 * 60_000;
 
+/** An in-logic count replaced sooner than this was never right: logging in
+ *  to a slot, the relay counts once before the slot's items have come. */
+const SETTLED = 2000;
+
 export function readHistory(events: HistoryEvent[]): History {
-  const h: History = { steps: new Map(), deaths: [], goals: new Map(), gaps: [], start: null, active: [] };
+  const h: History = { steps: new Map(), logic: new Map(), deaths: [], goals: new Map(), gaps: [], start: null, active: [] };
   for (const e of events) {
+    if (e.kind === "logic") {
+      // Only follows from the rest, so it does not count as something
+      // happening. The last known count stands while there is none.
+      if (e.data.in_logic === undefined) continue;
+      const key = `${e.team}:${e.slot}`;
+      const n = e.data.in_logic;
+      const steps = h.logic.get(key);
+      const last = steps?.at(-1);
+      if (last && e.time - last.t < SETTLED) last.n = n;
+      else if (steps) steps.push({ t: e.time, n });
+      else h.logic.set(key, [{ t: e.time, n }]);
+      continue;
+    }
     const from = e.kind === "gap" ? e.data.start : e.time;
     h.start = h.start === null ? from : Math.min(h.start, from);
     const key = `${e.team}:${e.slot}`;
@@ -68,7 +87,7 @@ export function deathSteps(h: History): Map<string, Point[]> {
   return m;
 }
 
-/** The count (checks done, or deaths) at a moment. */
+/** The count (checks done or in logic, or deaths) at a moment. */
 export function at(steps: Point[], t: number): number {
   let lo = 0;
   let hi = steps.length;
@@ -78,6 +97,11 @@ export function at(steps: Point[], t: number): number {
     else hi = mid;
   }
   return lo ? steps[lo - 1].n : 0;
+}
+
+/** The highest count from a moment on. */
+export function peak(steps: Point[], from: number): number {
+  return steps.reduce((most, s) => (s.t > from ? Math.max(most, s.n) : most), at(steps, from));
 }
 
 /** A round top for the axis, and its gridlines. */

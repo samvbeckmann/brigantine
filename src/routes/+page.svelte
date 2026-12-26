@@ -11,6 +11,7 @@
   import { ap } from "$lib/ap/store.svelte";
   import { pack } from "$lib/pack/store.svelte";
   import { ut } from "$lib/ut/store.svelte";
+  import { updates } from "$lib/updates.svelte";
   import "$lib/theme.css";
   import "$lib/ui.css";
 
@@ -87,6 +88,7 @@
     });
     run(() => ap.start());
     run(() => ut.start());
+    run(() => updates.start());
   });
 </script>
 

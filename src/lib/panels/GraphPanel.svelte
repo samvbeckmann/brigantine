@@ -1,13 +1,13 @@
 <script lang="ts">
-  // Checks or deaths over time, a line per player, from the room's relay. A
-  // skull on a checks line is a deathlink that player sent; shaded spans are
-  // when the relay was away, so checks made then show up at the end of the
-  // span, and deaths then are not known. Stretches when nothing happened for
+  // Checks done, checks in logic or deaths over time, a line per player, from
+  // the room's relay. A skull on a checks or in-logic line is a deathlink that player
+  // sent; shaded spans are when the relay was away, so checks made then show
+  // up at the end of the span, and deaths then are not known. Stretches when nothing happened for
   // hours are cut out.
   import { onMount } from "svelte";
   import { ap } from "../ap/store.svelte";
   import { relay } from "../relay/store.svelte";
-  import { at, deathSteps, duration, quietCuts, readHistory, timeScale, timeTicks, valueTicks } from "../relay/graph";
+  import { at, deathSteps, duration, peak, quietCuts, readHistory, timeScale, timeTicks, valueTicks } from "../relay/graph";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import Select from "../ui/Select.svelte";
   import Toggle from "../ui/Toggle.svelte";
@@ -30,9 +30,10 @@
   ];
 
   const KEY = "brigantine.graph";
-  type Show = "checks" | "deaths";
+  type Show = "checks" | "logic" | "deaths";
   const SHOWS: { value: Show; label: string; title?: string }[] = [
     { value: "checks", label: "Checks" },
+    { value: "logic", label: "In logic", title: "Checks each player could do at the time, without sequence breaks" },
     { value: "deaths", label: "Deaths", title: "Deathlinks each player has sent" },
   ];
   type Prefs = { show: Show; range: number; unit: "percent" | "count"; deaths: boolean; cut: boolean };
@@ -57,10 +58,11 @@
 
   const history = $derived(readHistory(relay.history));
   const byDeaths = $derived(prefs.show === "deaths");
-  const percent = $derived(!byDeaths && prefs.unit === "percent");
-  const lines = $derived(byDeaths ? deathSteps(history) : history.steps);
+  const byChecks = $derived(prefs.show === "checks");
+  const percent = $derived(byChecks && prefs.unit === "percent");
+  const lines = $derived(byDeaths ? deathSteps(history) : byChecks ? history.steps : history.logic);
   /** Stretches the lines can be wrong in. A gap nothing was checked in
-   *  leaves the checks right; missed deaths can't be learned later. */
+   *  leaves the checks right, and what is in logic; missed deaths can't be learned later. */
   const gaps = $derived(byDeaths ? history.gaps : history.gaps.filter((g) => g.missed));
 
   const players = $derived(
@@ -96,7 +98,7 @@
     return Math.min(prefs.range ? Math.max(first, to - prefs.range) : first, to - HOUR / 6);
   });
 
-  /** The same for checks and deaths, and whoever is hidden, so the graph
+  /** The same whatever is graphed, and whoever is hidden, so the graph
    *  does not shift when switching between them. */
   const cuts = $derived(prefs.cut ? quietCuts(history.active, from, to) : []);
   /** With room above for the lengths of the cuts, when there are any. */
@@ -104,7 +106,7 @@
 
   const value = (p: Player, n: number) => (!percent ? n : p.total ? (n / p.total) * 100 : 0);
 
-  const ticks = $derived(valueTicks(Math.max(...shown.map((p) => value(p, p.steps.at(-1)?.n ?? 0)), percent ? 4 : 5), Math.floor((height - pad.top - pad.bottom) / 40)));
+  const ticks = $derived(valueTicks(Math.max(...shown.map((p) => value(p, peak(p.steps, from))), percent ? 4 : 5), Math.floor((height - pad.top - pad.bottom) / 40)));
   const top = $derived(ticks.at(-1)!);
 
   /** Names at the line ends, when there are few. Ones that would collide are
@@ -182,7 +184,7 @@
   /** Deaths of one player closer together than a marker share it, with
    *  their number on top. */
   const marks = $derived.by(() => {
-    if (!prefs.deaths && !byDeaths) return [];
+    if (!byDeaths && !prefs.deaths) return [];
     const last = new Map<string, Mark>();
     const out: Mark[] = [];
     for (const d of history.deaths) {
@@ -231,7 +233,8 @@
       t,
       cut,
       away: gaps.some((g) => (cut?.end ?? t) >= g.start && (cut?.start ?? t) <= g.end),
-      rows: shown
+      // What was in logic is not known before the first count.
+      rows: (byChecks || byDeaths ? shown : shown.filter((p) => p.steps.length && p.steps[0].t <= t))
         .map((p) => ({ p, n: at(p.steps, t) }))
         .sort((a, b) => value(b.p, b.n) - value(a.p, a.n)),
       deaths: marks.filter((m) => Math.abs(m.x - x(t)) <= 9),
@@ -263,10 +266,10 @@
       </div>
       <OptionsMenu label="Graph options">
         <Toggle checked={prefs.cut} onchange={(on) => set({ cut: on })} title="Leave out stretches of two hours or more when nothing happened">Cut out quiet stretches</Toggle>
-        {#if !byDeaths}
+        {#if byChecks}
         <Toggle checked={prefs.unit === "percent"} onchange={(on) => set({ unit: on ? "percent" : "count" })} title="Off: the number of checks, so bigger games rise higher">Percent of each game</Toggle>
-        <Toggle checked={prefs.deaths} onchange={(on) => set({ deaths: on })}>Deathlinks</Toggle>
         {/if}
+        {#if !byDeaths}<Toggle checked={prefs.deaths} onchange={(on) => set({ deaths: on })}>Deathlinks</Toggle>{/if}
       </OptionsMenu>
     </div>
     <div class="plot" bind:clientWidth={width} bind:clientHeight={height}>
@@ -277,7 +280,7 @@
           viewBox="0 0 {width} {height}"
           role="img"
           tabindex="0"
-          aria-label="{byDeaths ? 'Deaths' : 'Checks'} over time. Left and right arrow keys read values along it."
+          aria-label="{byDeaths ? 'Deaths' : byChecks ? 'Checks' : 'Checks in logic'} over time. Left and right arrow keys read values along it."
           onpointerdown={point}
           onpointermove={point}
           onpointerleave={(e) => e.pointerType === "mouse" && (cursor = null)}
@@ -317,7 +320,7 @@
               {#if p.steps.length}<path class="series" d={path(p)} stroke={p.color} />{/if}
             {/each}
           </g>
-          <!-- On the checks lines; a deaths line steps up at each one. -->
+          <!-- On the checks and in-logic lines; a deaths line steps up at each one. -->
           {#each byDeaths ? [] : marks as m, i (i)}
             <g class="skull" transform="translate({m.x - 7} {m.y - 7})">
               <circle cx="7" cy="7" r="8.5" />
@@ -342,7 +345,7 @@
             {/each}
           {/if}
         </svg>
-        {#if !lines.size}<p class="none">{byDeaths ? "No deaths yet." : "No checks yet."}</p>{/if}
+        {#if !lines.size}<p class="none">{byDeaths ? "No deaths yet." : byChecks ? "No checks yet." : "The relay has no in-logic counts yet."}</p>{/if}
         {#if readout}
           <div
             class="tip"
@@ -357,7 +360,7 @@
               <div class="when">{stamp.format(readout.t)}</div>
             {/if}
             {#each readout.rows as r (r.p.key)}
-              <div class="r"><span class="line" style:background={r.p.color}></span><strong>{percent ? pct(r.p, r.n) : r.n}</strong><span class="who">{r.p.name}</span>{#if !byDeaths}<span class="alt">{percent ? `${r.n} / ${r.p.total ?? "?"}` : pct(r.p, r.n)}</span>{/if}</div>
+              <div class="r"><span class="line" style:background={r.p.color}></span><strong>{percent ? pct(r.p, r.n) : r.n}</strong><span class="who">{r.p.name}</span>{#if byChecks}<span class="alt">{percent ? `${r.n} / ${r.p.total ?? "?"}` : pct(r.p, r.n)}</span>{/if}</div>
             {/each}
             {#each readout.deaths as d, i (i)}
               <div class="death">{d.p.name} died{d.n > 1 ? ` ${d.n} times` : ""}</div>

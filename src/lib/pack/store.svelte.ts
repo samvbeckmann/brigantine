@@ -221,6 +221,27 @@ class PackStore {
     return shown.length ? shown : out;
   }
 
+  /** A section's checks, when the room has more of them than the pack counts
+   *  (Stardew's gives each Traveling Merchant day one, though a day can have
+   *  several); else null, and the pack's count is right. */
+  #undercounted(i: number) {
+    const sl = this.sectionLocs;
+    const n = this.view?.sections[i]?.item_count ?? 0;
+    if (!n || !sl || sl.slot == null || sl.slot !== this.bound) return null;
+    const locs = sl.sections[String(i)] ?? [];
+    return locs.length > n ? locs : null;
+  }
+
+  /** How many checks a section has. */
+  sectionTotal(i: number): number {
+    return this.#undercounted(i)?.length ?? this.view?.sections[i]?.item_count ?? 0;
+  }
+
+  /** How many of them are left. */
+  sectionLeft(i: number): number {
+    return this.#undercounted(i)?.filter((l) => !l.checked).length ?? this.sections[i] ?? 0;
+  }
+
   /** Whether a section is done: no checks left, or its hosted item collected. */
   sectionDone(i: number): boolean {
     const s = this.view?.sections[i];
@@ -230,7 +251,7 @@ class PackStore {
       const ii = first === undefined ? undefined : this.findItem(first);
       return ii !== undefined && !!this.items[ii]?.active;
     }
-    return (this.sections[i] ?? 0) === 0;
+    return this.sectionLeft(i) === 0;
   }
 
   /** Unchecked checks of a section that the user skipped. */
@@ -331,7 +352,7 @@ class PackStore {
       if (!(this.levels.section_visible[own] ?? true)) continue;
       const def = this.view!.sections[target];
       if (this.sectionSkipped(target)) continue;
-      n += def.item_count === 0 ? (this.sectionDone(target) ? 0 : 1) : Math.max(0, this.sections[target] - this.sectionSkips(target));
+      n += def.item_count === 0 ? (this.sectionDone(target) ? 0 : 1) : Math.max(0, this.sectionLeft(target) - this.sectionSkips(target));
     }
     return n;
   }

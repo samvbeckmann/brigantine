@@ -39,6 +39,16 @@ Start with a specific profile: `brigantine --profile=summer-async`. Profiles are
 
 > **Long paths:** if the checkout is in a deeply nested folder, MSVC's linker can fail with `LNK1104` because build paths exceed 260 characters. Set `CARGO_TARGET_DIR` to a short path (for example `C:\cargo-target\brigantine`) or move the checkout closer to the drive root.
 
+### Releasing
+
+The app looks for new versions in this repository's GitHub releases, and only accepts installers signed with the update key.
+
+1. Raise the version in `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json`; commit and push.
+2. Build the installer: `powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1`
+3. Publish it: `powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Notes "What changed"`
+
+The top of `scripts/publish-release.ps1` says how to make the key, which is done once.
+
 ## License
 
 MIT. Brigantine reads PopTracker packs according to PopTracker's published format documentation, and it does not include any PopTracker source code (PopTracker itself is GPL-3).

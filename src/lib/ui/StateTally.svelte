@@ -33,19 +33,19 @@
   .num {
     font-weight: 600;
   }
-  .hinted :global(svg) {
+  .hinted {
     color: var(--hint);
   }
-  .in :global(svg) {
+  .in {
     color: var(--pin-normal);
   }
-  .break :global(svg) {
+  .break {
     color: var(--pin-sequence);
   }
-  .out :global(svg) {
+  .out {
     color: var(--pin-none);
   }
-  .inspect :global(svg) {
+  .inspect {
     color: var(--pin-inspect);
   }
 </style>

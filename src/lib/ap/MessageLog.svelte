@@ -34,12 +34,11 @@
   function heading(i: number): string | null {
     const e = shown[i];
     const before = shown[i - 1];
-    if (!before) return e.past || relay.alone ? day.format(e.time) : null;
+    if (!before) return relay.link ? day.format(e.time) : null;
     return new Date(before.time).toDateString() !== new Date(e.time).toDateString() ? day.format(e.time) : null;
   }
 
-  // The players' page is for phones, where seconds take room from the text.
-  const fmt = $derived(new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: relay.alone ? undefined : "2-digit" }));
+  const fmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
   /** A death's text starts with a "☠", in the relay's records too; the
    *  graph's skull is drawn instead. */
@@ -85,8 +84,7 @@
     {#each shown as e, i (e.id)}
       {@const h = heading(i)}
       {#if h}<div class="divider">{h}</div>{/if}
-      {#if !e.past && shown[i - 1]?.past}<div class="divider">You connected</div>{/if}
-      <div class="row kind-{e.kind}" class:past={e.past}>
+      <div class="row kind-{e.kind}">
         <span class="time num">{fmt.format(e.time)}</span>
         <span class="text">{#if e.kind === "death_link"}<span class="skull"><Skull size={14} aria-hidden="true" /></span><Parts parts={withoutSkull(e.parts)} />{:else}<Parts parts={e.parts} />{/if}</span>
       </div>
@@ -125,10 +123,6 @@
     padding: var(--space-0) var(--space-3);
     line-height: 1.35;
   }
-  /* From the relay: what happened while this app was not connected. */
-  .row.past {
-    opacity: 0.7;
-  }
   .divider {
     display: flex;
     align-items: center;
@@ -157,6 +151,10 @@
   .kind-local .text,
   .kind-system .text {
     color: var(--text-dim);
+  }
+  /* Hints are in their own panel too, so here they step back. */
+  .row.kind-hint {
+    opacity: 0.7;
   }
   /* The app's own note: checks a pickup put in logic. Orange, which no
      player, item or location uses here, so it stands out; the name too. */

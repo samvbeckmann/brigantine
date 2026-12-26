@@ -7,6 +7,7 @@
   import { palette } from "./palette.svelte";
   import { relay } from "./relay/store.svelte";
   import { prefs } from "./prefs.svelte";
+  import { updates } from "./updates.svelte";
   import Toggle from "./ui/Toggle.svelte";
 
   let {
@@ -107,6 +108,34 @@
         <p>Restart Universal Tracker so it loads the worlds in custom_worlds again, after you rebuild an apworld.</p>
       </div>
     </section>
+
+    {#if updates.version}
+      <section>
+        <h3>Updates</h3>
+        <p class="version">Brigantine {updates.version}</p>
+        {#if updates.possible}
+          <div class="opt">
+            <Toggle checked={prefs.checkUpdates} onchange={(on) => prefs.setCheckUpdates(on)}>Look for updates</Toggle>
+            <p>Checks GitHub when the app opens and every few hours. A new version is only installed when you click Update.</p>
+          </div>
+          <div class="opt">
+            {#if updates.found}
+              <button disabled={updates.busy !== null} onclick={() => updates.install()}>{updates.busy === "installing" ? "Updating…" : `Update to ${updates.found.version}`}</button>
+              {#if updates.found.notes}<p class="notes">{updates.found.notes}</p>{/if}
+            {:else}
+              <button disabled={updates.busy !== null} onclick={() => updates.check()}>{updates.busy === "checking" ? "Checking…" : "Check now"}</button>
+            {/if}
+            {#if updates.error}
+              <p class="failed" role="alert">{updates.error}</p>
+            {:else if updates.checked && !updates.found}
+              <p class="notes" role="status">You have the newest version.</p>
+            {/if}
+          </div>
+        {:else}
+          <p class="version">This copy doesn't update itself.</p>
+        {/if}
+      </section>
+    {/if}
   </div>
 </dialog>
 
@@ -222,6 +251,19 @@
   .opt input {
     width: 100%;
     box-sizing: border-box;
+  }
+  .version {
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--text-dim);
+  }
+  .opt .notes,
+  .opt .failed {
+    margin-left: 0;
+    white-space: pre-line;
+  }
+  .opt .failed {
+    color: var(--danger);
   }
   .reload {
     margin-top: var(--space-3);
