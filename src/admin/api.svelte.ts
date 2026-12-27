@@ -39,6 +39,8 @@ export interface ArchivedRoom {
   seed: string;
   created: number;
   archived: number;
+  /** When all but its graph and stats was deleted. */
+  trimmed: number | null;
   link: string | null;
   has_link: boolean;
   players: RelayPlayer[];

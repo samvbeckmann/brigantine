@@ -18,7 +18,7 @@
 <section class="card">
   <h2>Archived rooms</h2>
   <div class="row">
-    <label class="keep">Keep for <input type="number" min="0" max="3650" value={days ?? s.settings.keep_days} oninput={(e) => (days = e.currentTarget.valueAsNumber)} /> days</label>
+    <label class="keep">Keep all details for <input type="number" min="0" max="3650" value={days ?? s.settings.keep_days} oninput={(e) => (days = e.currentTarget.valueAsNumber)} /> days</label>
     <Act
       primary
       disabled={days === null || !Number.isInteger(days) || days < 0 || days === s.settings.keep_days}
@@ -29,7 +29,7 @@
       done="Saved.">Save</Act
     >
   </div>
-  <p class="dim">Older ones are deleted with their history. 0 keeps them forever.</p>
+  <p class="dim">After that, the feed, items and hints are deleted. The graph and stats are kept for good, until you delete the room under History. 0 keeps everything.</p>
 </section>
 
 <section class="card">

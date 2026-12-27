@@ -18,6 +18,7 @@
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import FilterCards from "../ui/FilterCards.svelte";
   import Count from "../ui/Count.svelte";
+  import { ownTaps } from "../ui/ownTaps";
   import { ap } from "../ap/store.svelte";
   import { pack } from "../pack/store.svelte";
   import { packClient } from "../pack/client";
@@ -514,7 +515,7 @@
     {/key}
   {/if}
 
-  <div class="scroll">
+  <div class="scroll" use:ownTaps>
     {#each groups as g (g.region)}
       <section>
         <button class="region" aria-expanded={!collapsed[g.region]} onclick={() => (collapsed[g.region] = !collapsed[g.region])}>

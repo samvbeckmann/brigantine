@@ -97,7 +97,7 @@ The room behavior comes from reading Archipelago's published source: `/api/room_
 
 All data lives in one SQLite file (via `rusqlite`) on the server's disk.
 
-- `rooms`: id, server or room URL, seed, read token and its hash, created and finished times. At most one room is active; the rest are archived.
+- `rooms`: id, server or room URL, seed, read token and its hash, created and finished times. At most one room is active; the rest are archived. `trimmed` is when an archived room's details were deleted.
 - `slots`: room, team, slot number, name, game, total locations.
 - `settings`: the room to follow with its password, the Discord webhook, what to announce, and the known Discord people (ID and name), and who plays each slot name (and whether to tag them). Kept across rooms.
 - `events`, append-only: `id` (the cursor clients page by), room, time, kind, team, slot, and JSON data. The kinds:
@@ -223,7 +223,7 @@ Build it with `npm run build:admin` before `cargo build -p brigantine-relay`, wh
 
 **History:** archived rooms with their stats, link and Delete; the active room's latest events; and the relay's log.
 
-**Settings:** how many days to keep archived rooms (30 by default, 0 for forever) and the admin password.
+**Settings:** how many days archived rooms keep all their details (30 by default, 0 for forever) and the admin password.
 
 Everything set here lives in the relay's database. The config file's room, Discord and chat settings only fill it in the first time.
 
@@ -274,7 +274,7 @@ The relay holds long-lived connections and Python processes, so it needs an alwa
   - Room tokens are hashed.
   - The database is readable only by the relay's container user.
   - The room password is kept in plain text, because the relay needs it to log in. If that matters, encrypt it with a key from the environment.
-- **Retention.** An archived room is deleted a set number of days after it's archived, 30 by default.
+- **Retention.** A set number of days after a room is archived, 30 by default, its details are deleted: chat, items, hints, announcements, the names of checks and the causes of death. What the graph and stats are drawn from stays until the room is deleted by hand: each player's name, game and color, and the times of checks, goals, deathlinks, in-logic counts and gaps. Its link keeps working and opens just the Tracker and graph. Following a trimmed room again records its items and hints anew.
 - **Isolation.** Each room's data is only served to holders of that room's token.
 - **Etiquette.** The relay appears as tracker logins for every slot, so tell the group before adding their room.
 

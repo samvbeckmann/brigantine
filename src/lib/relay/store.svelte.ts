@@ -116,7 +116,7 @@ type Belongings = { id: number; time: number; team: number; slot: number } & (
 type RelayEvent = RelayLine | Announcement | HistoryEvent | Belongings;
 
 type FromRelay =
-  | { type: "hello"; room: { id: number; seed: string }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; lists?: boolean }
+  | { type: "hello"; room: { id: number; seed: string; trimmed?: number | null }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; lists?: boolean }
   | { type: "events"; events: RelayEvent[]; more: boolean }
   | { type: "players"; players: RelayPlayer[] }
   | { type: "status"; status: RelayStatus }
@@ -198,6 +198,8 @@ class RelayStore {
 
   /** This relay shares full logic lists, not only counts. */
   hasLists = $state(false);
+  /** The room is long over, and the relay kept only its graph and stats. */
+  trimmed = $state(false);
   /** Full logic, by relaySlotId, of the slots asked for with `show`; null
    *  when the relay has none. Absent until it answers. */
   lists: Record<number, SlotLogic | null> = $state.raw({});
@@ -508,6 +510,7 @@ class RelayStore {
         this.state = "live";
         this.#canAnnounce = m.announces ?? false;
         this.hasLists = m.lists ?? false;
+        this.trimmed = !!m.room.trimmed;
         if (this.#shown.size) this.#watch();
         if (m.announces) for (const r of this.#reports.values()) this.#socket?.send(JSON.stringify(r));
         break;

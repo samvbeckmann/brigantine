@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     archived  INTEGER,
     last_seen INTEGER,
     token     TEXT,
-    link      TEXT
+    link      TEXT,
+    trimmed   INTEGER
 );
 CREATE TABLE IF NOT EXISTS slots (
     room  INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -79,6 +80,8 @@ pub struct Room {
     pub created: i64,
     pub archived: Option<i64>,
     pub last_seen: Option<i64>,
+    /// When its details were deleted, leaving what the graph is drawn from.
+    pub trimmed: Option<i64>,
 }
 
 /// A recorded event, as the API sends it.
@@ -142,10 +145,10 @@ pub struct Store {
     pub added: Option<watch::Sender<i64>>,
 }
 
-const ROOM: &str = "SELECT id, source, seed, created, archived, last_seen FROM rooms";
+const ROOM: &str = "SELECT id, source, seed, created, archived, last_seen, trimmed FROM rooms";
 
 fn room_row(r: &rusqlite::Row) -> Result<Room> {
-    Ok(Room { id: r.get(0)?, source: r.get(1)?, seed: r.get(2)?, created: r.get(3)?, archived: r.get(4)?, last_seen: r.get(5)? })
+    Ok(Room { id: r.get(0)?, source: r.get(1)?, seed: r.get(2)?, created: r.get(3)?, archived: r.get(4)?, last_seen: r.get(5)?, trimmed: r.get(6)? })
 }
 
 fn event_row(r: &rusqlite::Row) -> Result<Event> {
@@ -176,6 +179,10 @@ impl Store {
         // And from before the admin page, which shows them again.
         if db.prepare("SELECT link FROM rooms").is_err() {
             db.execute_batch("ALTER TABLE rooms ADD COLUMN link TEXT")?;
+        }
+        // And from when old rooms were deleted whole.
+        if db.prepare("SELECT trimmed FROM rooms").is_err() {
+            db.execute_batch("ALTER TABLE rooms ADD COLUMN trimmed INTEGER")?;
         }
         Ok(Self { db, added: None })
     }
@@ -252,9 +259,36 @@ impl Store {
         self.db.execute("DELETE FROM rooms WHERE id = ?1 AND archived IS NOT NULL", [id]).map(|n| n > 0)
     }
 
-    /// Deletes rooms archived before a time; returns how many.
-    pub fn delete_archived_before(&self, time: i64) -> Result<usize> {
-        self.db.execute("DELETE FROM rooms WHERE archived < ?1", [time])
+    /// Deletes the details of rooms archived before a time: chat, items,
+    /// hints, names of checks and causes of death. What the graph and the
+    /// counts come from stays for good. Returns how many rooms had any.
+    pub fn trim_archived_before(&mut self, time: i64, now: i64) -> Result<usize> {
+        let tx = self.db.transaction()?;
+        let rooms: Vec<i64> = tx
+            .prepare("SELECT id FROM rooms WHERE archived < ?1 AND trimmed IS NULL")?
+            .query_map([time], |r| r.get(0))?
+            .collect::<Result<_>>()?;
+        for room in &rooms {
+            // Kinds are listed to be kept, so a new one is not kept by accident.
+            tx.execute(
+                "DELETE FROM events WHERE room = ?1 AND kind NOT IN ('check', 'goal', 'deathlink', 'logic', 'gap', 'color')",
+                [room],
+            )?;
+            tx.execute("UPDATE events SET data = '{}' WHERE room = ?1 AND kind = 'deathlink'", [room])?;
+            let checks: Vec<(i64, String)> = tx
+                .prepare("SELECT id, data FROM events WHERE room = ?1 AND kind = 'check'")?
+                .query_map([room], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_>>()?;
+            for (id, data) in checks {
+                let mut data: Value = serde_json::from_str(&data).unwrap_or_default();
+                // The ids tell which checks are news if the room is followed again.
+                data["list"] = list(&data).map(|l| json!({"id": l["id"]})).collect();
+                tx.execute("UPDATE events SET data = ?2 WHERE id = ?1", params![id, data.to_string()])?;
+            }
+            tx.execute("UPDATE rooms SET trimmed = ?2 WHERE id = ?1", params![room, now])?;
+        }
+        tx.commit()?;
+        Ok(rooms.len())
     }
 
     /// The newest events, newest first.
@@ -311,7 +345,7 @@ impl Store {
             .optional()?;
         let id = match id {
             Some(id) => {
-                tx.execute("UPDATE rooms SET source = ?2, archived = NULL WHERE id = ?1", params![id, source])?;
+                tx.execute("UPDATE rooms SET source = ?2, archived = NULL, trimmed = NULL WHERE id = ?1", params![id, source])?;
                 id
             }
             None => {
@@ -602,9 +636,45 @@ mod tests {
         s.archive_except(Some("x:2"), 20).unwrap();
         assert_eq!(s.active_room().unwrap(), None);
         assert_eq!(s.archived_rooms().unwrap().len(), 1);
-        assert_eq!(s.delete_archived_before(20).unwrap(), 0);
         assert!(s.delete_room(a).unwrap());
         assert_eq!(s.last_event(a).unwrap(), 0);
+    }
+
+    #[test]
+    fn trimming_keeps_what_the_graph_needs() {
+        let mut s = store();
+        let r = s.open_room("x:1", "A", 0).unwrap().id;
+        let ana = Some((0, 1));
+        s.put_slot(r, (0, 1), "Ana", "Clique", Some(5)).unwrap();
+        s.add_event(r, 1, "check", ana, &json!({"late": true, "list": [{"id": 7, "name": "Secret"}, {"id": 8, "name": "Secret"}]})).unwrap();
+        s.add_event(r, 2, "check", ana, &json!({"list": [{"id": 9, "name": "Secret"}]})).unwrap();
+        s.add_event(r, 3, "deathlink", ana, &json!({"source": "Ana", "cause": "Secret"})).unwrap();
+        s.add_event(r, 4, "logic", ana, &json!({"in_logic": 3})).unwrap();
+        s.add_event(r, 5, "gap", None, &json!({"start": 4, "end": 5})).unwrap();
+        s.add_event(r, 6, "color", ana, &json!({"color": "#112233"})).unwrap();
+        s.add_event(r, 7, "goal", ana, &json!({})).unwrap();
+        let before = s.stats(r).unwrap();
+        for kind in ["message", "item", "hint", "announce", "something new"] {
+            s.add_event(r, 8, kind, ana, &json!({"list": [{"index": 0, "name": "Secret"}]})).unwrap();
+        }
+
+        assert_eq!(s.trim_archived_before(100, 100).unwrap(), 0, "the active room stays whole");
+        s.archive_except(None, 20).unwrap();
+        assert_eq!(s.trim_archived_before(20, 100).unwrap(), 0, "not yet old enough");
+        assert_eq!(s.trim_archived_before(21, 100).unwrap(), 1);
+        assert_eq!(s.trim_archived_before(21, 200).unwrap(), 0, "only once");
+        assert_eq!(s.archived_rooms().unwrap()[0].trimmed, Some(100));
+
+        let left = s.events(r, &EventQuery { limit: 100, ..Default::default() }).unwrap();
+        assert_eq!(left.iter().map(|e| e.time).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(left[0].data, json!({"late": true, "list": [{"id": 7}, {"id": 8}]}));
+        assert!(!json!(left).to_string().contains("Secret"));
+        assert_eq!(s.stats(r).unwrap(), before);
+
+        // Followed again, it knows its checks and records the rest anew.
+        assert_eq!(s.open_room("x:2", "A", 300).unwrap().trimmed, None);
+        let k = &s.known(r).unwrap()[&(0, 1)];
+        assert_eq!((k.checks.len(), k.items, k.goal), (3, 0, true));
     }
 
     #[test]

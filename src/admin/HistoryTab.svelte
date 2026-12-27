@@ -49,7 +49,7 @@
       case "message":
         return partsText(e.data.parts as Part[]);
       case "check":
-        return `${who(e)} checked ${n === 1 ? e.data.list[0].name : `${n} locations`}`;
+        return `${who(e)} checked ${n === 1 ? (e.data.list[0].name ?? "a location") : `${n} locations`}`;
       case "item":
         return `${who(e)} received ${n === 1 ? "an item" : `${n} items`}`;
       case "hint":
@@ -83,7 +83,7 @@
           <strong>{r.players.map((p) => p.name).join(", ") || r.source}</strong>
           <div class="dim num">
             {day(r.created)} to {day(r.archived)} · {sum(r, "checks")} / {sum(r, "total")} checks · {r.players.filter((p) => p.goal).length} of {r.players.length} goals ·
-            {sum(r, "deaths")} deathlinks
+            {sum(r, "deaths")} deathlinks{r.trimmed ? " · graph and stats only" : ""}
           </div>
         </div>
         <button class="danger" onclick={() => (deleting = r)}>Delete</button>

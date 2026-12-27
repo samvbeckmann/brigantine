@@ -133,8 +133,8 @@ async fn follow(path: &Path) -> Result<(), String> {
     result
 }
 
-/// Deletes archived rooms once they have been kept long enough.
-async fn tidy(store: Store, live: Live) {
+/// Deletes the details of rooms archived long enough ago; their graphs stay.
+async fn tidy(mut store: Store, live: Live) {
     let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
     loop {
         hourly.tick().await;
@@ -142,10 +142,10 @@ async fn tidy(store: Store, live: Live) {
         if days == 0 {
             continue;
         }
-        match store.delete_archived_before(worker::now_ms() - days * 24 * 60 * 60 * 1000) {
+        match store.trim_archived_before(worker::now_ms() - days * 24 * 60 * 60 * 1000, worker::now_ms()) {
             Ok(0) => {}
-            Ok(n) => log::info!("deleted {n} rooms archived more than {days} days ago"),
-            Err(e) => log::error!("could not delete old rooms: {e}"),
+            Ok(n) => log::info!("trimmed {n} rooms archived more than {days} days ago to their graphs"),
+            Err(e) => log::error!("could not trim old rooms: {e}"),
         }
     }
 }

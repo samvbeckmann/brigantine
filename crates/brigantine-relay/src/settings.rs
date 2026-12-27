@@ -44,7 +44,7 @@ pub struct Settings {
     pub post_goals: bool,
     /// Also announce in the room's chat.
     pub chat: bool,
-    /// How long archived rooms are kept; 0 is forever.
+    /// How long archived rooms keep more than their graph; 0 is forever.
     pub keep_days: u32,
     /// Everyone on Discord the relay knows: user ID to name.
     pub people: BTreeMap<String, String>,

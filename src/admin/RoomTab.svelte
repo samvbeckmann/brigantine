@@ -92,7 +92,7 @@
 {/if}
 
 <ConfirmDialog open={archiving} title="Archive this room?" confirmLabel="Archive" onconfirm={archive} oncancel={() => (archiving = false)}>
-  The relay leaves the room and records nothing more. Its history stays readable under History{s.settings.keep_days ? ` for ${s.settings.keep_days} days` : ""}.
+  The relay leaves the room and records nothing more. Its graph and stats stay under History for good{s.settings.keep_days ? `, and the feed, items and hints for ${s.settings.keep_days} days` : ", as do the feed, items and hints"}.
 </ConfirmDialog>
 
 <style>

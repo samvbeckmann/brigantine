@@ -46,7 +46,8 @@
   const last = $derived<View>(
     three.current ? (tab === "logic" || tab === "tracker" ? "feed" : tab) : two.current && tab === "logic" ? "tracker" : tab,
   );
-  const views = $derived<View[]>(three.current ? ["logic", "tracker", last] : two.current ? ["logic", last] : [tab]);
+  // All there is to show of a room long over.
+  const views = $derived<View[]>(relay.trimmed ? ["tracker"] : three.current ? ["logic", "tracker", last] : two.current ? ["logic", last] : [tab]);
   const tabs = $derived(VIEWS.filter((v) => !views.includes(v.id) || v.id === last));
 
   function open() {
@@ -172,11 +173,13 @@
         <FeedPanel def={def("feed", "Full Feed")} />
       </section>
     </main>
+    {#if !relay.trimmed}
     <nav class:half={two.current && !three.current} class:third={three.current}>
       {#each tabs as v (v.id)}
         <button aria-current={last === v.id ? "page" : undefined} onclick={() => (tab = v.id)}><v.icon size={20} aria-hidden="true" /> {v.title}</button>
       {/each}
     </nav>
+    {/if}
   {/if}
 </div>
 

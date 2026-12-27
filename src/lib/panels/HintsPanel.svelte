@@ -280,8 +280,11 @@
   .mark {
     display: inline-block;
     margin-right: var(--space-2);
-    vertical-align: -0.125em;
-    line-height: 1;
+    /* The 13px icon's middle at the middle of the capitals (0.7em tall). */
+    vertical-align: calc(0.35em - 6.5px);
+  }
+  .mark :global(svg) {
+    display: block;
   }
   .scroll {
     flex: 1;
