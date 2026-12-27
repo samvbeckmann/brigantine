@@ -12,10 +12,7 @@
   let { slot, location }: { slot: SlotView; location: string } = $props();
 
   /** What a hint costs this slot, as the server works it out. */
-  const cost = $derived.by(() => {
-    const pct = ap.room?.hint_cost ?? 0;
-    return pct <= 0 ? 0 : Math.max(1, Math.floor((pct * slot.total) / 100));
-  });
+  const cost = $derived(ap.hintCost(slot));
   const short = $derived(cost > slot.hint_points);
 
   let asking = $state(false);

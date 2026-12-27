@@ -4,9 +4,11 @@
   // one-click reconnecting, and earlier rooms are offered in the address box.
   import X from "@lucide/svelte/icons/x";
   import Plus from "@lucide/svelte/icons/plus";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { ap } from "./store.svelte";
   import { apClient } from "./client";
+  import { colors } from "../relay/colors.svelte";
+  import { showGame } from "../showGame";
+  import SlotMenu from "./SlotMenu.svelte";
   import type { Settings } from "../backend";
   import type { SlotView } from "./types";
 
@@ -106,8 +108,7 @@
     }
   }
 
-  async function toggleMe(s: SlotView) {
-    const me = !s.me;
+  async function setMe(s: SlotView, me: boolean) {
     try {
       error = null;
       await ap.setMe(s.id, me);
@@ -137,13 +138,19 @@
     }
   }
 
-  async function act(s: SlotView, what: "disconnect" | "reconnect" | "remove") {
+  async function act(s: SlotView, what: "show" | "disconnect" | "reconnect" | "remove") {
     menuFor = null;
     try {
       error = null;
-      if (what === "disconnect") await apClient.disconnect(s.id);
+      if (what === "show") await showGame(settings, s);
+      else if (what === "disconnect") await apClient.disconnect(s.id);
       else if (what === "reconnect") await apClient.reconnect(s.id);
-      else await apClient.remove(s.id);
+      else {
+        await apClient.remove(s.id);
+        // Forgotten too, or it would come back at the next start.
+        const lower = s.name.toLowerCase();
+        onsettings({ ...settings, connections: settings.connections.filter((c) => c.slot.toLowerCase() !== lower) });
+      }
     } catch (e) {
       error = String(e);
     }
@@ -166,11 +173,17 @@
 
   function closeMenu(e: MouseEvent) {
     const t = e.target as Element;
-    if (menuFor !== null && !t.closest(".chip")) menuFor = null;
+    // By the path: a click can replace what was clicked, such as a color's letter.
+    if (menuFor !== null && !e.composedPath().some((n) => n instanceof Element && n.classList.contains("chip-root"))) menuFor = null;
     if (adding && !t.closest(".add-root")) adding = false;
   }
   function onkey(e: KeyboardEvent) {
-    if (e.key === "Escape") adding = false;
+    if (e.key !== "Escape") return;
+    adding = false;
+    if (menuFor !== null) {
+      document.getElementById(`slot-${menuFor}`)?.focus();
+      menuFor = null;
+    }
   }
 </script>
 
@@ -179,6 +192,7 @@
 {#snippet form()}
   <form class="connect" class:stacked={folded} onsubmit={submit}>
     <input
+      id="server-address"
       class="server"
       type={streamer ? "password" : "text"}
       placeholder="archipelago.gg:38281"
@@ -209,7 +223,7 @@
     {#if folded}
       <div class="menu-root add-root">
         <button class="menu-button add" aria-label="Add slot" onclick={() => (adding = !adding)} aria-expanded={adding} title="Add a slot, or change the server address">
-          <Plus size={14} aria-hidden="true" /> <span class="label">Add slot</span> <ChevronDown class="chevron" size={14} aria-hidden="true" />
+          <Plus size={14} aria-hidden="true" /> <span class="label">Add slot</span>
         </button>
         {#if adding}
           <div class="menu add-menu">{@render form()}</div>
@@ -217,32 +231,19 @@
       </div>
     {/if}
     {#each ap.slots as s (s.id)}
-      <div class="chip state-{s.status.state}" class:open={menuFor === s.id} style:--n={s.name.length} title={statusText(s)}>
-        <button class="chip-main" onclick={() => (menuFor = menuFor === s.id ? null : s.id)} aria-haspopup="menu" title={s.name}>
+      <div class="chip chip-root state-{s.status.state}" class:open={menuFor === s.id} style:--n={s.name.length} style:--slot={s.team !== null && s.slot !== null ? colors.of(s.team, s.slot) : null}>
+        <button
+          id="slot-{s.id}"
+          class="chip-main"
+          onclick={() => (menuFor = menuFor === s.id ? null : s.id)}
+          aria-expanded={menuFor === s.id}
+          title={menuFor === s.id ? null : `${s.name}: ${statusText(s)}`}
+        >
           <span class="dot" aria-hidden="true"></span>
           <span class="name" class:me={s.me}>{s.name}</span>
         </button>
         {#if menuFor === s.id}
-          <div class="menu" role="menu">
-            <p class="status">{statusText(s)}</p>
-            {#if s.slot !== null}<p class="detail">Slot {s.slot} · {s.hint_points} hint points</p>{/if}
-            <hr />
-            <label class="me-toggle" title="Your slots' names are marked in magenta, and their items and hints go in the Personal Feed. Other slots are still tracked in full.">
-              <input type="checkbox" checked={s.me} onchange={() => toggleMe(s)} />
-              This is me
-            </label>
-            <!-- Not connected: try again now (also mid-attempt, which starts it over). -->
-            {#if s.status.state !== "connected"}
-              <button role="menuitem" onclick={() => act(s, "reconnect")}
-                >{s.status.state === "disconnected" ? "Reconnect" : "Reconnect now"}</button
-              >
-            {/if}
-            {#if s.status.state !== "disconnected"}
-              <button role="menuitem" onclick={() => act(s, "disconnect")}>Disconnect</button>
-            {/if}
-            <hr />
-            <button role="menuitem" class="remove" onclick={() => act(s, "remove")}>Remove</button>
-          </div>
+          <SlotMenu slot={s} {settings} onme={(me) => setMe(s, me)} onact={(what) => act(s, what)} />
         {/if}
       </div>
     {/each}
@@ -332,8 +333,7 @@
     .connect:not(.stacked) input {
       min-width: 0;
     }
-    .add .label,
-    .add :global(.chevron) {
+    .add .label {
       display: none;
     }
   }
@@ -399,20 +399,19 @@
     padding: 0 var(--bar-button-x);
     white-space: nowrap;
   }
+  /* The slot's color, as in the Tracker and the graph. How it is connected
+     shows in the dot's shape, since any color may be someone's. */
   .dot {
-    width: 0.55rem;
-    height: 0.55rem;
+    width: 0.6rem;
+    height: 0.6rem;
+    box-sizing: border-box;
     border-radius: 50%;
-    background: var(--text-dim);
-  }
-  .state-connected .dot {
-    background: #4caf7a;
+    background: var(--slot, var(--text-dim));
   }
   /* Still trying: the dot breathes so it reads as in progress. */
   .state-connecting .dot,
   .state-authenticating .dot,
   .state-reconnecting .dot {
-    background: #e0b341;
     animation: trying 1.4s ease-in-out infinite;
   }
   @keyframes trying {
@@ -421,8 +420,14 @@
       scale: 0.8;
     }
   }
+  /* Disconnected: an empty ring, and the name in gray. */
   .state-disconnected .dot {
-    background: var(--danger);
+    background: none;
+    border: 2px solid var(--danger);
+  }
+  .chip.state-disconnected .name,
+  .chip.state-disconnected .name.me {
+    color: var(--text-faint);
   }
   .saved {
     border: 1px dashed var(--border-strong);
@@ -434,36 +439,6 @@
     color: var(--text-dim);
     padding: 0 var(--space-3) 0 0;
     border-radius: var(--radius-pill);
-  }
-  .menu {
-    left: 0;
-    min-width: 14rem;
-  }
-  /* Every row starts at the same edge as the menu's buttons. */
-  .menu .status,
-  .menu .detail {
-    margin: 0;
-    padding: var(--space-0) var(--space-3);
-  }
-  .menu .detail {
-    color: var(--text-dim);
-  }
-  .menu .remove {
-    color: var(--danger);
-  }
-  .me-toggle {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-1) var(--space-3);
-    border-radius: var(--radius);
-    cursor: pointer;
-  }
-  .me-toggle:hover {
-    background: var(--bg-float-hover);
-  }
-  .me-toggle input {
-    margin: 0;
   }
   .chip .name.me {
     color: var(--you);

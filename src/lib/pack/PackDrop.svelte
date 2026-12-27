@@ -4,6 +4,7 @@
   // drops away from the panel docking), so this uses the page's own drop
   // events and sends the file's bytes.
   import { X } from "@lucide/svelte";
+  import { shell } from "../shell.svelte";
   import { packClient } from "./client";
   import { pack } from "./store.svelte";
   import type { PackInfo } from "./types";
@@ -35,7 +36,7 @@
     if (depth === 0) over = false;
   }
 
-  async function drop(e: DragEvent) {
+  function drop(e: DragEvent) {
     if (!hasFiles(e)) return;
     e.preventDefault();
     depth = 0;
@@ -44,28 +45,35 @@
     for (const item of items) {
       const file = item.getAsFile();
       if (!file) continue;
-      const lower = file.name.toLowerCase();
       if (item.webkitGetAsEntry?.()?.isDirectory) {
         say({ kind: "error", text: `${file.name} is a folder. Drop the pack's .zip file instead.` });
-      } else if (lower.endsWith(".apworld")) {
-        say({
-          kind: "error",
-          text: `${file.name} is an Archipelago world, not a PopTracker pack. Universal Tracker reads worlds from Archipelago's custom_worlds folder.`,
-        });
-      } else if (!lower.endsWith(".zip")) {
-        say({ kind: "error", text: `${file.name} isn't a pack. PopTracker packs are .zip files.` });
-      } else {
-        const busy = say({ kind: "busy", text: `Adding ${file.name}…` });
-        try {
-          const info = await packClient.importZip(file);
-          replace(busy, { kind: "ok", text: `Added ${info.name}${info.version ? ` ${info.version}` : ""} to your packs.`, info });
-          await pack.refreshLibrary();
-        } catch (err) {
-          replace(busy, { kind: "error", text: String(err) });
-        }
+      } else void add(file);
+    }
+  }
+
+  async function add(file: File) {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith(".apworld")) {
+      say({
+        kind: "error",
+        text: `${file.name} is an Archipelago world, not a PopTracker pack. Universal Tracker reads worlds from Archipelago's custom_worlds folder.`,
+      });
+    } else if (!lower.endsWith(".zip")) {
+      say({ kind: "error", text: `${file.name} isn't a pack. PopTracker packs are .zip files.` });
+    } else {
+      const busy = say({ kind: "busy", text: `Adding ${file.name}…` });
+      try {
+        const info = await packClient.importZip(file);
+        replace(busy, { kind: "ok", text: `Added ${info.name}${info.version ? ` ${info.version}` : ""} to your packs.`, info });
+        await pack.refreshLibrary();
+      } catch (err) {
+        replace(busy, { kind: "error", text: String(err) });
       }
     }
   }
+  shell.addPacks = async (files) => {
+    for (const f of files) await add(f);
+  };
 
   /** Adds a note; returns its id. */
   function say(n: Omit<Notice, "id">): number {
@@ -139,7 +147,7 @@
     gap: var(--space-2);
     padding: var(--space-6);
     border: 2px dashed var(--accent);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     background: var(--bg-panel);
   }
   .notices {
@@ -159,7 +167,7 @@
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     background: var(--bg-panel);
   }
   .notice.ok {

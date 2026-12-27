@@ -1,6 +1,8 @@
 <script lang="ts">
   // A scrolling, filterable list of log entries. Stays pinned to the newest
   // message unless the user has scrolled up.
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import { context, copyText, type ContextItems } from "../ui/context";
   import { tick } from "svelte";
   import Skull from "@lucide/svelte/icons/skull";
   import Parts from "./Parts.svelte";
@@ -70,6 +72,10 @@
     return () => ro.disconnect();
   });
 
+  const copyRow: ContextItems = (row) => [
+    { label: "Copy message", icon: CopyIcon, run: () => copyText(row.querySelector(".text")?.textContent?.trim() ?? "") },
+  ];
+
   function jump() {
     pinned = true;
     if (list) list.scrollTop = list.scrollHeight;
@@ -84,7 +90,7 @@
     {#each shown as e, i (e.id)}
       {@const h = heading(i)}
       {#if h}<div class="divider">{h}</div>{/if}
-      <div class="row kind-{e.kind}">
+      <div class="row kind-{e.kind}" use:context={copyRow}>
         <span class="time num">{fmt.format(e.time)}</span>
         <span class="text">{#if e.kind === "death_link"}<span class="skull"><Skull size={14} aria-hidden="true" /></span><Parts parts={withoutSkull(e.parts)} />{:else}<Parts parts={e.parts} />{/if}</span>
       </div>
@@ -168,7 +174,7 @@
   .skull {
     display: inline-block;
     margin-right: var(--space-1);
-    vertical-align: -0.125em;
+    vertical-align: -0.04em;
     line-height: 1;
   }
   .kind-command .text {

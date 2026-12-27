@@ -72,6 +72,6 @@
     line-height: 1.1;
     color: #fff;
     background: rgba(0, 0, 0, 0.7);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
   }
 </style>

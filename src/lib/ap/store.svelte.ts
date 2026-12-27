@@ -43,6 +43,12 @@ class ApStore {
     this.load(await apClient.snapshot());
   }
 
+  /** What a hint costs a slot, as the server works it out; 0 when free. */
+  hintCost(slot: SlotView): number {
+    const pct = this.room?.hint_cost ?? 0;
+    return pct <= 0 ? 0 : Math.max(1, Math.floor((pct * slot.total) / 100));
+  }
+
   /** Marks a slot as the user's own or only tracked. Past messages are
    *  marked again too, so everything is reloaded. */
   async setMe(id: SlotId, me: boolean) {

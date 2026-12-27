@@ -67,14 +67,6 @@
   border-radius: var(--radius-card);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
 }
-/* Fields in a menu: sunk below the menu's color, with an edge. */
-.menu input:not([type="checkbox"], [type="radio"]) {
-  background: var(--bg-panel);
-  border-color: var(--border-strong);
-}
-.menu input:not([type="checkbox"], [type="radio"]):focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
-}
 .menu button[role="menuitem"] {
   text-align: left;
   background: none;
@@ -99,6 +91,85 @@
 .menu .note {
   color: var(--text-dim);
   font-size: var(--text-sm);
+}
+
+/* A menu that shows something, not just a list of things to do (a slot, the
+   room, the pack): ruled sections, each headed by a name and how it is. */
+.menu.sheet {
+  box-sizing: border-box;
+  padding: 0;
+  white-space: normal;
+  color: var(--text);
+}
+.menu.sheet > * {
+  padding: var(--space-3) var(--space-4);
+}
+.menu.sheet > * + * {
+  border-top: 1px solid var(--border-strong);
+}
+.menu.sheet p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sheet-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.sheet-name {
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sheet-status {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+}
+.sheet-status.good {
+  color: #4caf7a;
+}
+.sheet-status.wait {
+  color: #e0b341;
+}
+.sheet-status.bad {
+  color: var(--danger);
+}
+/* Bare buttons: their text lines up with the rows above. */
+.menu.sheet > .sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) calc(var(--space-4) - var(--space-3));
+}
+/* Buttons for just the section above them, not the whole menu. */
+.menu.sheet > .sheet-actions.joined {
+  padding-top: 0;
+  border-top: none;
+}
+.sheet-actions button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+.sheet-actions .primary {
+  margin-left: var(--space-3);
+}
+.sheet-actions button:not(.primary) {
+  background: none;
+}
+.sheet-actions button:not(.primary, :disabled):hover {
+  background: var(--bg-float-hover);
+}
+.sheet-actions :is(.end, .remove) {
+  margin-left: auto;
+}
+.sheet-actions .remove {
+  color: var(--danger);
+}
+.sheet-actions .remove:not(.primary, :disabled):hover {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
 /* Muted supporting text. */

@@ -6,7 +6,7 @@
 # It signs the installer with the update key and asks for the key's password.
 # To make the key, once per project:
 #
-#   npx tauri signer generate -w "$env:USERPROFILE\.tauri\brigantine.key"
+#   npx.cmd tauri signer generate -w "$env:USERPROFILE\.tauri\brigantine.key"
 #
 # and put the contents of brigantine.key.pub in "pubkey" in tauri.conf.json.
 # Keep the key and its password safe and private: copies of the app only

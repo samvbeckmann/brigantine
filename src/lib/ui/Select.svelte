@@ -49,9 +49,10 @@
   const current = $derived(options.findIndex((o) => o.value === value));
   const shown = $derived(options[current]);
 
-  /** Lists live on <body>, clear of panels that clip or transform. */
+  /** Lists live on <body>, clear of panels that clip or transform; or on the
+   *  open dialog the button is in, which covers everything outside it. */
   function portal(node: HTMLElement) {
-    document.body.appendChild(node);
+    (button?.closest("dialog") ?? document.body).appendChild(node);
     return { destroy: () => node.remove() };
   }
 
@@ -229,10 +230,8 @@
     color: var(--text);
   }
   .select.compact {
+    min-height: 0;
     padding: 0 var(--space-1) 0 var(--space-2);
-  }
-  .select.open {
-    border-color: var(--accent);
   }
   .value {
     flex: 1;
@@ -277,7 +276,7 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-1) var(--space-3);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     cursor: pointer;
     white-space: nowrap;
   }

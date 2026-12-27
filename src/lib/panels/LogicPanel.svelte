@@ -38,7 +38,7 @@
   import StateBar from "../ui/StateBar.svelte";
   import { addCopy } from "../addCopy";
   import type { PanelDef, PanelDock } from "../panels";
-  import { logicPanels } from "./logicPanels.svelte";
+  import { logicPanels, logicPickers } from "./logicPanels.svelte";
   import type { HintView } from "../ap/types";
 
   let {
@@ -240,6 +240,7 @@
   });
   onDestroy(() => {
     logicPanels.delete(panelId);
+    logicPickers.delete(panelId);
     relay.show(panelId, null);
   });
   // With more than one open, each tab names its player.
@@ -250,6 +251,7 @@
     picked = name;
     dock?.api.updateParameters({ slot: name ?? undefined });
   }
+  logicPickers.set(panelId, pick);
   /** The first slot no In Logic panel shows yet. */
   const unshown = $derived.by(() => {
     const shown = new Set(logicPanels.values());
@@ -461,7 +463,7 @@
       {#if result.detail}
         <details><summary>Details</summary><pre>{result.detail}</pre></details>
       {/if}
-      <button onclick={() => ut.refresh()}>Retry</button>
+      <button onclick={() => ut.restart()}>Retry</button>
     </div>
   {/if}
 
@@ -532,6 +534,7 @@
                   name={short(l)}
                   excluded={l.excluded}
                   hint={l.hinted ? hintMark(l.id) : null}
+                  itemFlags={hintAt.get(l.id)?.item_flags}
                   open={explaining.has(l.id)}
                   ontoggle={hasDetails(l) ? () => (explaining.has(l.id) ? explaining.delete(l.id) : explaining.add(l.id)) : undefined}
                   skipped={l.skipped}
@@ -711,7 +714,7 @@
     border-radius: 0;
     /* Opaque: it stays at the top while its rows scroll under it. */
     background: var(--bg-panel);
-    padding: var(--space-3) var(--space-3) var(--space-1);
+    padding: var(--space-2) var(--space-3);
     /* Small spaced capitals, so the locations stay the main text. */
     font-size: var(--text-xs);
     letter-spacing: 0.07em;

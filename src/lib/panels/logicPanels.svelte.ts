@@ -5,3 +5,6 @@ import { SvelteMap } from "svelte/reactivity";
 import type { SlotId } from "../ap/types";
 
 export const logicPanels = new SvelteMap<string, SlotId | null>();
+
+/** Picks the slot of an open In Logic panel, by its name. */
+export const logicPickers = new Map<string, (name: string) => void>();

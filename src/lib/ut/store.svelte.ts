@@ -2,8 +2,6 @@
 
 import { utClient } from "./client";
 import { ap } from "../ap/store.svelte";
-import { apClient } from "../ap/client";
-import { prefs } from "../prefs.svelte";
 import { announcement, relay } from "../relay/store.svelte";
 import type { SlotLogic, UtSnapshot, UtStatus } from "./types";
 
@@ -65,22 +63,9 @@ class UtStore {
         });
       }
       if (!added || relay.announces) continue;
-      const what = `${added} new ${added === 1 ? "check" : "checks"}`;
       ap.addLocal("logic", slot, announcement(ap.slotName(slot), added, true));
-      if (prefs.announceLogic) this.say(slot, what);
     }
     for (const key of this.inLogic.keys()) if (!(key in slots)) this.inLogic.delete(key);
-  }
-
-  /** Posts the news in the room's chat: as the slot itself when it is
-   *  connected (chat already shows its name), else as the first of the
-   *  user's own connected slots, naming it. */
-  private say(slot: number, what: string) {
-    const own = ap.connected.find((s) => s.id === slot);
-    const sender = own ?? ap.connected.find((s) => s.me) ?? ap.connected[0];
-    if (!sender) return;
-    const text = own ? `${what} in logic!` : `${ap.slotName(slot)} has ${what} in logic!`;
-    apClient.say(sender.id, text).catch(() => {});
   }
 
   private async act(f: () => Promise<void>) {

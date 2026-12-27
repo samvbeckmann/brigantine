@@ -56,7 +56,7 @@
   dialog {
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     background: var(--bg-panel);
     color: var(--text);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);

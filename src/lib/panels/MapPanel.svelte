@@ -4,7 +4,8 @@
   import MapView from "../pack/MapView.svelte";
   import { pack } from "../pack/store.svelte";
   import { contains } from "../pack/layout";
-  import PackEmpty from "./PackEmpty.svelte";
+  import PackLoading from "../pack/PackLoading.svelte";
+  import SetupSteps from "../setup/SetupSteps.svelte";
   import type { PanelDef } from "../panels";
 
   let { def: _def }: { def: PanelDef } = $props();
@@ -17,7 +18,7 @@
 
 <div class="panel">
   {#if !pack.view}
-    <PackEmpty />
+    {#if !pack.loading}<SetupSteps />{/if}
   {:else if hasLayoutMaps}
     <LayoutNode node={pack.rootLayout} mode="maps" />
   {:else if pack.view.maps.length}
@@ -25,10 +26,12 @@
   {:else}
     <p class="none">This pack variant has no maps.</p>
   {/if}
+  <PackLoading />
 </div>
 
 <style>
   .panel {
+    position: relative;
     height: 100%;
     display: flex;
     flex-direction: column;

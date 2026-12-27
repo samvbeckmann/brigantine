@@ -54,6 +54,10 @@
   --bg-selected: #232327;
   /* Menus, popups and dialogs: one step above the panels. */
   --bg-float: #18181b;
+  /* Text fields and dropdowns: lighter than whatever they sit on, so they
+     need no outline. */
+  --bg-input: rgb(255 255 255 / 0.045);
+  --bg-input-hover: rgb(255 255 255 / 0.075);
   /* A row under the pointer in a menu or list: clear on the float color. */
   --bg-float-hover: #2a2a30;
   --border: #1e1e22;
@@ -85,11 +89,10 @@
   --space-4: 0.75rem;
   --space-5: 1rem;
   --space-6: 2rem;
-  /* Corners: small for tags and badges, the default for controls and
-     menus, a pill for chips. */
-  --radius-sm: 4px;
-  --radius: 7px;
-  /* Panels: the cards the dock lays out. */
+  /* Corners: one size for fields, buttons, tabs and rows, a rounder one for
+     the boxes that hold them, and a pill for switches and scroll bars. */
+  --radius: 4px;
+  /* Panels, menus, popups and dialogs. */
   --radius-card: 10px;
   --radius-pill: 999px;
   /* Type sizes, on the 15px root. */
@@ -107,17 +110,17 @@
   --pin-partial: #f5913e;
   --pin-inspect: #4f8cff;
   --pin-cleared: #4a525c;
-  /* Pins with sections in more than one state (PopTracker's mixes). */
-  --pin-mix-normal-sequence: #b5d84a;
-  --pin-mix-none-sequence: #f07a3a;
-  --pin-mix-normal-inspect: #3fc4c9;
-  --pin-mix-none-inspect: #a36ef0;
-  --pin-mix-sequence-inspect: #4cb8a8;
   /* Excluded checks (will not hold progression). */
   --excluded: #a77bf3;
   /* Hints: marks, notes and pin glows. One hue, apart from every logic
      state; a hint's priority is said in words. */
   --hint: #8b93ff;
+  /* Item types: Archipelago's colors, toned down a little to sit on the
+     grays. */
+  --item-progression: #b9a6f0;
+  --item-useful: #8fa8ea;
+  --item-trap: #f08a80;
+  --item-filler: #84c6cb;
   /* The feed's "new checks in logic" line. */
   --logic-note: #f5913e;
 
@@ -130,20 +133,57 @@
   background: var(--bg);
 }
 
-/* Colorblind-friendly logic colors (Panels menu), after Okabe and Ito:
-   in logic and out of logic differ in lightness and hue, not just
-   red against green. */
-:root[data-palette="colorblind"] {
-  --pin-normal: #2bb3a0;
-  --pin-none: #e0703a;
-  --pin-sequence: #f0d64a;
-  --pin-partial: #d9a05a;
-  --pin-inspect: #6aa0e8;
-  --pin-mix-normal-sequence: #a6d07a;
-  --pin-mix-none-sequence: #e8a33a;
-  --pin-mix-normal-inspect: #4fb8d8;
-  --pin-mix-none-inspect: #b07ad8;
-  --pin-mix-sequence-inspect: #9ab8a0;
+/* Colorblind-friendly logic and item colors (Options), a set per kind. Each
+   was picked by simulating that kind of vision and keeping its colors, and
+   the gray of checked ones, as far apart as they go. */
+/* Weak or no red: cyan and yellow against a light coral, never red against
+   green. */
+:root[data-palette="protan"] {
+  --pin-normal: #30cfe0;
+  --pin-sequence: #f7e64a;
+  --pin-none: #f08a6c;
+  --pin-inspect: #6478f0;
+  --item-progression: #c95ad6;
+  --item-useful: #3aaef2;
+  --item-filler: #d3ebe4;
+  --item-trap: #dd8a5c;
+}
+/* Weak or no green: the same idea, with a deeper orange. */
+:root[data-palette="deutan"] {
+  --pin-normal: #30cfe0;
+  --pin-sequence: #f7e64a;
+  --pin-none: #ee5a2c;
+  --pin-inspect: #6c78ee;
+  --item-progression: #e090f2;
+  --item-useful: #3a8bf0;
+  --item-filler: #d3ebe4;
+  --item-trap: #e2692a;
+}
+/* Weak or no blue: green against red still works; the yellow is an orange
+   and the blue is darker than the green. */
+:root[data-palette="tritan"] {
+  --pin-normal: #2fe6a0;
+  --pin-sequence: #f5b544;
+  --pin-none: #f03c60;
+  --pin-inspect: #4298ee;
+  --item-progression: #f0a8f7;
+  --item-useful: #2d95d6;
+  --item-filler: #5cf0d0;
+  --item-trap: #e65a28;
+}
+/* No color: told apart by lightness, brightest to darkest. */
+:root[data-palette="mono"] {
+  --pin-normal: #85dc99;
+  --pin-sequence: #fdf47a;
+  --pin-none: #d95548;
+  --pin-inspect: #82a6dd;
+  --item-progression: #e5bbf9;
+  --item-useful: #6ea8ed;
+  --item-filler: #c1fded;
+  --item-trap: #db5a2a;
+}
+:root[data-palette] {
+  --pin-partial: color-mix(in oklab, var(--pin-none), var(--pin-sequence) 40%);
 }
 
 html,
@@ -170,6 +210,24 @@ input:focus-visible,
 button:focus-visible {
   outline: none;
   border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* Fields: what is typed in and what is chosen from (ui/Select) look alike,
+   with a ring while in use. */
+input:where(:not([type="checkbox"], [type="radio"])),
+.select {
+  min-height: 1.9rem;
+  box-sizing: border-box;
+  background: var(--bg-input);
+}
+input:where(:not([type="checkbox"], [type="radio"], :disabled)):hover,
+button.select:not(:disabled):hover {
+  background: var(--bg-input-hover);
+}
+input:where(:not([type="checkbox"], [type="radio"])):focus-visible,
+button.select:is(:focus-visible, .open) {
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 button:not(:disabled) {
@@ -212,7 +270,7 @@ button.primary:not(:disabled):hover {
   --dv-separator-border: transparent;
   --dv-paneview-header-border-color: var(--border);
   --dv-activegroup-visiblepanel-tab-background-color: var(--bg-selected);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-field);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-selected);
   --dv-activegroup-hiddenpanel-tab-background-color: transparent;
   --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--text);
@@ -289,18 +347,17 @@ button.primary:not(:disabled):hover {
   color: var(--you);
   font-weight: 600;
 }
-/* Toned down a little from Archipelago's own, to sit on the grays. */
 .item-progression {
-  color: #b9a6f0;
+  color: var(--item-progression);
 }
 .item-useful {
-  color: #8fa8ea;
+  color: var(--item-useful);
 }
 .item-trap {
-  color: #f08a80;
+  color: var(--item-trap);
 }
 .item-filler {
-  color: #84c6cb;
+  color: var(--item-filler);
 }
 .location {
   color: #7fcf98;

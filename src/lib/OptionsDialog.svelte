@@ -4,11 +4,11 @@
   import type { Settings } from "./backend";
   import { pack } from "./pack/store.svelte";
   import { ut } from "./ut/store.svelte";
-  import { palette } from "./palette.svelte";
-  import { relay } from "./relay/store.svelte";
+  import { palette, PALETTES } from "./palette.svelte";
   import { prefs } from "./prefs.svelte";
   import { updates } from "./updates.svelte";
-  import Toggle from "./ui/Toggle.svelte";
+  import Select from "./ui/Select.svelte";
+  import Switch from "./ui/Switch.svelte";
 
   let {
     open,
@@ -46,94 +46,111 @@
 >
   <div class="head">
     <h2 id="options-title">Options</h2>
-    <button class="x" onclick={onclose} aria-label="Close"><X size={16} /></button>
+    <button class="x" onclick={onclose} aria-label="Close"><X size={18} /></button>
   </div>
 
   <div class="body">
     <section>
       <h3>Display</h3>
-      <div class="opt">
-        <Toggle checked={palette.colorblind} onchange={(on) => palette.set(on)}>Colorblind-friendly colors</Toggle>
-        <p>Logic colors that stay distinct with red-green colorblindness: teal for in logic, orange for out of logic.</p>
-      </div>
-      <div class="opt">
-        <Toggle checked={pack.splitPins} onchange={(on) => pack.setSplitPins(on)}>Split pin colors</Toggle>
-        <p>Draw pins with mixed checks as colored triangles, like PopTracker. Off: one blended color.</p>
-      </div>
-      <div class="opt">
-        <Toggle checked={pack.showCounts} onchange={(on) => pack.setShowCounts(on)}>Check counts on pins</Toggle>
-        <p>Show how many checks are left on each map pin.</p>
+      <div class="group">
+        <div class="setting">
+          <div class="what">
+            <span class="name"
+              >Colorblind-friendly colors
+              <span class="swatches" aria-hidden="true">
+                <span style:background="var(--pin-normal)"></span>
+                <span style:background="var(--pin-sequence)"></span>
+                <span style:background="var(--pin-none)"></span>
+              </span></span
+            >
+          </div>
+          <div class="pick">
+            <Select label="Colorblind-friendly colors" value={palette.current} options={[...PALETTES]} onchange={(v) => palette.set(v)} />
+          </div>
+        </div>
+        <Switch label="Streamer mode" checked={settings.streamer_mode} onchange={(on) => onsettings({ ...settings, streamer_mode: on })}>
+          Hides the server address.
+        </Switch>
       </div>
     </section>
 
     <section>
-      <h3>Tracking</h3>
-      <div class="opt">
-        <Toggle checked={pack.autoTab} onchange={(on) => pack.setAutoTab(on)}>Follow the game</Toggle>
-        <p>Let the pack's scripts switch map tabs as you move around in the game.</p>
+      <h3>Map</h3>
+      <div class="group">
+        <Switch label="Automatically switch map tabs" checked={pack.autoTab} onchange={(on) => pack.setAutoTab(on)} />
+        <Switch label="Show remaining number of checks on pins" checked={pack.showCounts} onchange={(on) => pack.setShowCounts(on)} />
       </div>
-      <div class="opt">
-        <Toggle checked={prefs.askHints} onchange={(on) => prefs.setAskHints(on)}>Hint request buttons</Toggle>
-        <p>Offer "Ask for a hint" when a check is expanded, in the In Logic list and map popups.</p>
-      </div>
-      <div class="opt">
-        <Toggle checked={prefs.announceLogic} onchange={(on) => prefs.setAnnounceLogic(on)}>Announce new checks in chat</Toggle>
-        <p>After a pickup puts checks in logic, say how many in the room's chat, so everyone sees it.{relay.announces ? " Off for now: this room's relay makes the announcements." : ""}</p>
+    </section>
+
+    <section>
+      <h3>Hints</h3>
+      <div class="group">
+        <Switch label="Show a button to ask for hints" checked={prefs.askHints} onchange={(on) => prefs.setAskHints(on)} />
       </div>
     </section>
 
     <section>
       <h3>Archipelago</h3>
-      <div class="opt">
-        <Toggle checked={settings.streamer_mode} onchange={(on) => onsettings({ ...settings, streamer_mode: on })}>Streamer mode</Toggle>
-        <p>Hide the server address while streaming.</p>
-      </div>
-      <div class="opt">
-        <label class="field" for="ap-dir">Archipelago folder</label>
-        <input
-          id="ap-dir"
-          placeholder="Find automatically"
-          value={settings.archipelago_dir}
-          onchange={async (e) => {
-            await onsettings({ ...settings, archipelago_dir: (e.target as HTMLInputElement).value.trim() });
-            ut.refresh();
-          }}
-        />
-        <p>Where Archipelago is installed, for Universal Tracker. Leave blank to look in the usual places.</p>
-        <button
-          class="reload"
-          disabled={ut.status?.state !== "ready"}
-          onclick={() => ut.restart()}
-        >Reload Archipelago worlds</button>
-        <p>Restart Universal Tracker so it loads the worlds in custom_worlds again, after you rebuild an apworld.</p>
+      <div class="group">
+        <div class="setting stacked">
+          <div class="what">
+            <label class="name" for="ap-dir">Archipelago folder</label>
+          </div>
+          <input
+            id="ap-dir"
+            placeholder="Find automatically"
+            spellcheck="false"
+            value={settings.archipelago_dir}
+            onchange={async (e) => {
+              await onsettings({ ...settings, archipelago_dir: (e.target as HTMLInputElement).value.trim() });
+              ut.refresh();
+            }}
+          />
+        </div>
+        <div class="setting">
+          <div class="what">
+            <span class="name">Reload AP world files</span>
+          </div>
+          <button aria-label="Reload AP world files" disabled={ut.status?.state !== "ready"} onclick={() => ut.restart()}>Reload</button>
+        </div>
       </div>
     </section>
 
     {#if updates.version}
       <section>
         <h3>Updates</h3>
-        <p class="version">Brigantine {updates.version}</p>
-        {#if updates.possible}
-          <div class="opt">
-            <Toggle checked={prefs.checkUpdates} onchange={(on) => prefs.setCheckUpdates(on)}>Look for updates</Toggle>
-            <p>Checks GitHub when the app opens and every few hours. A new version is only installed when you click Update.</p>
-          </div>
-          <div class="opt">
+        <div class="group">
+          <div class="setting">
+            <div class="what">
+              <span class="name">Brigantine {updates.version}</span>
+              <span class="does" class:failed={!!updates.error} role="status">
+                {#if !updates.possible}This copy can't update itself.
+                {:else if updates.error}{updates.error}
+                {:else if updates.found}Version {updates.found.version} is out. Brigantine will restart to update.
+                {:else if updates.checked}You're up to date.
+                {:else}Not checked yet.{/if}
+              </span>
+            </div>
             {#if updates.found}
-              <button disabled={updates.busy !== null} onclick={() => updates.install()}>{updates.busy === "installing" ? "Updating…" : `Update to ${updates.found.version}`}</button>
-              {#if updates.found.notes}<p class="notes">{updates.found.notes}</p>{/if}
-            {:else}
+              <button class="primary" disabled={updates.busy !== null} onclick={() => updates.install()}>{updates.busy === "installing" ? "Updating…" : "Update"}</button>
+            {:else if updates.possible}
               <button disabled={updates.busy !== null} onclick={() => updates.check()}>{updates.busy === "checking" ? "Checking…" : "Check now"}</button>
             {/if}
-            {#if updates.error}
-              <p class="failed" role="alert">{updates.error}</p>
-            {:else if updates.checked && !updates.found}
-              <p class="notes" role="status">You have the newest version.</p>
-            {/if}
           </div>
-        {:else}
-          <p class="version">This copy doesn't update itself.</p>
-        {/if}
+          {#if updates.found?.notes}
+            <div class="setting">
+              <div class="what">
+                <span class="name">What's new</span>
+                <span class="does notes">{updates.found.notes}</span>
+              </div>
+            </div>
+          {/if}
+          {#if updates.possible}
+            <Switch label="Check for updates automatically" checked={prefs.checkUpdates} onchange={(on) => prefs.setCheckUpdates(on)}>
+              You decide when to install them.
+            </Switch>
+          {/if}
+        </div>
       </section>
     {/if}
   </div>
@@ -142,10 +159,10 @@
 <style>
   dialog {
     padding: 0;
-    width: min(32rem, 92vw);
+    width: min(36rem, 92vw);
     max-height: 85vh;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-card);
     background: var(--bg-panel);
     color: var(--text);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
@@ -190,82 +207,121 @@
   .head {
     display: flex;
     align-items: center;
-    padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5);
+    padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
     border-bottom: 1px solid var(--border);
   }
   h2 {
     flex: 1;
     margin: 0;
-    font-size: var(--text-md);
+    font-family: var(--font-serif);
+    font-size: 1.05rem;
     font-weight: 600;
   }
   .x {
     display: inline-flex;
-    padding: var(--space-1);
+    padding: var(--space-2);
     background: none;
-    border: none;
     color: var(--text-dim);
   }
-  .x:hover {
+  .x:not(:disabled):hover {
+    background: var(--bg-hover);
     color: var(--text);
   }
   .body {
     overflow: auto;
-    padding: var(--space-2) var(--space-5) var(--space-5);
+    padding: var(--space-5);
   }
   section + section {
-    border-top: 1px solid var(--border);
+    margin-top: 1.25rem;
   }
   h3 {
-    margin: var(--space-4) 0 var(--space-2);
-    font-size: var(--text-xs);
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-md);
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--accent);
-  }
-  .opt {
-    margin-bottom: var(--space-4);
-  }
-  /* Toggles flush with the headings; what an option does sits under its
-     label's text, past the checkbox. */
-  .opt :global(.toggle) {
-    padding: 0;
-  }
-  .opt p {
-    margin: var(--space-1) 0 0 calc(13px + var(--space-2));
-    font-size: var(--text-sm);
     color: var(--text-dim);
   }
-  .opt .field {
-    display: block;
-    padding: 0;
-    margin-bottom: var(--space-1);
+  /* Related options share a card, a hairline between them. */
+  .group {
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-card);
+    background: var(--bg-field);
   }
-  .opt input,
-  .opt .reload,
-  .opt .field + input + p,
-  .opt .reload + p {
-    margin-left: 0;
+  .group > :global(* + *) {
+    border-top: 1px solid var(--border-strong);
   }
-  .opt input {
-    width: 100%;
-    box-sizing: border-box;
+  .group :global(.setting) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+    padding: 0.6rem var(--space-4);
   }
-  .version {
-    margin: 0 0 var(--space-3);
+  .group :global(.what) {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0);
+  }
+  .group :global(.name) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: 0.93rem;
+    font-weight: 500;
+  }
+  .group :global(.does) {
     font-size: var(--text-sm);
+    line-height: 1.4;
     color: var(--text-dim);
+    overflow-wrap: anywhere;
   }
-  .opt .notes,
-  .opt .failed {
-    margin-left: 0;
-    white-space: pre-line;
+  .group .stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
   }
-  .opt .failed {
+  .group .failed {
     color: var(--danger);
   }
-  .reload {
-    margin-top: var(--space-3);
+  .group .notes {
+    white-space: pre-line;
+  }
+  .setting button {
+    flex-shrink: 0;
+    padding: 0.3rem var(--space-4);
+    font-size: var(--text-md);
+  }
+  .setting button:not(.primary) {
+    background: var(--bg-selected);
+    border-color: var(--border-strong);
+  }
+  .setting button:not(.primary, :disabled):hover {
+    background: var(--bg-float-hover);
+  }
+  /* As wide as its longest choice, so the open list lines up with it. */
+  .pick {
+    flex: 0 1 13rem;
+    min-width: 0;
+    font-size: var(--text-md);
+  }
+  .pick :global(.select) {
+    width: 100%;
+  }
+  .stacked input {
+    font-size: var(--text-md);
+  }
+  .setting button:not(.primary):focus-visible {
+    border-color: var(--accent);
+  }
+  /* The logic colors in use: in logic, sequence break, out of logic. */
+  .swatches {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .swatches span {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
   }
 </style>

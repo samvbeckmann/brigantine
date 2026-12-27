@@ -74,9 +74,13 @@ pub fn run() {
             pack::start_host(app.handle().clone(), &app.state::<AppState>());
             ut::start_worker(app.handle().clone(), &app.state::<AppState>());
             ap::auto_connect(app.handle().clone());
-            if let Some(window) = app.get_webview_window("main") {
-                window.set_title(&title)?;
-            }
+            // Made here, not from the config alone, so the right-click menu's
+            // Paste can read the clipboard without a permission question.
+            let config = app.config().app.windows.first().expect("tauri.conf.json has the main window");
+            tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+                .title(&title)
+                .enable_clipboard_access()
+                .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

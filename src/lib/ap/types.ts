@@ -145,6 +145,14 @@ export function itemClass(flags: number): string {
   return "item-filler";
 }
 
+/** The classification in a word, matching itemClass. */
+export function itemKind(flags: number): string {
+  if (flags & ITEM_FLAGS.trap) return "Trap";
+  if (flags & ITEM_FLAGS.progression) return "Progression";
+  if (flags & ITEM_FLAGS.useful) return "Useful";
+  return "Filler";
+}
+
 export function partsText(parts: Part[]): string {
   return parts.map((p) => p.text).join("");
 }

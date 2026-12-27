@@ -3,6 +3,7 @@
   import type { DockviewApi } from "dockview-core";
   import Dock from "$lib/Dock.svelte";
   import TopBar from "$lib/TopBar.svelte";
+  import ContextMenu from "$lib/ui/ContextMenu.svelte";
   import WindowButtons from "$lib/ui/WindowButtons.svelte";
   import { dragWindow } from "$lib/window";
   import PackDrop from "$lib/pack/PackDrop.svelte";
@@ -11,6 +12,7 @@
   import { ap } from "$lib/ap/store.svelte";
   import { pack } from "$lib/pack/store.svelte";
   import { ut } from "$lib/ut/store.svelte";
+  import { shell } from "$lib/shell.svelte";
   import { updates } from "$lib/updates.svelte";
   import "$lib/theme.css";
   import "$lib/ui.css";
@@ -55,6 +57,8 @@
     }
   }
 
+  shell.openPack = choosePack;
+
   // When one of your slots connects and the open pack is for none of the
   // connected games, reopen the pack last used for that slot's game.
   const myGames = $derived(
@@ -92,6 +96,7 @@
   });
 </script>
 
+<ContextMenu />
 <div class="app">
   {#if session}
     <TopBar

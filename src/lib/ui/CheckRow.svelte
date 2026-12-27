@@ -7,12 +7,17 @@
   import ExcludedIcon from "@lucide/svelte/icons/package-x";
   import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
   import UndoIcon from "@lucide/svelte/icons/undo-2";
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import DetailsIcon from "@lucide/svelte/icons/info";
+  import { context, copyText, type ContextItem } from "./context";
+  import { itemClass, itemKind } from "../ap/types";
   import StateIcon, { STATE_LABEL, type StateKind } from "./StateIcon.svelte";
 
   let {
     kind,
     name,
     hint = null,
+    itemFlags,
     excluded = false,
     note = "",
     sub = false,
@@ -26,6 +31,8 @@
     name: string;
     /** The hint mark's color and tooltip, when the check is hinted. */
     hint?: { color: string; label: string } | null;
+    /** The hinted item's classification, shown on the hint mark. */
+    itemFlags?: number;
     excluded?: boolean;
     /** Dim text after the name, like "2/3 left". */
     note?: string;
@@ -39,17 +46,28 @@
     onskip?: () => void;
     children?: Snippet;
   } = $props();
+
+  function actions(): ContextItem[] {
+    return [
+      ...(ontoggle ? [{ label: open ? "Hide details" : "Show details", icon: DetailsIcon, run: ontoggle }] : []),
+      ...(onskip ? [{ label: skipped ? "Unskip this check" : "Skip this check", icon: skipped ? UndoIcon : SkipIcon, run: onskip }] : []),
+      { label: "Copy name", icon: CopyIcon, run: () => copyText(name) },
+    ];
+  }
 </script>
 
 {#snippet label()}
   <span class="stand" title={STATE_LABEL[kind]}><StateIcon {kind} /></span>
   {#if excluded}<span class="excl-mark" title="Excluded: will not hold progression"><ExcludedIcon size={13} /></span>{/if}
-  {#if hint}<span class="hint-mark" style:color={hint.color} title={hint.label}><HintIcon size={13} /></span>{/if}
+  {#if hint && itemFlags !== undefined}
+    <!-- In the item type's color; the tooltip names it. -->
+    <span class="hint-mark {itemClass(itemFlags)}" title="{hint.label} ({itemKind(itemFlags).toLowerCase()} item)"><HintIcon size={13} /></span>
+  {:else if hint}<span class="hint-mark" style:color={hint.color} title={hint.label}><HintIcon size={13} /></span>{/if}
   <span class="name">{name}</span>
   {#if note}<span class="note">{note}</span>{/if}
 {/snippet}
 
-<div class="check {kind}" class:sub>
+<div class="check {kind}" class:sub use:context={actions}>
   {#if onskip}
     <!-- Skip, or unskip: on the row's right, shown on hover. -->
     <button
@@ -106,7 +124,7 @@
   /* The whole row is the button, edge to edge. */
   .loc {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     width: 100%;
     /* Static rows are divs: count the padding in the width, as buttons do. */
     box-sizing: border-box;
@@ -134,7 +152,10 @@
   .stand,
   .excl-mark,
   .hint-mark {
+    /* In the middle of the first line, however many the name takes. */
     display: inline-flex;
+    align-items: center;
+    height: 1lh;
     flex: none;
     margin-right: var(--space-1);
   }
@@ -146,9 +167,11 @@
     color: var(--excluded);
   }
   .name {
+    align-self: baseline;
     min-width: 0;
   }
   .note {
+    align-self: baseline;
     flex: none;
     margin-left: auto;
     padding-left: var(--space-3);

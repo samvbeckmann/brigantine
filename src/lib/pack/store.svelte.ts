@@ -48,10 +48,9 @@ class PackStore {
   autoTab = $state(localStorage.getItem("brigantine.autoTab") !== "false");
   /** Whether pins show how many checks are left on them. */
   showCounts = $state(localStorage.getItem("brigantine.pinCounts") === "true");
-  /** Whether mixed pins are drawn as four triangles, like PopTracker's
-   *  default, instead of one blended color. */
-  splitPins = $state(localStorage.getItem("brigantine.splitPins") !== "false");
   loading = $state(false);
+  /** The pack being loaded, when it is one from the library. */
+  loadingName: string | null = $state(null);
   error: string | null = $state(null);
   private listening = false;
 
@@ -160,6 +159,7 @@ class PackStore {
   /** Loads a pack; returns the choice to save, or null on failure. */
   async open(path: string, variant: string): Promise<PackChoice | null> {
     this.loading = true;
+    this.loadingName = this.library?.packs.find((p) => p.path === path)?.name ?? null;
     this.error = null;
     try {
       const v = await packClient.open(path, variant);
@@ -193,11 +193,6 @@ class PackStore {
   setShowCounts(on: boolean) {
     this.showCounts = on;
     localStorage.setItem("brigantine.pinCounts", String(on));
-  }
-
-  setSplitPins(on: boolean) {
-    this.splitPins = on;
-    localStorage.setItem("brigantine.splitPins", String(on));
   }
 
   setAutoTab(on: boolean) {

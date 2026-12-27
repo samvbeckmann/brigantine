@@ -511,15 +511,16 @@
     return (["in", "break", "inspect", "out", "skipped", "done"] as const).map((k) => ({ k, n: n[k] ?? 0 })).filter((t) => t.n);
   }
 
-  // PopTracker's default map colors (src/ui/mapwidget.cpp), indexed by the
-  // pin state mask from pack.pinState: 1 reachable, 2 unreachable,
+  // PopTracker's default map colors (src/ui/mapwidget.cpp), by the bits of
+  // the pin state mask from pack.pinState: 1 reachable, 2 unreachable,
   // 4 glitched, 8 inspectable.
-  const STATE_COLORS = [
-    "var(--pin-cleared)", "var(--pin-normal)", "var(--pin-none)", "var(--pin-partial)",
-    "var(--pin-sequence)", "var(--pin-mix-normal-sequence)", "var(--pin-mix-none-sequence)", "var(--pin-partial)",
-    "var(--pin-inspect)", "var(--pin-mix-normal-inspect)", "var(--pin-mix-none-inspect)", "var(--pin-partial)",
-    "var(--pin-mix-sequence-inspect)", "var(--pin-partial)", "var(--pin-mix-sequence-inspect)", "var(--pin-partial)",
-  ];
+  const STATE_COLORS: Record<number, string> = {
+    0: "var(--pin-cleared)",
+    1: "var(--pin-normal)",
+    2: "var(--pin-none)",
+    4: "var(--pin-sequence)",
+    8: "var(--pin-inspect)",
+  };
   // Split squares: which state color each triangle takes (top, left,
   // bottom, right), as PopTracker's triangleValues.
   const TRIANGLES: [number, number, number, number][] = [
@@ -529,9 +530,8 @@
     [4, 4, 8, 8], [4, 8, 1, 1], [4, 2, 8, 8], [4, 2, 1, 8],
   ];
 
-  /** The pin's fill: one color, or four triangles when split. */
+  /** The pin's fill: one color, or a triangle for each when it has several. */
   function pinFill(state: number): string {
-    if (!pack.splitPins) return STATE_COLORS[state] ?? "#000";
     const [t, l, b, r] = TRIANGLES[state].map((v) => STATE_COLORS[v]);
     if (t === l && l === b && b === r) return t;
     return `conic-gradient(from -45deg, ${t} 0 25%, ${r} 0 50%, ${b} 0 75%, ${l} 0)`;
@@ -576,6 +576,7 @@
     {kind}
     {name}
     {hint}
+    itemFlags={hintOf(l.id)?.item_flags}
     excluded={excluded.has(l.id)}
     {note}
     {sub}
@@ -977,7 +978,7 @@
     color: var(--text-dim);
     background: none;
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
   }
   .follow:hover:not(:disabled),
   .map-controls :global(.options-button:hover) {
@@ -1016,7 +1017,7 @@
     cursor: default;
     background: var(--bg-panel);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   }
   /* The title and progress bar stay while the rows scroll under them. */

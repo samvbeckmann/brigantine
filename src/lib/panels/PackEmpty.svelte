@@ -5,7 +5,7 @@
 
 <div class="empty">
   {#if pack.loading}
-    <p>Loading pack…</p>
+    <!-- PackLoading says so. -->
   {:else if pack.error}
     <p class="error">{pack.error}</p>
   {:else}
@@ -15,6 +15,7 @@
 
 <style>
   .empty {
+    box-sizing: border-box;
     height: 100%;
     display: flex;
     align-items: center;
