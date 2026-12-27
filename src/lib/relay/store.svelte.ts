@@ -23,6 +23,8 @@ export interface RelayPlayer {
   /** How much is in logic; `missing` when the relay can't tell. Absent
    *  until something has worked it out. */
   logic?: RelayLogic | null;
+  /** The color they picked, if they did. */
+  color?: string;
 }
 
 export interface RelayLogic {
@@ -116,7 +118,7 @@ type Belongings = { id: number; time: number; team: number; slot: number } & (
 type RelayEvent = RelayLine | Announcement | HistoryEvent | Belongings;
 
 type FromRelay =
-  | { type: "hello"; room: { id: number; seed: string; trimmed?: number | null }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; lists?: boolean }
+  | { type: "hello"; room: { id: number; seed: string; trimmed?: number | null }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; colors?: boolean; lists?: boolean }
   | { type: "events"; events: RelayEvent[]; more: boolean }
   | { type: "players"; players: RelayPlayer[] }
   | { type: "status"; status: RelayStatus }
@@ -195,6 +197,9 @@ class RelayStore {
 
   /** The relay announces new checks in logic, so the app must not. */
   announces = $derived(this.state === "live" && this.status?.state === "following" && this.#canAnnounce);
+
+  /** This relay keeps the colors players pick. */
+  hasColors = $state(false);
 
   /** This relay shares full logic lists, not only counts. */
   hasLists = $state(false);
@@ -351,6 +356,12 @@ class RelayStore {
     if (this.state === "live") this.#socket?.send(JSON.stringify(r));
   }
 
+  /** Tells the relay the color picked for a slot. It comes
+   *  back in `players`. */
+  sendColor(team: number, slot: number, color: string) {
+    if (this.state === "live" && this.hasColors) this.#socket?.send(JSON.stringify({ color: { team, slot, color } }));
+  }
+
   /** The player a relaySlotId stands for. */
   player(id: SlotId): RelayPlayer | null {
     return this.players.find((p) => relaySlotId(p) === id) ?? null;
@@ -427,6 +438,7 @@ class RelayStore {
     this.#hints = new Map();
     this.players = [];
     this.#canAnnounce = false;
+    this.hasColors = false;
     this.hasLists = false;
     this.lists = {};
     this.status = null;
@@ -509,6 +521,7 @@ class RelayStore {
         this.error = null;
         this.state = "live";
         this.#canAnnounce = m.announces ?? false;
+        this.hasColors = m.colors ?? false;
         this.hasLists = m.lists ?? false;
         this.trimmed = !!m.room.trimmed;
         if (this.#shown.size) this.#watch();

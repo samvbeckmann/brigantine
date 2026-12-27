@@ -6,6 +6,7 @@
   // hours are cut out.
   import { onMount } from "svelte";
   import { ap } from "../ap/store.svelte";
+  import { colors } from "../relay/colors.svelte";
   import { relay } from "../relay/store.svelte";
   import { at, deathSteps, duration, peak, quietCuts, readHistory, timeScale, timeTicks, valueTicks } from "../relay/graph";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
@@ -14,12 +15,6 @@
   import type { PanelDef } from "../panels";
 
   let { def: _def }: { def: PanelDef } = $props();
-
-  // A color per player, by their place in the room, so hiding one never
-  // recolors the rest. The order keeps neighbors apart for colorblind
-  // readers. Players past the eighth are gray and told apart by name.
-  const COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
-  const OTHER = "#8b8b93";
 
   const HOUR = 3_600_000;
   const RANGES = [
@@ -66,14 +61,14 @@
   const gaps = $derived(byDeaths ? history.gaps : history.gaps.filter((g) => g.missed));
 
   const players = $derived(
-    relay.players.map((p, i) => {
+    relay.players.map((p) => {
       const key = `${p.team}:${p.slot}`;
       const known = ap.room?.players.find((r) => r.team === p.team && r.slot === p.slot);
       return {
         key,
         name: known?.name ?? p.name,
         me: known?.me ?? false,
-        color: COLORS[i] ?? OTHER,
+        color: colors.of(p.team, p.slot),
         total: p.total,
         steps: lines.get(key) ?? [],
       };

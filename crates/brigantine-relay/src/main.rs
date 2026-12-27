@@ -88,9 +88,11 @@ async fn follow(path: &Path) -> Result<(), String> {
     let mut logic_store = open(&config)?;
     logic_store.added = store.added.clone();
     let logic = logic::start(&config.logic, logic_store, notices.clone(), chat_tx);
+    let mut api_store = open(&config)?;
+    api_store.added = store.added.clone();
     let (control, orders) = Control::new();
     let admin = Admin {
-        api: api::Api::new(open(&config)?, events, status_rx, logic.clone()),
+        api: api::Api::new(api_store, events, status_rx, logic.clone()),
         control,
         live: live.clone(),
         logic: logic.clone(),

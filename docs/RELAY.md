@@ -109,6 +109,7 @@ All data lives in one SQLite file (via `rusqlite`) on the server's disk.
   - `logic`: a slot's in-logic, sequence-break and out-of-logic counts after each logic update.
   - `announce`: "N new checks in logic", with the items that opened them and who found each.
   - `goal`: a player reached their goal.
+  - `color`: the color a player picked in their app, as `#rrggbb`. The latest counts. Any app in the room can send one, as `{"color": {"team", "slot", "color"}}` on its live socket.
   - `hint`, `join`, `part`: for now these are recorded only as `message` lines.
   - `gap`: start and end of a relay outage.
 

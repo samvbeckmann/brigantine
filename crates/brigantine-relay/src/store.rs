@@ -137,6 +137,9 @@ pub struct PlayerStats {
     pub goal: bool,
     /// The latest `logic` event: counts, or why there are none.
     pub logic: Option<Value>,
+    /// The color the player picked, as "#rrggbb"; absent until they pick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 pub struct Store {
@@ -480,6 +483,7 @@ impl Store {
             }
         };
         self.each(room, "deathlink", |_, p, _| with(p, &mut |s| s.deaths += 1))?;
+        self.each(room, "color", |_, p, data| with(p, &mut |s| s.color = data["color"].as_str().map(str::to_owned)))?;
         self.each(room, "check", |t, p, data| {
             if data["late"] != json!(true) {
                 with(p, &mut |s| s.last_check = Some(t));
@@ -495,6 +499,27 @@ impl Store {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()
+    }
+
+    /// Records the color a player picked. Unknown slots, archived rooms and
+    /// the color they already have are ignored; returns whether it is news.
+    pub fn set_color(&self, room: i64, player: Player, color: &str, now: i64) -> Result<bool> {
+        if self.slot(room, player)?.is_none() || self.active_room()?.is_none_or(|r| r.id != room) {
+            return Ok(false);
+        }
+        let last: Option<String> = self
+            .db
+            .query_row(
+                "SELECT data FROM events WHERE room = ?1 AND kind = 'color' AND team = ?2 AND slot = ?3 ORDER BY id DESC LIMIT 1",
+                params![room, player.0, player.1],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let data = json!({"color": color});
+        if last.is_some_and(|l| l == data.to_string()) {
+            return Ok(false);
+        }
+        self.add_event(room, now, "color", Some(player), &data).map(|_| true)
     }
 
     /// Whether every player in the room has reached their goal.
@@ -617,6 +642,7 @@ mod tests {
                 last_check: Some(200),
                 goal: true,
                 logic: Some(json!({"in_logic": 5})),
+                color: None,
             }
         );
         assert!(!s.all_done(r).unwrap());
@@ -624,6 +650,23 @@ mod tests {
         assert!(s.all_done(r).unwrap());
         assert_eq!(s.slot(r, (0, 2)).unwrap(), Some(("Bo".into(), "Clique".into())));
         assert_eq!((stats[1].name.as_str(), stats[1].checks), ("Bo", 0));
+    }
+
+    #[test]
+    fn the_last_color_picked_counts() {
+        let mut s = store();
+        let r = s.open_room("x:1", "A", 0).unwrap().id;
+        s.put_slot(r, (0, 1), "Ana", "Clique", None).unwrap();
+        s.put_slot(r, (0, 2), "Bo", "Clique", None).unwrap();
+        let colors = |s: &Store| s.stats(r).unwrap().into_iter().map(|p| p.color).collect::<Vec<_>>();
+        assert_eq!(colors(&s), [None, None]);
+        assert!(s.set_color(r, (0, 1), "#112233", 1).unwrap());
+        assert!(!s.set_color(r, (0, 1), "#112233", 2).unwrap(), "the same again is no news");
+        assert!(s.set_color(r, (0, 1), "#445566", 3).unwrap());
+        assert_eq!(colors(&s), [Some("#445566".into()), None]);
+        assert!(!s.set_color(r, (0, 9), "#112233", 5).unwrap(), "no such slot");
+        s.open_room("x:1", "B", 6).unwrap();
+        assert!(!s.set_color(r, (0, 2), "#112233", 7).unwrap(), "an archived room stays as it was");
     }
 
     #[test]

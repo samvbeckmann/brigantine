@@ -118,6 +118,21 @@ enum FromApp {
     Watch { watch: Vec<Player> },
     /// Why a check is or is not in logic; `id` comes back with the answer.
     Explain { explain: Explain },
+    /// The color someone picked for a slot they play.
+    Color { color: Picked },
+}
+
+#[derive(Deserialize)]
+struct Picked {
+    team: i64,
+    slot: i64,
+    /// "#rrggbb".
+    color: String,
+}
+
+/// Every app shows it, so nothing but a plain color gets through.
+fn is_color(s: &str) -> bool {
+    s.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[derive(Deserialize)]
@@ -131,6 +146,8 @@ struct Explain {
 /// Most slots an app can watch, and questions it can have waiting.
 const MAX_WATCHED: usize = 32;
 const MAX_ASKED: usize = 8;
+/// Most color changes on one connection: each is kept in the history.
+const MAX_COLORS: usize = 100;
 
 /// The slots an app shows, and what it already has of each.
 #[derive(Default)]
@@ -262,7 +279,7 @@ impl Api {
     async fn hello(&self, room: &Room) -> Result<Value, ApiError> {
         let players = self.players(room.id).await?;
         // `now` lets the app correct for a clock that differs from ours.
-        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms(), "announces": true, "lists": self.logic.has_lists()}))
+        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms(), "announces": true, "colors": true, "lists": self.logic.has_lists()}))
     }
 }
 
@@ -336,6 +353,7 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
     let mut lists = api.logic.list_changes();
     let (answers, mut answered) = mpsc::channel::<Value>(MAX_ASKED);
     let mut asked = 0;
+    let mut colors = 0;
 
     let mut beat = tokio::time::interval(HEARTBEAT);
     beat.reset();
@@ -416,6 +434,12 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
                         Ok(FromApp::Explain { explain: e }) => {
                             send(socket, &json!({"type": "explained", "id": e.id, "error": "The relay is busy. Try again in a moment."})).await?;
                         }
+                        Ok(FromApp::Color { color: c }) if colors < MAX_COLORS && is_color(&c.color) => {
+                            colors += 1;
+                            // The event it adds sends the players again.
+                            api.read(move |i| i.store.set_color(room.id, (c.team, c.slot), &c.color, now_ms())).await?;
+                        }
+                        Ok(FromApp::Color { .. }) => {}
                         // From a newer app.
                         Err(_) => {}
                     },
@@ -465,7 +489,16 @@ mod tests {
         assert!(matches!(p(r#"{"team":0,"slot":1,"in_logic":1,"breaks":0,"out":2,"goal":null,"new":0,"items":3}"#), Ok(FromApp::Report(_))));
         assert!(matches!(p(r#"{"watch":[[0,1],[0,2]]}"#), Ok(FromApp::Watch { watch }) if watch.len() == 2));
         assert!(matches!(p(r#"{"explain":{"id":1,"team":0,"slot":1,"location":5}}"#), Ok(FromApp::Explain { .. })));
+        assert!(matches!(p(r##"{"color":{"team":0,"slot":1,"color":"#338ced"}}"##), Ok(FromApp::Color { color }) if color.slot == 1));
         assert!(p(r#"{"later":1}"#).is_err());
+    }
+
+    #[test]
+    fn only_plain_colors() {
+        assert!(is_color("#338ced") && is_color("#338CED"));
+        for bad in ["", "338ced", "#338ce", "#338cedff", "red", "#33 ced", "url(x)", "#338cé"] {
+            assert!(!is_color(bad), "{bad}");
+        }
     }
 
     #[test]

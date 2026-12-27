@@ -8,6 +8,7 @@
   import { onDestroy, onMount } from "svelte";
   import Burger from "@lucide/svelte/icons/hamburger";
   import Skull from "@lucide/svelte/icons/skull";
+  import { colors } from "../relay/colors.svelte";
   import { relay } from "../relay/store.svelte";
   import StateIcon from "../ui/StateIcon.svelte";
   import { ut } from "../ut/store.svelte";
@@ -70,6 +71,8 @@
     key: string;
     name: string;
     game: string;
+    /** Their color in the graph. */
+    color: string;
     me: boolean;
     status: number | null;
     done: number | null;
@@ -102,6 +105,7 @@
         key,
         name: p.name,
         game: p.game,
+        color: colors.of(p.team, p.slot),
         me: p.me,
         status: r?.goal ? 30 : (p.status ?? w?.status ?? null),
         done: own ? own.checked : relayOk ? r.checks : liveOk ? o.checked : (w?.checks_done ?? null),
@@ -123,17 +127,6 @@
   });
 
   const pct = (d: number, t: number) => (t > 0 ? Math.round((d / t) * 100) : 0);
-
-  // A row's color follows its progress through the map's pin colors, red
-  // to orange to yellow to green, blended so it shifts a little with each
-  // check. From the theme's variables, so color-blind palettes apply too.
-  const STOPS = ["--pin-none", "--pin-partial", "--pin-sequence", "--pin-normal"];
-  function progressColor(p: number): string {
-    const x = (Math.min(Math.max(p, 0), 99.99) / 100) * (STOPS.length - 1);
-    const i = Math.floor(x);
-    const t = Math.round((x - i) * 100);
-    return `color-mix(in srgb, var(${STOPS[i]}), var(${STOPS[i + 1]}) ${t}%)`;
-  }
 </script>
 
 <div class="overview" style:--gutter="{gutter}px">
@@ -144,7 +137,7 @@
     <!-- Each row is its own bar: a wash of the player's color fills it from
          the left to their progress, ending in a bright edge. -->
     {@const all = totals.known ? pct(totals.done, totals.total) : 0}
-    <div class="row overall" style:--c={totals.known ? progressColor(all) : null}>
+    <div class="row overall">
       <div class="fill" class:edge={all > 0} style:width="{all}%"></div>
       <div class="line">
         <span class="who">
@@ -169,7 +162,7 @@
       {#each rows as r (r.key)}
         {@const known = r.done !== null && r.total !== null}
         {@const p = known ? pct(r.done!, r.total!) : 0}
-        <div class="row" class:goal={r.status === 30} style:--c={known ? progressColor(p) : null}>
+        <div class="row" style:--c={r.color}>
           <div class="fill" class:edge={p > 0} style:width="{p}%"></div>
           <div class="line">
             <span class="who">
@@ -220,8 +213,8 @@
     scrollbar-gutter: stable;
     padding: var(--space-1) max(var(--space-2) - var(--gutter), 0px) var(--space-2) var(--space-2);
   }
-  /* --c is the row's color: set from its progress (progressColor), blue once
-     a player has reached their goal, the accent until there is a count. */
+  /* --c is the row's color: the player's own, as in the graph, and the
+     accent for All Checks. */
   .row {
     --c: var(--accent);
     position: relative;
@@ -230,9 +223,6 @@
     border-radius: var(--radius);
     overflow: hidden;
     background: var(--bg-field);
-  }
-  .row.goal {
-    --c: var(--pin-inspect) !important;
   }
   /* All checks: a heading over the player bars, on its own thin track. */
   .overall {

@@ -62,6 +62,8 @@
         return `Deathlink from ${who(e) || e.data.source || "someone"}`;
       case "goal":
         return `${who(e)} reached their goal`;
+      case "color":
+        return `${who(e)} picked a color`;
       case "gap":
         return `The relay was away for ${Math.max(1, Math.round((e.data.end - e.data.start) / 60_000))} min`;
       default:
