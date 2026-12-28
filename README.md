@@ -10,7 +10,7 @@ A Windows desktop app for playing [Archipelago](https://archipelago.gg) multiwor
 
 - **Chat, items and hints.** A text client with a feed of every item sent, one of just yours, and a sortable list of hints that marks the ones you can do now.
 - **Maps.** Runs [PopTracker](https://github.com/black-sliver/PopTracker) packs, filled in from your game as you play.
-- **Logic.** Lists the checks you can reach, and what's missing for the ones you can't, using [Universal Tracker](https://github.com/FarisTheAncient/Archipelago).
+- **Logic.** Lists the checks you can reach, and what's missing for the ones you can't, and tells you when your goal is within reach, using [Universal Tracker](https://github.com/FarisTheAncient/Archipelago).
 - **Everyone's progress.** Shows how far along each player is.
 - **Your layout.** Panels can be dragged, tabbed, split and closed.
 
@@ -37,7 +37,7 @@ That's enough for chat, items and hints. The app's **Getting started** list walk
 
 ## The relay (optional)
 
-A Brigantine Relay is a small server that stays in your room while nobody has the app open. It records everyone's checks, items and deaths, adds graphs, can tell your chat or Discord when new checks open up, and gives players a web page to look at. You don't need one to use Brigantine. If someone in your group runs one, paste their link in the **Room** menu. To run your own, see [Hosting the relay](docs/HOSTING.md).
+A Brigantine Relay is a small server that stays in your room while nobody has the app open. It records everyone's checks, items and deaths, adds graphs, can tell your chat or Discord when new checks open up or someone can reach their goal, and gives players a web page to look at. You don't need one to use Brigantine. If someone in your group runs one, paste their link in the **Room** menu. To run your own, see [Hosting the relay](docs/HOSTING.md).
 
 ## Problems and ideas
 
