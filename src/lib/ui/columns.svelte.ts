@@ -36,8 +36,10 @@ export class ColumnLayout<K extends string> {
     }
     const known = new Set<string>(defs.map((d) => d.key));
     const order = (saved.order ?? []).filter((k): k is K => known.has(k));
-    // Columns added since the layout was saved go at the end.
-    for (const d of defs) if (!order.includes(d.key)) order.push(d.key);
+    // Columns added since the layout was saved go after the one they follow here.
+    defs.forEach((d, i) => {
+      if (!order.includes(d.key)) order.splice(i ? order.indexOf(defs[i - 1].key) + 1 : 0, 0, d.key);
+    });
     this.order = order;
     this.hidden = (saved.hidden ?? []).filter((k): k is K => known.has(k));
     for (const [k, w] of Object.entries(saved.widths ?? {})) {

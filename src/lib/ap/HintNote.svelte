@@ -4,8 +4,10 @@
   // location is expanded: the In Logic list and map popups.
   import HintIcon from "@lucide/svelte/icons/message-circle-question-mark";
   import { HINT_STATUS_LABEL, itemClass, type HintView } from "./types";
+  import { opens, opensLabel } from "../ut/opens.svelte";
 
   let { hint }: { hint: HintView } = $props();
+  const n = $derived(opens.of(hint));
 </script>
 
 <div class="note">
@@ -13,6 +15,7 @@
     ><HintIcon size={13} aria-hidden="true" /> Hint{#if hint.status !== 0}<span class="tag">{HINT_STATUS_LABEL[hint.status] ?? hint.status}</span>{/if}</span
   >
   <p><span class={itemClass(hint.item_flags)}>{hint.item}</span> {hint.receiving_me ? "(yours)" : `for ${hint.receiving}`}</p>
+  {#if n}<p class="opens">{opensLabel(n, hint.receiving)}</p>{/if}
 </div>
 
 <style>
@@ -27,6 +30,9 @@
   }
   p {
     margin: var(--space-1) 0 0;
+  }
+  .opens {
+    color: var(--text-dim);
   }
   .head {
     display: flex;

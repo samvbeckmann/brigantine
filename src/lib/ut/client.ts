@@ -15,6 +15,8 @@ export interface UtClient {
   refresh(): Promise<void>;
   /** Slots only the relay follows (relaySlotId, negative) are asked of it. */
   explain(slot: number, location: number): Promise<Explanation>;
+  /** How many checks one more of an item would put in logic. */
+  opens(slot: number, item: string): Promise<number>;
   /** The player's position on one of the pack's maps (by index). */
   position(slot: number, map: number): Promise<PositionPoint[]>;
 }
@@ -27,6 +29,7 @@ const tauriClient: UtClient = {
   stop: () => invoke("ut_stop"),
   refresh: () => invoke("ut_refresh"),
   explain: (slot, location) => (slot < 0 ? relay.explain(slot, location) : invoke("ut_explain", { slot, location })),
+  opens: (slot, item) => invoke("ut_opens", { slot, item }),
   position: (slot, map) => invoke("ut_position", { slot, map }),
 };
 
@@ -44,6 +47,7 @@ const browserClient: UtClient = {
   refresh: async () => {},
   // The players' page has only the relay to ask.
   explain: (slot, location) => (slot < 0 ? relay.explain(slot, location) : unsupported()),
+  opens: unsupported,
   position: async () => [],
 };
 

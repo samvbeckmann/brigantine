@@ -118,11 +118,14 @@ type Belongings = { id: number; time: number; team: number; slot: number } & (
 type RelayEvent = RelayLine | Announcement | HistoryEvent | Belongings;
 
 type FromRelay =
-  | { type: "hello"; room: { id: number; seed: string; trimmed?: number | null }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; colors?: boolean; lists?: boolean }
+  | { type: "hello"; room: { id: number; seed: string; trimmed?: number | null }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; colors?: boolean; lists?: boolean; opens?: boolean }
   | { type: "events"; events: RelayEvent[]; more: boolean }
   | { type: "players"; players: RelayPlayer[] }
   | { type: "status"; status: RelayStatus }
   | { type: "logic"; team: number; slot: number; logic: RelayList | null }
+  /** Every slot's hinted items that would put checks in logic; the whole
+   *  list each time. */
+  | { type: "opens"; opens: { team: number; slot: number; items: Record<string, number> }[] }
   | { type: "explained"; id: number; result?: Explanation; error?: string }
   | { type: "error"; error: string; denied: boolean };
 
@@ -203,6 +206,10 @@ class RelayStore {
 
   /** This relay shares full logic lists, not only counts. */
   hasLists = $state(false);
+  /** This relay counts what hinted items would put in logic. */
+  hasOpens = $state(false);
+  /** Those counts, by relaySlotId, then item name; only the ones over 0. */
+  opens: Record<number, Record<string, number>> = $state.raw({});
   /** The room is long over, and the relay kept only its graph and stats. */
   trimmed = $state(false);
   /** Full logic, by relaySlotId, of the slots asked for with `show`; null
@@ -440,6 +447,8 @@ class RelayStore {
     this.#canAnnounce = false;
     this.hasColors = false;
     this.hasLists = false;
+    this.hasOpens = false;
+    this.opens = {};
     this.lists = {};
     this.status = null;
     this.error = null;
@@ -523,6 +532,8 @@ class RelayStore {
         this.#canAnnounce = m.announces ?? false;
         this.hasColors = m.colors ?? false;
         this.hasLists = m.lists ?? false;
+        this.hasOpens = m.opens ?? false;
+        if (!m.opens) this.opens = {};
         this.trimmed = !!m.room.trimmed;
         if (this.#shown.size) this.#watch();
         if (m.announces) for (const r of this.#reports.values()) this.#socket?.send(JSON.stringify(r));
@@ -539,6 +550,9 @@ class RelayStore {
         if ([...this.#shown.values()].some((ids) => ids.includes(id))) this.lists = { ...this.lists, [id]: m.logic && this.#list(id, m.logic) };
         break;
       }
+      case "opens":
+        this.opens = Object.fromEntries(m.opens.map((o) => [relaySlotId(o), o.items]));
+        break;
       case "explained": {
         const a = this.#asked.get(m.id);
         this.#asked.delete(m.id);

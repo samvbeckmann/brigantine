@@ -163,7 +163,7 @@ All routes are under `/v1`, over HTTPS only.
 | --- | --- | --- |
 | `GET /rooms/{room}` | room token | Summary: players, check counts, in-logic counts, deathlinks per player, goals, relay status |
 | `GET /rooms/{room}/events?since={id}&kinds=…&limit=…` | room token | Event history, paged by cursor |
-| `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`kinds`, and either `since` or `tail`, how many earlier feed lines; the other kinds come whole), so the token never appears in an address. After that the app can send `{"watch": [[team, slot], …]}` for full logic lists, now and on every change, and `{"explain": {id, team, slot, location}}` for why a check isn't in logic. A check's name is sent once per connection, then only its id |
+| `GET /rooms/{room}/live` | room token | WebSocket: the backlog, then live events. The first message carries the token and what to send (`kinds`, and either `since` or `tail`, how many earlier feed lines; the other kinds come whole), so the token never appears in an address. After that the app can send `{"watch": [[team, slot], …]}` for full logic lists, now and on every change, and `{"explain": {id, team, slot, location}}` for why a check isn't in logic. A check's name is sent once per connection, then only its id. It also gets `opens`: per slot, how many checks each hinted progression item would put in logic, sent whole whenever a count changes |
 | `/admin/…` | admin session | What the admin page does: `state`, `room`, `rooms`, `players`, `settings`, `logic`, `files`, `activity`. Requests that change something need the header `X-Brigantine: admin`, which other sites can't send |
 | `GET /health` | none | For monitoring |
 

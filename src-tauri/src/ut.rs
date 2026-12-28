@@ -110,6 +110,12 @@ pub async fn ut_explain(state: State<'_, AppState>, slot: SlotId, location: i64)
     answer(state.ut.explain(slot, location), EXPLAIN_TIMEOUT + Duration::from_secs(30)).await
 }
 
+/// How many checks one more of an item would put in logic for a slot.
+#[tauri::command]
+pub async fn ut_opens(state: State<'_, AppState>, slot: SlotId, item: String) -> Result<u64, CommandError> {
+    answer(state.ut.opens(slot, item), EXPLAIN_TIMEOUT + UPDATE_TIMEOUT).await
+}
+
 /// Where the slot's player is on one of the pack's maps (by index in the
 /// pack's maps), for worlds that publish it.
 #[tauri::command]

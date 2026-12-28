@@ -118,6 +118,7 @@ pub fn run() {
             update::update_check,
             update::update_install,
             ut::ut_explain,
+            ut::ut_opens,
             ut::ut_position,
             ut::ut_snapshot,
             ut::ut_install_bridge,

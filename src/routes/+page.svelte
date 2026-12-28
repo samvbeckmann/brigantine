@@ -12,6 +12,7 @@
   import { ap } from "$lib/ap/store.svelte";
   import { pack } from "$lib/pack/store.svelte";
   import { ut } from "$lib/ut/store.svelte";
+  import { opens } from "$lib/ut/opens.svelte";
   import { shell } from "$lib/shell.svelte";
   import { updates } from "$lib/updates.svelte";
   import "$lib/theme.css";
@@ -92,6 +93,7 @@
     });
     run(() => ap.start());
     run(() => ut.start());
+    opens.start();
     run(() => updates.start());
   });
 </script>

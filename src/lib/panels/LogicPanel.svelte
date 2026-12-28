@@ -29,6 +29,7 @@
   import { relay, relaySlotId } from "../relay/store.svelte";
   import Explain from "../ut/Explain.svelte";
   import HintNote from "../ap/HintNote.svelte";
+  import { opensMark } from "../ut/opens.svelte";
   import AskHint from "../ap/AskHint.svelte";
   import { prefs } from "../prefs.svelte";
   import Select from "../ui/Select.svelte";
@@ -535,6 +536,7 @@
                   excluded={l.excluded}
                   hint={l.hinted ? hintMark(l.id) : null}
                   itemFlags={hintAt.get(l.id)?.item_flags}
+                  opens={l.done ? null : opensMark(hintAt.get(l.id))}
                   open={explaining.has(l.id)}
                   ontoggle={hasDetails(l) ? () => (explaining.has(l.id) ? explaining.delete(l.id) : explaining.add(l.id)) : undefined}
                   skipped={l.skipped}

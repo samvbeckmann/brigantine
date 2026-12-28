@@ -6,6 +6,7 @@ Brigantine → bridge, each with an "id" echoed in the reply:
   {"cmd": "update", "key": K, "items": [[item, location, player, flags]...],
    "missing": [location ids], "hints": {location id: status}}
   {"cmd": "explain", "key": K, "location": location id}
+  {"cmd": "opens", "key": K, "item": item name}
   {"cmd": "untrack", "key": K}
   {"cmd": "position_key", "game", "slot", "team"}
   {"cmd": "position", "game", "map": map index, "value": data storage value}
@@ -557,6 +558,40 @@ class Bridge:
             "seconds": round(time.monotonic() - started, 3),
         }
 
+    # -- opens --------------------------------------------------------------
+
+    def opens(self, req: dict) -> dict:
+        """How many more missing locations would be in logic with one more of
+        an item, by the same steps as UT's update."""
+        from BaseClasses import ItemClassification, LocationProgressType
+
+        key = str(req["key"])
+        core = self.cores.get(key)
+        ret = self.results.get(key)
+        if core is None or ret is None or ret.state is None:
+            return {"ok": False, "error": "Universal Tracker has no results for this slot yet."}
+        mw, player = core.multiworld, core.player_id
+        started = time.monotonic()
+        try:
+            item = mw.create_item(req["item"], player)
+        except Exception:
+            return {"ok": False, "error": f"{req['item']} is not an item of this world."}
+        # The room's word that it is progression goes over the generated one.
+        item.classification |= ItemClassification.progression
+        state = ret.state.copy()
+        state.collect(item, True)
+        spots = list(mw.get_locations(player))
+        state.sweep_for_advancements(locations=[loc for loc in spots if not loc.address])
+        wanted = set(core.missing_locations) - set(core.locations_available) - set(core.ignored_locations)
+        count = 0
+        for loc in spots:
+            if not isinstance(loc.address, int) or loc.address not in wanted:
+                continue
+            if core.hide_excluded and loc.progress_type == LocationProgressType.EXCLUDED:
+                continue
+            count += bool(loc.can_reach(state))
+        return {"ok": True, "opens": count, "seconds": round(time.monotonic() - started, 3)}
+
     def handle(self, req: dict) -> dict:
         cmd = req.get("cmd")
         if cmd == "track":
@@ -567,6 +602,8 @@ class Bridge:
             return self.untrack(req)
         if cmd == "explain":
             return self.explain(req)
+        if cmd == "opens":
+            return self.opens(req)
         if cmd == "position_key":
             return self.position_key(req)
         if cmd == "position":

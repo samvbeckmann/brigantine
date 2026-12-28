@@ -265,7 +265,9 @@ impl Worker {
                     waiting.extend(others.into_iter().map(|(_, _, name)| name));
                     self.status.send_replace(Status::Following);
                     self.logic.set_room(room.id);
-                    up = Some((room.id, Recorder::new(&self.store, room.id, room.last_seen.is_some())?));
+                    let recorder = Recorder::new(&self.store, room.id, room.last_seen.is_some())?;
+                    self.logic.set_hinted(recorder.hinted());
+                    up = Some((room.id, recorder));
                 }
                 if let (Some((room, _)), Some(s)) = (&up, session.slot_view(id))
                     && let Some(player) = s.team.zip(s.slot)
@@ -282,6 +284,9 @@ impl Worker {
                 });
                 if changed && let Some(input) = session.ut_input(id) {
                     self.logic.update(input, news.picked_up);
+                }
+                if news.hints {
+                    self.logic.set_hinted(recorder.hinted());
                 }
                 for p in &news.goals {
                     if let Some((name, game)) = self.store.slot(*room, *p)? {

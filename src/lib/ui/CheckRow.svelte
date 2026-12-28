@@ -18,6 +18,7 @@
     name,
     hint = null,
     itemFlags,
+    opens = null,
     excluded = false,
     note = "",
     sub = false,
@@ -33,6 +34,8 @@
     hint?: { color: string; label: string } | null;
     /** The hinted item's classification, shown on the hint mark. */
     itemFlags?: number;
+    /** How many checks the hinted item would put in logic, and in words. */
+    opens?: { n: number; label: string } | null;
     excluded?: boolean;
     /** Dim text after the name, like "2/3 left". */
     note?: string;
@@ -63,6 +66,7 @@
     <!-- In the item type's color; the tooltip names it. -->
     <span class="hint-mark {itemClass(itemFlags)}" title="{hint.label} ({itemKind(itemFlags).toLowerCase()} item)"><HintIcon size={13} /></span>
   {:else if hint}<span class="hint-mark" style:color={hint.color} title={hint.label}><HintIcon size={13} /></span>{/if}
+  {#if hint && opens}<span class="opens" title={opens.label}>+{opens.n}</span>{/if}
   <span class="name">{name}</span>
   {#if note}<span class="note">{note}</span>{/if}
 {/snippet}
@@ -165,6 +169,13 @@
   }
   .excl-mark {
     color: var(--excluded);
+  }
+  .opens {
+    align-self: baseline;
+    flex: none;
+    margin-right: var(--space-2);
+    font-variant-numeric: tabular-nums;
+    color: var(--pin-normal);
   }
   .name {
     align-self: baseline;

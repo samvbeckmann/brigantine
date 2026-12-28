@@ -4,16 +4,16 @@
 //! (no apworld or YAML here, or logic turned off on a small machine), the
 //! apps of the people playing send what they worked out themselves.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use brigantine_ap::{SlotId, UtInput};
 use brigantine_ut::{Host, RunState, SlotLogic, UtManager, UtSnapshot, UtStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
 use crate::config::LogicConfig;
 use crate::discord::{Notice, Notices};
@@ -22,6 +22,12 @@ use crate::worker::now_ms;
 
 /// After the bridge fails, how long until it is started again.
 const RESTART: [Duration; 3] = [Duration::from_secs(60), Duration::from_secs(300), Duration::from_secs(1800)];
+
+/// Lets a burst of items or hints settle before trying the hinted items.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// Per player, the progression items hinted for them and not found yet.
+pub type Hinted = HashMap<Player, BTreeSet<String>>;
 
 /// A slot's logic from an app, over its live socket.
 #[derive(Debug, Clone, Deserialize)]
@@ -67,6 +73,34 @@ struct Inputs {
     working: HashMap<SlotId, (Player, bool, usize)>,
     /// The latest result per player, numbered so readers can tell what is new.
     lists: HashMap<Player, (u64, Arc<SlotLogic>)>,
+    hinted: Hinted,
+    /// How many checks each hinted item would put in logic, and the number
+    /// of the list that was worked out with.
+    opens: BTreeMap<Player, BTreeMap<String, (u64, u64)>>,
+}
+
+impl Inputs {
+    /// A hinted item whose count is missing or from before the latest list.
+    fn next_to_try(&self) -> Option<(Player, u64, String)> {
+        self.hinted.iter().find_map(|(player, items)| {
+            let (rev, _) = self.lists.get(player).filter(|(_, l)| l.ok)?;
+            let known = self.opens.get(player);
+            let item = items.iter().find(|i| known.and_then(|k| k.get(*i)).is_none_or(|(r, _)| r != rev))?;
+            Some((*player, *rev, item.clone()))
+        })
+    }
+
+    /// The counts worth showing. One from before the latest list stays until
+    /// its new one is there.
+    fn opens_json(&self) -> Value {
+        let slots = self.opens.iter().filter_map(|(player, counts)| {
+            let hinted = self.hinted.get(player)?;
+            self.lists.get(player).filter(|(_, l)| l.ok)?;
+            let items: BTreeMap<_, _> = counts.iter().filter(|(i, (_, n))| *n > 0 && hinted.contains(*i)).map(|(i, (_, n))| (i, n)).collect();
+            (!items.is_empty()).then(|| json!({"team": player.0, "slot": player.1, "items": items}))
+        });
+        slots.collect()
+    }
 }
 
 struct RelayHost {
@@ -79,6 +113,10 @@ struct RelayHost {
     /// Explaining keeps the bridge busy for seconds, so one at a time: slots
     /// that changed meanwhile then get their turn in between.
     explaining: Semaphore,
+    /// Goes off when a list or the hinted items change.
+    try_items: Notify,
+    /// Goes off when the counts to show may have changed.
+    opened: Arc<watch::Sender<()>>,
 }
 
 impl RelayHost {
@@ -88,6 +126,47 @@ impl RelayHost {
         let rev = *self.changed.borrow() + 1;
         f(&mut i, rev);
         self.changed.send_replace(rev);
+        drop(i);
+        self.try_items.notify_one();
+    }
+
+    /// Tries the hinted items, one at a time, whenever something changed.
+    async fn count_opens(self: Arc<Self>) {
+        loop {
+            self.try_items.notified().await;
+            tokio::time::sleep(SETTLE).await;
+            loop {
+                let (room, next) = {
+                    let i = self.inputs.lock().unwrap();
+                    (i.room, i.next_to_try())
+                };
+                let Some((player, rev, item)) = next else { break };
+                let started = Instant::now();
+                let answer = self.ut.opens(ut_id(player), item.clone());
+                // Everything else goes first, which can be a whole generation.
+                let n = match tokio::task::spawn_blocking(move || answer.recv_timeout(brigantine_ut::EXPLAIN_TIMEOUT)).await {
+                    Ok(Ok(Ok(n))) => n,
+                    // Not an item this world can make, say.
+                    Ok(Ok(Err(e))) => {
+                        log::debug!("could not try {item} for slot {}: {e}", player.1);
+                        0
+                    }
+                    // Asked again after the next change.
+                    _ => break,
+                };
+                {
+                    let mut i = self.inputs.lock().unwrap();
+                    if i.room == room {
+                        i.opens.entry(player).or_default().insert(item, (rev, n));
+                    }
+                }
+                self.opened.send_replace(());
+                // Leaves a slow world's machine at least half the time.
+                tokio::time::sleep(started.elapsed().min(Duration::from_secs(5))).await;
+            }
+            // Also when nothing was tried: a list or a hint may be gone.
+            self.opened.send_replace(());
+        }
     }
 }
 
@@ -145,6 +224,7 @@ pub struct Logic {
     tx: mpsc::UnboundedSender<Msg>,
     /// Kept here too: with logic off, readers wait on it for nothing.
     changed: Arc<watch::Sender<u64>>,
+    opened: Arc<watch::Sender<()>>,
 }
 
 impl Logic {
@@ -162,6 +242,33 @@ impl Logic {
     pub fn list(&self, room: i64, player: Player) -> Option<(u64, Arc<SlotLogic>)> {
         let i = self.host.as_ref()?.inputs.lock().unwrap();
         (i.room == Some(room)).then(|| i.lists.get(&player).cloned())?
+    }
+
+    /// Which progression items are hinted and not found yet.
+    pub fn set_hinted(&self, hinted: Hinted) {
+        let Some(h) = &self.host else { return };
+        {
+            let mut i = h.inputs.lock().unwrap();
+            i.opens.retain(|p, counts| {
+                counts.retain(|item, _| hinted.get(p).is_some_and(|items| items.contains(item)));
+                !counts.is_empty()
+            });
+            i.hinted = hinted;
+        }
+        h.try_items.notify_one();
+    }
+
+    /// Goes off when `opens` may have changed.
+    pub fn opens_changes(&self) -> watch::Receiver<()> {
+        self.opened.subscribe()
+    }
+
+    /// How many checks each hinted item would put in logic, per slot, if
+    /// this is the room followed. Items that open nothing are left out.
+    pub fn opens(&self, room: i64) -> Value {
+        let Some(h) = &self.host else { return json!([]) };
+        let i = h.inputs.lock().unwrap();
+        if i.room == Some(room) { i.opens_json() } else { json!([]) }
     }
 
     /// Why one of a slot's checks is or is not in logic.
@@ -256,6 +363,7 @@ impl Logic {
 pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: mpsc::UnboundedSender<(Player, String)>) -> Logic {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let changed = Arc::new(watch::Sender::new(0));
+    let opened = Arc::new(watch::Sender::new(()));
     let host = config.enabled.then(|| {
         let host = Arc::new(RelayHost {
             dir: config.archipelago_dir.clone(),
@@ -264,12 +372,15 @@ pub fn start(config: &LogicConfig, store: Store, notices: Notices, chat: mpsc::U
             tx: tx.clone(),
             changed: changed.clone(),
             explaining: Semaphore::new(1),
+            try_items: Notify::new(),
+            opened: opened.clone(),
         });
         prepare(&host.dir);
         host.ut.start_worker(Arc::new(HostRef(host.clone())));
+        tokio::spawn(host.clone().count_opens());
         host
     });
-    let logic = Logic { host: host.clone(), tx, changed };
+    let logic = Logic { host: host.clone(), tx, changed, opened };
     let mut book = Book::new(store, notices, Some(chat));
     tokio::spawn(async move {
         let mut failures = 0;
@@ -479,6 +590,32 @@ mod tests {
     fn events(b: &Book, kind: &str) -> Vec<Value> {
         let q = EventQuery { kinds: vec![kind.into()], limit: 99, ..Default::default() };
         b.store.events(b.room.unwrap(), &q).unwrap().into_iter().map(|e| e.data).collect::<Vec<_>>()
+    }
+
+    #[test]
+    fn tries_hinted_items_again_after_each_list() {
+        const BEN: Player = (0, 2);
+        let mut i = Inputs { hinted: [(ANA, ["Bow", "Hook"].map(String::from).into())].into(), ..Default::default() };
+        // Nothing to try them with yet.
+        assert_eq!(i.next_to_try(), None);
+        i.lists.insert(ANA, (1, Arc::new(logic(&[1], &[]))));
+        i.lists.insert(BEN, (2, Arc::new(logic(&[1], &[]))));
+        assert_eq!(i.next_to_try(), Some((ANA, 1, "Bow".into())));
+        i.opens.entry(ANA).or_default().insert("Bow".into(), (1, 3));
+        assert_eq!(i.next_to_try(), Some((ANA, 1, "Hook".into())));
+        i.opens.entry(ANA).or_default().insert("Hook".into(), (1, 0));
+        assert_eq!(i.next_to_try(), None);
+        assert_eq!(i.opens_json(), json!([{"team": 0, "slot": 1, "items": {"Bow": 3}}]));
+        // A new list: the old count stays until it is counted again.
+        i.lists.insert(ANA, (3, Arc::new(logic(&[1, 2], &[]))));
+        assert_eq!(i.next_to_try(), Some((ANA, 3, "Bow".into())));
+        assert_eq!(i.opens_json()[0]["items"]["Bow"], 3);
+        // Not for an item that is found, or a slot with no logic any more.
+        i.hinted.get_mut(&ANA).unwrap().remove("Bow");
+        assert_eq!(i.opens_json(), json!([]));
+        i.hinted.get_mut(&ANA).unwrap().insert("Bow".into());
+        i.lists.insert(ANA, (4, Arc::new(SlotLogic::default())));
+        assert_eq!((i.next_to_try(), i.opens_json()), (None, json!([])));
     }
 
     #[test]

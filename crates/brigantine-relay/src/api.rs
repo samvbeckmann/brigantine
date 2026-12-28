@@ -279,7 +279,7 @@ impl Api {
     async fn hello(&self, room: &Room) -> Result<Value, ApiError> {
         let players = self.players(room.id).await?;
         // `now` lets the app correct for a clock that differs from ours.
-        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms(), "announces": true, "colors": true, "lists": self.logic.has_lists()}))
+        Ok(json!({"room": room, "status": self.status_of(room), "players": *players, "now": now_ms(), "announces": true, "colors": true, "lists": self.logic.has_lists(), "opens": self.logic.has_lists()}))
     }
 }
 
@@ -351,6 +351,11 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
 
     let mut watched = Watched::default();
     let mut lists = api.logic.list_changes();
+    let mut opened = api.logic.opens_changes();
+    let mut opens = api.logic.opens(room.id);
+    if api.logic.has_lists() {
+        send(socket, &json!({"type": "opens", "opens": opens})).await?;
+    }
     let (answers, mut answered) = mpsc::channel::<Value>(MAX_ASKED);
     let mut asked = 0;
     let mut colors = 0;
@@ -394,6 +399,14 @@ async fn serve(api: &Api, id: i64, socket: &mut WebSocket) -> Result<(), Gone> {
                     r.map_err(|_| None)?;
                     for v in watched.news(|p| api.logic.list(room.id, p)) {
                         send(socket, &v).await?;
+                    }
+                }
+                r = opened.changed() => {
+                    r.map_err(|_| None)?;
+                    let now = api.logic.opens(room.id);
+                    if now != opens {
+                        opens = now;
+                        send(socket, &json!({"type": "opens", "opens": opens})).await?;
                     }
                 }
                 Some(v) = answered.recv() => {

@@ -11,6 +11,7 @@ use brigantine_ap::session::{HintView, MessageKind, Part, ReceivedView, RoomView
 use brigantine_ap::{ConnEvent, Session, SlotId, TrackerEvent, UiEvent, protocol::ServerMessage};
 use serde_json::{Value, json};
 
+use crate::logic::Hinted;
 use crate::store::{HintKey, Known, Player, Store};
 
 /// Tags the relay logs in with. Deaths reach every login; the session
@@ -28,6 +29,8 @@ pub struct News {
     pub picked_up: bool,
     /// Players who reached their goal.
     pub goals: Vec<Player>,
+    /// Hints are new, found, or have another status.
+    pub hints: bool,
 }
 
 pub struct Recorder {
@@ -79,7 +82,7 @@ impl Recorder {
                 }
                 UiEvent::Hints { hints, .. } => {
                     if let Some(p) = player {
-                        self.hints(store, p, hints, late, now)?;
+                        news.hints |= self.hints(store, p, hints, late, now)?;
                     }
                 }
                 UiEvent::Room(room) => news.goals.extend(self.goals(store, room, late, now)?),
@@ -137,8 +140,8 @@ impl Recorder {
     }
 
     /// Records hints that are new or changed (found, or another status). A
-    /// hint reaches both the finder's and the receiver's login.
-    fn hints(&mut self, store: &Store, p: Player, hints: &[HintView], late: bool, now: i64) -> Result<()> {
+    /// hint reaches both the finder's and the receiver's login. Whether any were.
+    fn hints(&mut self, store: &Store, p: Player, hints: &[HintView], late: bool, now: i64) -> Result<bool> {
         let mut list = Vec::new();
         for h in hints {
             let hint = json!({
@@ -153,9 +156,21 @@ impl Recorder {
             }
         }
         if list.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        store.add_event(self.room, now, "hint", Some(p), &event_data(list, late)).map(|_| ())
+        store.add_event(self.room, now, "hint", Some(p), &event_data(list, late)).map(|_| true)
+    }
+
+    /// Per player, the progression items hinted for them and not found yet.
+    pub fn hinted(&self) -> Hinted {
+        let mut out = Hinted::new();
+        for ((team, _, _), h) in &self.hints {
+            let progression = h["flags"].as_i64().unwrap_or(0) & 1 != 0;
+            if progression && h["found"] != json!(true) && let (Some(to), Some(item)) = (h["to"].as_i64(), h["item"].as_str()) {
+                out.entry((*team, to)).or_default().insert(item.to_owned());
+            }
+        }
+        out
     }
 
     /// Records goals not seen before; returns those worth telling people.
@@ -289,8 +304,12 @@ mod tests {
         assert_eq!(count(&store), 1);
         // After a restart only the change is news.
         let mut r = Recorder::new(&store, room, true).unwrap();
+        assert_eq!(r.hinted()[&(0, 1)].len(), 1);
         r.hints(&store, (0, 1), &[hint(7, true), hint(8, false)], false, 3).unwrap();
-        assert_eq!(count(&store), 2);
+        assert_eq!(r.hinted().len(), 1);
+        r.hints(&store, (0, 1), &[hint(8, true)], false, 4).unwrap();
+        assert!(r.hinted().is_empty());
+        assert_eq!(count(&store), 3);
         let last = &store.recent(room, 1).unwrap()[0].data;
         assert_eq!((last["list"].as_array().unwrap().len(), &last["list"][0]["found"]), (1, &json!(true)));
         assert_eq!(store.hints(room).unwrap().len(), 2);

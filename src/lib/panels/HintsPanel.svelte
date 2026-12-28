@@ -4,6 +4,7 @@
   // a hint's status (priority, avoid, …) from the status column. Columns can
   // be resized, hidden and reordered. The relay's web page shows the room's
   // hints from the relay, as a list where a table would not fit.
+  // Opens says how many checks an item would put in logic for its receiver.
   // A mark before each location says whether its finder can get it now, from
   // this app's logic for that slot or else the relay's.
   import { onDestroy, untrack } from "svelte";
@@ -19,19 +20,23 @@
   import { webTracker } from "../overview/store.svelte";
   import { relay, relaySlotId } from "../relay/store.svelte";
   import { ut } from "../ut/store.svelte";
+  import { opens, opensLabel } from "../ut/opens.svelte";
   import StateIcon, { STATE_LABEL } from "../ui/StateIcon.svelte";
   import { HINT_STATUS, HINT_STATUS_LABEL, ITEM_FLAGS, itemClass, type HintView, type SlotId } from "../ap/types";
 
-  type Col = "item" | "receiving" | "location" | "finding" | "entrance" | "status";
+  type Col = "item" | "opens" | "receiving" | "location" | "finding" | "entrance" | "status";
   const layout = new ColumnLayout<Col>("hints", [
     { key: "item", label: "Item", width: 190 },
+    { key: "opens", label: "Opens", width: 70 },
     { key: "receiving", label: "Receiving", width: 110 },
     { key: "location", label: "Location", width: 230 },
     { key: "finding", label: "Finding", width: 110 },
     { key: "entrance", label: "Entrance", width: 120 },
     { key: "status", label: "Status", width: 120, min: 90 },
   ]);
-  const cols = $derived(layout.visible());
+  // The web page has only the relay's counts, and an older one has none.
+  const shown = (k: Col) => k !== "opens" || !relay.alone || relay.hasOpens;
+  const cols = $derived(layout.visible(shown));
 
   // Unfound, wanted hints first when sorting by status.
   const STATUS_ORDER: Record<number, number> = { 30: 0, 0: 1, 10: 2, 20: 3, 40: 4 };
@@ -110,7 +115,7 @@
 
   let rows = $derived.by(() => {
     const needle = filter.trim().toLowerCase();
-    const list = all.map((r) => ({ ...r, level: levelOf(r.hint, r.slot) })).filter(
+    const list = all.map((r) => ({ ...r, level: levelOf(r.hint, r.slot), opens: opens.of(r.hint) })).filter(
       ({ hint: h, level }) =>
         (!hideFound || !h.found) &&
         (!onlyIn || level === "in") &&
@@ -121,7 +126,9 @@
         ? String(STATUS_ORDER[h.status] ?? 9)
         : sortBy === "item"
           ? `${importance(h.item_flags)}${h.item.toLowerCase()}`
-          : String(h[sortBy]).toLowerCase();
+          : sortBy === "opens"
+            ? String(opens.of(h)).padStart(5, "0")
+            : String(h[sortBy]).toLowerCase();
     const reach = (l?: Level) => (l ? LEVEL_ORDER[l] : 3);
     list.sort((a, b) => sortKey(a.hint).localeCompare(sortKey(b.hint)) * (asc ? 1 : -1) || reach(a.level) - reach(b.level) || a.hint.item.localeCompare(b.hint.item));
     return list;
@@ -132,7 +139,8 @@
     if (sortBy === col) asc = !asc;
     else {
       sortBy = col;
-      asc = true;
+      // The most first.
+      asc = col !== "opens";
     }
   }
 
@@ -153,9 +161,15 @@
   {#if level}<span class="mark {level}" role="img" aria-label={STATE_LABEL[level]} title="{STATE_LABEL[level]} for {h.finding}"><StateIcon kind={level} /></span>{/if}
 {/snippet}
 
-{#snippet cell(c: Col, h: HintView, slot: SlotId, level: Level | undefined)}
+{#snippet more(h: HintView, n: number)}
+  {#if n}<span class="opens" title={opensLabel(n, h.receiving)}>+{n}</span>{/if}
+{/snippet}
+
+{#snippet cell(c: Col, h: HintView, slot: SlotId, level: Level | undefined, n: number)}
   {#if c === "item"}
     <td class={itemClass(h.item_flags)}>{h.item}</td>
+  {:else if c === "opens"}
+    <td>{@render more(h, n)}</td>
   {:else if c === "receiving"}
     <td><span class="player" class:me={h.receiving_me}>{h.receiving}</span></td>
   {:else if c === "location"}
@@ -199,9 +213,9 @@
   {#if error}<p class="error">{error}</p>{/if}
   {#if narrow}
     <ul class="scroll rows">
-      {#each rows as { hint: h, level } (key(h))}
+      {#each rows as { hint: h, level, opens: n } (key(h))}
         <li class:found={h.found}>
-          <div class="top"><span><span class="player" class:me={h.receiving_me}>{h.receiving}'s</span> <span class={itemClass(h.item_flags)}>{h.item}</span></span>{#if h.status !== HINT_STATUS.unspecified}<span class="status s{h.status}">{HINT_STATUS_LABEL[h.status] ?? h.status}</span>{/if}</div>
+          <div class="top"><span><span class="player" class:me={h.receiving_me}>{h.receiving}'s</span> <span class={itemClass(h.item_flags)}>{h.item}</span> {@render more(h, n)}</span>{#if h.status !== HINT_STATUS.unspecified}<span class="status s{h.status}">{HINT_STATUS_LABEL[h.status] ?? h.status}</span>{/if}</div>
           <div class="sub">
             <span class="player" class:me={h.finding_me}>{h.finding}'s</span> {@render mark(h, level)}{h.location}{h.entrance ? ` (${h.entrance})` : ""}
           </div>
@@ -212,7 +226,7 @@
     </ul>
   {:else}
   <div class="scroll">
-    <table class="cols" style:min-width="{layout.total()}px">
+    <table class="cols" style:min-width="{layout.total(shown)}px">
       <colgroup>
         {#each cols as c (c.key)}<col style:width="{layout.width(c.key)}px" />{/each}
         <col />
@@ -224,7 +238,7 @@
               <button
                 class="sort"
                 onclick={() => sort(c.key)}
-                title={c.key === "item" ? "Sort by importance (progression, useful, filler, trap), then name" : `Sort by ${c.label.toLowerCase()}`}
+                title={c.key === "item" ? "Sort by importance (progression, useful, filler, trap), then name" : c.key === "opens" ? "Checks the item would put in logic. Sort by how many" : `Sort by ${c.label.toLowerCase()}`}
                 ><span class="th-label">{c.label}{#if sortBy === c.key}{#if asc}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}{/if}</span></button
               >
               <span
@@ -242,9 +256,9 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as { hint: h, slot, level } (key(h))}
+        {#each rows as { hint: h, slot, level, opens: n } (key(h))}
           <tr class:found={h.found}>
-            {#each cols as c (c.key)}{@render cell(c.key, h, slot, level)}{/each}
+            {#each cols as c (c.key)}{@render cell(c.key, h, slot, level, n)}{/each}
             <td></td>
           </tr>
         {:else}
@@ -268,6 +282,7 @@
     white-space: nowrap;
   }
   .doable,
+  .opens,
   .mark.in {
     color: var(--pin-normal);
   }

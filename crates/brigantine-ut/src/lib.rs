@@ -159,6 +159,13 @@ enum Job {
         location: i64,
         reply: mpsc::Sender<Result<Value, String>>,
     },
+    /// How many checks one more of an item would put in logic, answered on
+    /// `reply`.
+    Opens {
+        slot: SlotId,
+        item: String,
+        reply: mpsc::Sender<Result<u64, String>>,
+    },
     /// The slot (re)connected: its data storage watches start over.
     Connected(SlotId),
     /// A data storage value the slot's connection reported.
@@ -290,6 +297,14 @@ impl UtManager {
     pub fn explain(&self, slot: SlotId, location: i64) -> mpsc::Receiver<Result<Value, String>> {
         let (reply, rx) = mpsc::channel();
         self.send(Job::Explain { slot, location, reply });
+        rx
+    }
+
+    /// How many more checks would be in logic if the slot had one more of an
+    /// item. Everything else waiting goes first, so ask one at a time.
+    pub fn opens(&self, slot: SlotId, item: String) -> mpsc::Receiver<Result<u64, String>> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Job::Opens { slot, item, reply });
         rx
     }
 
@@ -514,16 +529,28 @@ impl Worker {
     }
 
     fn explain(&mut self, slot: SlotId, location: i64) -> Result<Value, String> {
+        let req = json!({"cmd": "explain", "key": slot.to_string(), "location": location});
+        self.ask(slot, req, EXPLAIN_TIMEOUT, "Universal Tracker could not explain this location.")
+    }
+
+    fn opens(&mut self, slot: SlotId, item: &str) -> Result<u64, String> {
+        let req = json!({"cmd": "opens", "key": slot.to_string(), "item": item});
+        let r = self.ask(slot, req, UPDATE_TIMEOUT, "Universal Tracker could not try this item.")?;
+        r["opens"].as_u64().ok_or_else(|| "The bridge gave no count.".into())
+    }
+
+    /// Asks the bridge about a tracked slot; `failed` is the error when it
+    /// gives none of its own.
+    fn ask(&mut self, slot: SlotId, req: Value, timeout: Duration, failed: &str) -> Result<Value, String> {
         if !self.tracked.contains_key(&slot) {
             return Err("Universal Tracker is not tracking this slot.".into());
         }
         let Some(bridge) = self.bridge.as_mut() else {
             return Err("Universal Tracker is not running.".into());
         };
-        let req = json!({"cmd": "explain", "key": slot.to_string(), "location": location});
-        match bridge.request(req, EXPLAIN_TIMEOUT) {
+        match bridge.request(req, timeout) {
             Ok(r) if r["ok"] == json!(true) => Ok(r),
-            Ok(r) => Err(r["error"].as_str().unwrap_or("Universal Tracker could not explain this location.").to_owned()),
+            Ok(r) => Err(r["error"].as_str().unwrap_or(failed).to_owned()),
             Err(e) => {
                 self.fail_bridge(e.clone());
                 Err(e)
@@ -542,6 +569,7 @@ impl Worker {
             let mut dirty = BTreeSet::new();
             let mut explains = Vec::new();
             let mut positions = Vec::new();
+            let mut opens = Vec::new();
             for job in jobs {
                 match job {
                     Job::Dirty(id) => {
@@ -570,6 +598,7 @@ impl Worker {
                         self.refresh();
                     }
                     Job::Explain { slot, location, reply } => explains.push((slot, location, reply)),
+                    Job::Opens { slot, item, reply } => opens.push((slot, item, reply)),
                     Job::Connected(id) => self.forget_position(id),
                     Job::Stored { slot, key, value } => self.stored(slot, &key, value),
                     Job::Position { slot, map, reply } => positions.push((slot, map, reply)),
@@ -584,6 +613,9 @@ impl Worker {
             }
             for (slot, map, reply) in positions {
                 let _ = reply.send(self.position(slot, map));
+            }
+            for (slot, item, reply) in opens {
+                let _ = reply.send(self.opens(slot, &item));
             }
         }
         self.stop();

@@ -21,6 +21,7 @@
   import type { PositionPoint } from "../ut/types";
   import Explain from "../ut/Explain.svelte";
   import HintNote from "../ap/HintNote.svelte";
+  import { opensMark } from "../ut/opens.svelte";
   import AskHint from "../ap/AskHint.svelte";
   import { hintOnOwn } from "../ap/types";
   import { type StateKind } from "../ui/StateIcon.svelte";
@@ -577,6 +578,7 @@
     {name}
     {hint}
     itemFlags={hintOf(l.id)?.item_flags}
+    opens={opensMark(hintOf(l.id))}
     excluded={excluded.has(l.id)}
     {note}
     {sub}
