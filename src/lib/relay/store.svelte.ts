@@ -66,6 +66,15 @@ interface Announcement {
   data: { new: number };
 }
 
+/** "Mal is in go mode", from the relay. */
+interface GoMode {
+  id: number;
+  time: number;
+  team: number;
+  slot: number;
+  kind: "go";
+}
+
 interface RelayLine {
   id: number;
   time: number;
@@ -115,7 +124,7 @@ type Belongings = { id: number; time: number; team: number; slot: number } & (
   | { kind: "hint"; data: { list: RelayHint[] } }
 );
 
-type RelayEvent = RelayLine | Announcement | HistoryEvent | Belongings;
+type RelayEvent = RelayLine | Announcement | GoMode | HistoryEvent | Belongings;
 
 type FromRelay =
   | { type: "hello"; room: { id: number; seed: string; trimmed?: number | null }; status: RelayStatus; players: RelayPlayer[]; now: number; announces?: boolean; colors?: boolean; lists?: boolean; opens?: boolean }
@@ -167,6 +176,16 @@ export function parseLink(link: string): { socket: string; token: string } | nul
   if (!m) return null;
   const [, scheme, host, path, room, token] = m;
   return { socket: `${scheme.toLowerCase() === "https" ? "wss" : "ws"}://${host}${path}/v1/rooms/${room}/live`, token };
+}
+
+/** The feed's line for a player entering go mode. */
+export function goAnnouncement(player: string, me: boolean): Part[] {
+  return [
+    { type: "player", text: player, me },
+    { type: "text", text: " is in " },
+    { type: "color", text: "go mode", color: "bold" },
+    { type: "text", text: "!" },
+  ];
 }
 
 /** The feed's line for a pickup that put `added` checks in logic. */
@@ -484,7 +503,7 @@ class RelayStore {
     }
     this.#socket = s;
     this.#listen();
-    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "check", "deathlink", "goal", "gap", "logic", "hint", ...(this.alone ? ["item"] : [])] }));
+    s.onopen = () => s.send(JSON.stringify({ token: link.token, since: this.#cursor, tail: BACKLOG, kinds: ["message", "announce", "go", "check", "deathlink", "goal", "gap", "logic", "hint", ...(this.alone ? ["item"] : [])] }));
     s.onmessage = (m) => {
       if (s !== this.#socket) return;
       this.#listen();
@@ -578,9 +597,9 @@ class RelayStore {
     for (const e of events) {
       const time = e.time + this.#skew;
       if (e.kind === "message") this.#fresh.push({ ...e, time });
-      else if (e.kind === "announce") {
+      else if (e.kind === "announce" || e.kind === "go") {
         const p = this.players.find((p) => p.team === e.team && p.slot === e.slot);
-        if (p) said.push({ id: e.id, time, kind: "message", data: { kind: "logic", parts: announcement(p.name, e.data.new, false) } });
+        if (p) said.push({ id: e.id, time, kind: "message", data: { kind: "logic", parts: e.kind === "go" ? goAnnouncement(p.name, false) : announcement(p.name, e.data.new, false) } });
       } else if (e.kind === "item") {
         items ??= { ...this.#items };
         const id = relaySlotId(e);

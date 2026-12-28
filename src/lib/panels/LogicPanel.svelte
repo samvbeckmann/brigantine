@@ -12,17 +12,16 @@
   import InLogicIcon from "@lucide/svelte/icons/circle-check";
   import BreakIcon from "@lucide/svelte/icons/circle-exclamation-point";
   import OutIcon from "@lucide/svelte/icons/ban";
-  import GoalIcon from "@lucide/svelte/icons/trophy";
   import SkipIcon from "@lucide/svelte/icons/circle-chevron-right";
+  import { levelStand, openChecks, utLevels, type OpenCheck, type Stand } from "../checks";
   import { skips } from "../skips.svelte";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import FilterCards from "../ui/FilterCards.svelte";
   import Count from "../ui/Count.svelte";
+  import GoIcon from "../ui/GoIcon.svelte";
   import { ownTaps } from "../ui/ownTaps";
   import { ap } from "../ap/store.svelte";
   import { pack } from "../pack/store.svelte";
-  import { packClient } from "../pack/client";
-  import { Level, type PackLocationLevels } from "../pack/types";
   import PackExplain from "../pack/PackExplain.svelte";
   import { ut } from "../ut/store.svelte";
   import type { UtLocation } from "../ut/types";
@@ -64,8 +63,7 @@
   let showChecked = $state(false);
   /** List checks the user skipped, grayed with the skip mark. */
   let showSkipped = $state(true);
-  /** The location whose explanation is open. */
-  // Open rows: any number can be open at once.
+  /** The locations whose details are open: any number at once. */
   const explaining = new SvelteSet<number>();
   /** Whether opening a row would show anything: its hint, a note, why it is
    *  not in logic, or the button to ask for a hint. Rows with nothing to
@@ -123,41 +121,17 @@
   const canCompare = $derived(
     slotId !== null && slotId === pack.bound && !!result?.ok && (pack.logic?.mapped_locations ?? 0) > 0,
   );
-  let packLocs: PackLocationLevels | null = $state(null);
+  const usesPack = $derived(packMode || canCompare);
   $effect(() => {
-    if (!packMode && !canCompare) {
-      packLocs = null;
-      return;
-    }
-    // Ask again whenever the pack's state changes.
-    void pack.levels;
-    void pack.items;
-    void result;
-    void pack.sections;
-    void pack.highlights;
-    let stale = false;
-    packClient.locationLevels().then(
-      (r) => {
-        if (!stale) packLocs = r;
-      },
-      () => {},
-    );
-    return () => (stale = true);
+    if (usesPack) return pack.useRated();
   });
+  const packLocs = $derived(usesPack ? pack.rated : null);
 
+  const stands = (levels: Iterable<[number, number]>) => new Map([...levels].map(([id, level]) => [id, levelStand(level)]));
   /** Universal Tracker's standing for each unchecked location. */
-  const utStand = $derived.by(() => {
-    const m = new Map<number, Stand>();
-    for (const l of result?.locations ?? []) m.set(l.id, l.glitched ? "break" : "in");
-    for (const l of result?.out_of_logic ?? []) m.set(l.id, "out");
-    return m;
-  });
+  const utStand = $derived(stands(utLevels(result)));
   /** The pack's own standing for each unchecked location it maps. */
-  const packStand = $derived.by(() => {
-    const m = new Map<number, Stand>();
-    for (const p of packLocs?.locations ?? []) m.set(p.id, packLevelStand(p.level));
-    return m;
-  });
+  const packStand = $derived(stands((packLocs?.locations ?? []).map((p) => [p.id, p.level])));
   /** Where the two logics disagree: location id → [UT's, the pack's]. */
   const rawDiffs = $derived.by(() => {
     const m = new Map<number, [Stand | null, Stand | null]>();
@@ -184,52 +158,15 @@
     return () => clearTimeout(t);
   });
 
-  function packLevelStand(level: number): Stand {
-    if (level === Level.SequenceBreak || level === Level.Partial) return "break";
-    if (level === Level.None || level === Level.Inspect) return "out";
-    return "in";
-  }
-
   /** Every unchecked location with its standing, from the map's logic. */
   const entries = $derived.by((): Entry[] => [...marked, ...doneEntries]);
   /** Checked locations, from Universal Tracker, which knows their regions. */
   const doneEntries = $derived(
     (result?.checked ?? []).map((l): Entry => ({ ...l, glitched: false, hinted: false, out: false, done: true })),
   );
-  const openEntries = $derived.by((): Entry[] => {
-    const sections = new Map((packLocs?.locations ?? []).map((p) => [p.id, p.section]));
-    if (!packMode) {
-      return [
-        ...(result?.locations ?? []).map((l) => ({ ...l, out: false, section: sections.get(l.id) })),
-        // The pack's own sequence breaks stay, as on the map.
-        ...(result?.out_of_logic ?? []).map((l) => {
-          const brk = slotId === pack.bound && packStand.get(l.id) === "break";
-          return { ...l, out: !brk, glitched: brk, section: sections.get(l.id) };
-        }),
-      ];
-    }
-    // UT, when it runs, still knows each location's region.
-    const fromUt = new Map([...(result?.locations ?? []), ...(result?.out_of_logic ?? [])].map((l) => [l.id, l]));
-    const list: Entry[] = (packLocs?.locations ?? []).map((p) => {
-      const u = fromUt.get(p.id);
-      return {
-        id: p.id,
-        name: p.name,
-        region: u?.region || p.group,
-        glitched: p.level === Level.SequenceBreak || p.level === Level.Partial,
-        hinted: p.hinted || !!u?.hinted,
-        excluded: !!u?.excluded,
-        out: p.level === Level.None || p.level === Level.Inspect,
-        section: p.section,
-      };
-    });
-    // Locations the pack has no section for still differ, so list them
-    // when looking at differences.
-    if (onlyDiff) {
-      for (const u of fromUt.values()) if (!packStand.has(u.id)) list.push({ ...u, glitched: false, out: true, unmapped: true });
-    }
-    return list;
-  });
+  // Locations the pack has no section for still differ, so list them when
+  // looking at differences.
+  const openEntries = $derived<Entry[]>(openChecks(result, packLocs, { byPack: packMode, unmapped: onlyDiff }));
   /** The unchecked ones, with the user's skips marked. */
   const marked = $derived(openEntries.map((l) => (skips.has(slotId, l.id) ? { ...l, skipped: true } : l)));
   /** The chosen slot, while it is connected: hints are asked as it. */
@@ -318,19 +255,12 @@
       }))
       .sort((a, b) => Number(!a.reachable) - Number(!b.reachable) || a.region.localeCompare(b.region));
   });
-  type Entry = UtLocation & { out: boolean; section?: number; unmapped?: boolean; done?: boolean; skipped?: boolean };
-  type Stand = "in" | "break" | "out";
+  type Entry = OpenCheck & { done?: boolean; skipped?: boolean };
   const standKind = (l: Entry) => (l.done ? "done" : l.skipped ? "skipped" : l.out ? "out" : l.glitched ? "break" : "in");
 
-  // A hint mark's color by the hint's priority, as the map's pin glows.
-  const HINT_MARK: Record<number, { color: string; label: string }> = {
-    30: { color: "var(--hint)", label: "Hinted: priority" },
-    10: { color: "var(--hint)", label: "Hinted: no priority" },
-    20: { color: "var(--hint)", label: "Hinted: avoid" },
-  };
+  const HINT_LABEL: Record<number, string> = { 30: "Hinted: priority", 10: "Hinted: no priority", 20: "Hinted: avoid" };
   function hintMark(id: number) {
-    const s = hintAt.get(id)?.status;
-    return (s !== undefined && HINT_MARK[s]) || { color: "var(--hint)", label: "Hinted" };
+    return { color: "var(--hint)", label: HINT_LABEL[hintAt.get(id)?.status ?? 0] ?? "Hinted" };
   }
   const STAND_LABEL: Record<Stand, string> = { in: "in logic", break: "sequence break", out: "out of logic" };
   // With no disagreement left, the usual list shows again.
@@ -344,6 +274,14 @@
     }
     return l.name;
   }
+
+  /** Whoever reached their goal is past go mode. */
+  const finished = $derived.by(() => {
+    if (!choice) return false;
+    const own = ap.connected.find((s) => s.id === choice.id);
+    const is = (p: { team: number; slot: number }) => (own ? p.team === own.team && p.slot === own.slot : relaySlotId(p) === choice.id);
+    return relay.players.some((p) => p.goal && is(p)) || !!ap.room?.players.some((p) => p.status === 30 && is(p));
+  });
 
   const counts = $derived.by(() => {
     // Not the unmapped extras listed only when showing differences.
@@ -377,6 +315,15 @@
 </script>
 
 <div class="logic">
+  {#if result?.goal && !finished}
+    <div class="go" class:break={result.goal === "break"}>
+      <GoIcon size={18} />
+      <span>
+        <strong>Go mode{result.goal === "break" ? " with sequence breaks" : ""}</strong>
+        <span class="why">{result.goal === "in" ? "Everything the goal needs is in logic" : "The goal can be reached, but not fully in logic yet"}</span>
+      </span>
+    </div>
+  {/if}
   <div class="toolbar">
     <Select
       label="Slot"
@@ -473,15 +420,6 @@
     {#key slotId}
     <div class="head">
     <div class="summary">
-      {#if result?.goal}
-        <span
-          class="go go-{result.goal}"
-          title={result.goal === "in"
-            ? "Go mode: everything needed to reach your goal is in logic"
-            : "Go mode with sequence breaks: your goal can be reached, but not yet in logic"}
-          ><GoalIcon size={13} aria-hidden="true" /> Go Mode!</span
-        >
-      {/if}
       <span class="normal"><InLogicIcon size={13} aria-hidden="true" /> <Count value={counts.inLogic} /> in logic</span>
       {#if counts.breaks}<span class="break"><BreakIcon size={13} aria-hidden="true" /> <Count value={counts.breaks} /> <span class="opt">{"sequence "}</span>break{counts.breaks === 1 ? "" : "s"}</span>{/if}
       {#if counts.out}<span class="none"><OutIcon size={13} aria-hidden="true" /> <Count value={counts.out} /> out<span class="opt">{" of logic"}</span></span>{/if}
@@ -752,29 +690,42 @@
     color: var(--pin-none);
   }
 
-  /* Go mode: a filled pill, the one loud thing in the summary. */
+  /* Go mode: a banner over everything else, in its state's color. */
   .go {
-    display: inline-flex;
+    --c: var(--pin-normal);
+    flex: none;
+    display: flex;
     align-items: center;
-    gap: var(--space-1);
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-pill);
-    font-weight: 600;
-    color: var(--bg);
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: color-mix(in srgb, var(--c) 16%, var(--bg-panel));
+    border-bottom: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+    line-height: 1.3;
   }
-  .go-in {
-    background: var(--pin-normal);
+  .go.break {
+    --c: var(--pin-sequence);
   }
-  .go-break {
-    background: var(--pin-sequence);
+  .go :global(svg) {
+    flex: none;
+    color: var(--c);
+  }
+  .go strong {
+    margin-right: var(--space-2);
+    font-weight: 700;
+    color: var(--c);
+  }
+  /* Whole on its own line when it does not fit beside the title. */
+  .go .why {
+    display: inline-block;
+    font-size: var(--text-sm);
   }
   .diff-toggle {
     font-size: var(--text-sm);
     padding: 0 var(--space-3);
   }
   .diff-toggle.on {
-    border-color: #e0a040;
-    color: #e0a040;
+    border-color: var(--differ);
+    color: var(--differ);
   }
   /* Under the name (CheckRow's --indent): the diff line and a row's details. */
   .details {
@@ -785,7 +736,7 @@
     display: block;
     margin-left: var(--indent);
     font-size: var(--text-xs);
-    color: #e0a040;
+    color: var(--differ);
   }
   .explain-head {
     margin: var(--space-2) 0 0;

@@ -44,9 +44,9 @@
 
 <section class="card">
   <h2>What to announce</h2>
-  <Toggle checked={s.settings.post_logic} onchange={(on) => set({ post_logic: on })}>New checks in logic, in Discord</Toggle>
+  <Toggle checked={s.settings.post_logic} onchange={(on) => set({ post_logic: on })}>New checks in logic and go mode, in Discord</Toggle>
   <Toggle checked={s.settings.post_goals} onchange={(on) => set({ post_goals: on })}>Reached goals, in Discord</Toggle>
-  <Toggle checked={s.settings.chat} onchange={(on) => set({ chat: on })}>New checks in logic, in the game's chat as the player</Toggle>
+  <Toggle checked={s.settings.chat} onchange={(on) => set({ chat: on })}>New checks in logic and go mode, in the game's chat as the player</Toggle>
   {#if error}<p class="bad">{error}</p>{/if}
 </section>
 

@@ -25,6 +25,8 @@ const MAX_ITEMS: usize = 5;
 pub enum Notice {
     /// New checks in logic, and the items that opened them.
     Logic { name: String, new: usize, found: Vec<Found> },
+    /// Everything their goal needs is in logic, and the items that did it.
+    Go { name: String, found: Vec<Found> },
     Goal { name: String, game: String },
     /// Everyone has reached their goal.
     Finished,
@@ -71,7 +73,7 @@ pub fn start(live: Live, store: Store, public_url: &str) -> Notices {
             }
             let now = live.get();
             let Some(webhook) = now.webhook.clone() else { continue };
-            batch.retain(|n| if matches!(n, Notice::Logic { .. }) { now.post_logic } else { now.post_goals });
+            batch.retain(|n| if matches!(n, Notice::Logic { .. } | Notice::Go { .. }) { now.post_logic } else { now.post_goals });
             // Only this room's slots: the settings remember older rooms' too.
             let slots = store.active_room().and_then(|r| r.map_or(Ok(Vec::new()), |r| store.stats(r.id))).unwrap_or_default();
             let tagged = slots
@@ -196,7 +198,7 @@ fn messages(batch: &[Notice], players: &HashMap<String, String>) -> Vec<(String,
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for n in merged {
         let user = match &n {
-            Notice::Logic { name, .. } | Notice::Goal { name, .. } => id(name),
+            Notice::Logic { name, .. } | Notice::Go { name, .. } | Notice::Goal { name, .. } => id(name),
             Notice::Finished => None,
         };
         // The tag says who, unless they play several slots.
@@ -209,6 +211,7 @@ fn messages(batch: &[Notice], players: &HashMap<String, String>) -> Vec<(String,
             Notice::Logic { name, new, found } => {
                 format!("{} has **{new} new {}** in logic!{}", who(name), if *new == 1 { "check" } else { "checks" }, finds(found))
             }
+            Notice::Go { name, found } => format!("🏁 {} is in **go mode**!{}", who(name), finds(found)),
             Notice::Goal { name, game } => format!("🏆 {} reached their goal in {}!", who(name), plain(game)),
             Notice::Finished => "🎉 Everyone has reached their goal!".to_owned(),
         };
@@ -278,6 +281,12 @@ fn send(url: &str, body: &str) -> Sent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_who_is_in_go_mode() {
+        let (text, _) = messages(&[logic("Mal", 2), Notice::Go { name: "Mal".into(), found: Vec::new() }], &HashMap::new()).remove(0);
+        assert_eq!(text, "**Mal** has **2 new checks** in logic!\n🏁 **Mal** is in **go mode**!");
+    }
 
     fn logic(name: &str, new: usize) -> Notice {
         Notice::Logic { name: name.into(), new, found: Vec::new() }

@@ -2,7 +2,7 @@
 
 import { utClient } from "./client";
 import { ap } from "../ap/store.svelte";
-import { announcement, relay } from "../relay/store.svelte";
+import { announcement, goAnnouncement, relay } from "../relay/store.svelte";
 import type { SlotLogic, UtSnapshot, UtStatus } from "./types";
 
 /** How soon after a pickup a logic change still counts as its doing. */
@@ -25,6 +25,8 @@ class UtStore {
 
   /** Each slot's checks fully in logic, as last seen. */
   private inLogic = new Map<string, Set<number>>();
+  /** Slots that have been in go mode, which is only news once. */
+  private gone = new Set<string>();
 
   private set(s: UtSnapshot) {
     this.status = s.status;
@@ -33,7 +35,8 @@ class UtStore {
     this.positions = s.positions ?? {};
   }
 
-  /** After a pickup, says in the feed how many checks it put in logic.
+  /** After a pickup, says in the feed how many checks it put in logic, and
+   *  when the slot enters go mode.
    *  Changes with no pickup just before (connecting, a new YAML, the
    *  bridge restarting) only update what was seen. A relay that announces
    *  is told instead, and says it to everyone. */
@@ -45,6 +48,8 @@ class UtStore {
       const before = this.inLogic.get(key);
       this.inLogic.set(key, ids);
       const slot = Number(key);
+      const go = logic.goal === "in" && !this.gone.has(key) && !!before;
+      if (logic.goal === "in") this.gone.add(key);
       let added = 0;
       if (before && now - (ap.lastPickup[slot] ?? 0) <= PICKUP_WINDOW_MS) {
         for (const id of ids) if (!before.has(id)) added++;
@@ -62,10 +67,15 @@ class UtStore {
           items: ap.received[slot]?.length ?? 0,
         });
       }
-      if (!added || relay.announces) continue;
-      ap.addLocal("logic", slot, announcement(ap.slotName(slot), added, true));
+      if (relay.announces) continue;
+      if (added) ap.addLocal("logic", slot, announcement(ap.slotName(slot), added, true));
+      if (go) ap.addLocal("logic", slot, goAnnouncement(ap.slotName(slot), true));
     }
-    for (const key of this.inLogic.keys()) if (!(key in slots)) this.inLogic.delete(key);
+    for (const key of this.inLogic.keys())
+      if (!(key in slots)) {
+        this.inLogic.delete(key);
+        this.gone.delete(key);
+      }
   }
 
   private async act(f: () => Promise<void>) {

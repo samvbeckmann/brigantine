@@ -17,6 +17,7 @@
   import OverviewPanel from "../lib/panels/OverviewPanel.svelte";
   import GraphPanel from "../lib/panels/GraphPanel.svelte";
   import { parseLink, relay } from "../lib/relay/store.svelte";
+  import GoIcon from "../lib/ui/GoIcon.svelte";
   import Logo from "../lib/ui/Logo.svelte";
   import StateIcon from "../lib/ui/StateIcon.svelte";
   import type { PanelDef } from "../lib/panels";
@@ -141,7 +142,9 @@
         <button onclick={() => choose(p.name)}>
           <span class="name">{p.name}</span>
           <span class="dim">{p.game}</span>
-          {#if p.logic?.in_logic === 0 && !p.goal && p.checks < (p.total ?? Infinity)}
+          {#if p.logic?.goal === "in" && !p.goal}
+            <span class="count" title="Go mode: everything needed for the goal is in logic"><GoIcon size={18} /><span class="sr">Go mode</span></span>
+          {:else if p.logic?.in_logic === 0 && !p.goal && p.checks < (p.total ?? Infinity)}
             <!-- As in the Tracker: stuck until someone sends an item. -->
             <span class="count bk" title="BK'd: nothing in logic right now"><Burger size={18} aria-hidden="true" /><span class="sr">BK'd: nothing in logic</span></span>
           {:else if p.logic?.in_logic && !p.goal}

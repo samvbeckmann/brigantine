@@ -58,6 +58,8 @@
         return e.data.in_logic == null ? `No logic for ${who(e)}` : `${who(e)} has ${e.data.in_logic} in logic`;
       case "announce":
         return `Announced ${e.data.new} new for ${who(e)}`;
+      case "go":
+        return `Announced go mode for ${who(e)}`;
       case "deathlink":
         return `Deathlink from ${who(e) || e.data.source || "someone"}`;
       case "goal":

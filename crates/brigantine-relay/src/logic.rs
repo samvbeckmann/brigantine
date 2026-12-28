@@ -1,4 +1,5 @@
-//! Which checks are in logic, and saying so when a pickup adds some.
+//! Which checks are in logic, and saying so when a pickup adds some or a
+//! player enters go mode: everything their goal needs is in logic.
 //!
 //! Universal Tracker works it out for every slot it can. For the others
 //! (no apworld or YAML here, or logic turned off on a small machine), the
@@ -17,7 +18,7 @@ use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
 use crate::config::LogicConfig;
 use crate::discord::{Notice, Notices};
-use crate::store::{Player, Store};
+use crate::store::{Found, Player, Store};
 use crate::worker::now_ms;
 
 /// After the bridge fails, how long until it is started again.
@@ -445,11 +446,13 @@ struct Book {
     /// How many items a player had at the last result, so that the next one
     /// can name what came since.
     items: HashMap<Player, usize>,
+    /// Who has been in go mode in this room, which is only news once.
+    gone: HashSet<Player>,
 }
 
 impl Book {
     fn new(store: Store, notices: Notices, chat: Option<mpsc::UnboundedSender<(Player, String)>>) -> Self {
-        Self { store, notices, chat, room: None, seen: HashMap::new(), last: HashMap::new(), announced: HashMap::new(), items: HashMap::new() }
+        Self { store, notices, chat, room: None, seen: HashMap::new(), last: HashMap::new(), announced: HashMap::new(), items: HashMap::new(), gone: HashSet::new() }
     }
 
     fn set_room(&mut self, room: i64) {
@@ -461,6 +464,10 @@ impl Book {
         self.last.clear();
         self.announced.clear();
         self.items.clear();
+        self.gone = self.store.gone(room).unwrap_or_else(|e| {
+            log::error!("logic: {e}");
+            HashSet::new()
+        });
         match self.store.stats(room) {
             Ok(players) => {
                 self.last.extend(players.into_iter().filter_map(|p| Some(((p.team, p.slot), p.logic?))));
@@ -491,6 +498,7 @@ impl Book {
             "out": logic.out_of_logic.len(),
             "goal": logic.goal,
         });
+        let go = self.enters_go(player, logic.goal.as_deref());
         self.counts(player, data);
         let had = self.items.insert(player, items);
         let before = self.seen.insert(player, in_logic);
@@ -502,6 +510,17 @@ impl Book {
                 self.announce(player, new, had.unwrap_or(items)..items);
             }
         }
+        if go {
+            self.announce_go(player, had.unwrap_or(items)..items);
+        }
+    }
+
+    /// Whether this result puts a player in go mode for the first time. Not
+    /// when it is the first known about them: it may be old news. Asked
+    /// before the result is recorded.
+    fn enters_go(&mut self, player: Player, goal: Option<&str>) -> bool {
+        let known = self.last.get(&player).is_some_and(|l| l["in_logic"].is_u64());
+        goal == Some("in") && self.gone.insert(player) && known
     }
 
     fn app(&mut self, room: i64, r: &AppLogic) {
@@ -512,12 +531,16 @@ impl Book {
             return;
         }
         let goal = r.goal.as_deref().filter(|g| matches!(*g, "in" | "break"));
+        let go = self.enters_go(player, goal);
         self.counts(player, json!({"source": "app", "in_logic": r.in_logic, "breaks": r.breaks, "out": r.out, "goal": goal}));
         let items = r.items as usize;
         let had = self.items.insert(player, items);
         if r.new > 0 && self.announced.get(&player).is_none_or(|items| r.items > *items) {
             self.announced.insert(player, r.items);
             self.announce(player, r.new as usize, had.unwrap_or(items)..items);
+        }
+        if go {
+            self.announce_go(player, had.unwrap_or(items)..items);
         }
     }
 
@@ -531,13 +554,34 @@ impl Book {
 
     /// `items` are the ones that did it, by number.
     fn announce(&mut self, player: Player, new: usize, items: Range<usize>) {
-        let Some(room) = self.room else { return };
-        // Whoever is done has no use for being told.
-        let done = self.store.known(room).is_ok_and(|k| k.get(&player).is_some_and(|k| k.goal));
-        let Ok(Some((name, _))) = self.store.slot(room, player) else { return };
-        if done {
-            return;
+        let Some((name, found)) = self.news(player, items) else { return };
+        self.event("announce", player, &json!({"new": new, "items": found}));
+        self.say(player, format!("{new} new {} in logic!", if new == 1 { "check" } else { "checks" }));
+        self.notices.send(Notice::Logic { name, new, found });
+    }
+
+    fn announce_go(&mut self, player: Player, items: Range<usize>) {
+        let Some((name, found)) = self.news(player, items) else { return };
+        self.event("go", player, &json!({"items": found}));
+        self.say(player, "Go mode! Everything I need for my goal is in logic.".into());
+        self.notices.send(Notice::Go { name, found });
+    }
+
+    /// In the game's chat, as the player.
+    fn say(&self, player: Player, text: String) {
+        if let Some(chat) = &self.chat {
+            let _ = chat.send((player, text));
         }
+    }
+
+    /// Who an announcement is about and the items behind it. None for
+    /// whoever is done, who has no use for being told.
+    fn news(&self, player: Player, items: Range<usize>) -> Option<(String, Vec<Found>)> {
+        let room = self.room?;
+        if self.store.known(room).is_ok_and(|k| k.get(&player).is_some_and(|k| k.goal)) {
+            return None;
+        }
+        let (name, _) = self.store.slot(room, player).ok()??;
         let mut found = self.store.items(room, player, items).unwrap_or_else(|e| {
             log::error!("logic: {e}");
             Vec::new()
@@ -546,11 +590,7 @@ impl Book {
         if found.iter().any(|f| f.progression) {
             found.retain(|f| f.progression);
         }
-        self.event("announce", player, &json!({"new": new, "items": found}));
-        if let Some(chat) = &self.chat {
-            let _ = chat.send((player, format!("{new} new {} in logic!", if new == 1 { "check" } else { "checks" })));
-        }
-        self.notices.send(Notice::Logic { name, new, found });
+        Some((name, found))
     }
 
     fn event(&self, kind: &str, player: Player, data: &Value) {
@@ -658,6 +698,44 @@ mod tests {
         b.event("goal", ANA, &json!({}));
         b.tracker(ANA, true, 0, &logic(&[1, 9], &[]));
         assert_eq!(events(&b, "announce").len(), 2);
+    }
+
+    #[test]
+    fn announces_go_mode_once() {
+        const BEN: Player = (0, 2);
+        const CAT: Player = (0, 3);
+        let mut b = book();
+        let room = b.room.unwrap();
+        b.store.put_slot(room, BEN, "Ben", "Clique", Some(9)).unwrap();
+        b.store.put_slot(room, CAT, "Cat", "Clique", Some(9)).unwrap();
+        let (tx, mut chat) = mpsc::unbounded_channel();
+        b.chat = Some(tx);
+        let at = |ids: &[i64], goal: Option<&str>| SlotLogic { goal: goal.map(str::to_owned), ..logic(ids, &[]) };
+        b.tracker(ANA, false, 0, &at(&[1], None));
+        b.event("item", ANA, &json!({"list": [{"index": 0, "name": "Key", "flags": 1, "from": 2, "from_name": "Ben"}]}));
+        // Not while it takes sequence breaks.
+        b.tracker(ANA, true, 0, &at(&[1], Some("break")));
+        assert!(events(&b, "go").is_empty());
+        b.tracker(ANA, true, 1, &at(&[1, 2], Some("in")));
+        assert_eq!(events(&b, "go"), [json!({"items": [{"item": "Key", "by": "Ben", "own": false}]})]);
+        assert_eq!(chat.try_recv().unwrap().1, "1 new check in logic!");
+        assert!(chat.try_recv().unwrap().1.starts_with("Go mode!"));
+        // Lost for a while, and the relay restarting: not news again.
+        b.tracker(ANA, false, 1, &at(&[1], None));
+        b.room = None;
+        b.set_room(room);
+        b.tracker(ANA, true, 1, &at(&[1], Some("in")));
+        assert_eq!(events(&b, "go").len(), 1);
+        // The first result for someone may be old news.
+        b.tracker(BEN, true, 0, &at(&[1], Some("in")));
+        b.tracker(BEN, true, 0, &at(&[1, 2], Some("in")));
+        assert_eq!(events(&b, "go").len(), 1);
+        // From an app, however many report it.
+        let report = |goal: Option<&str>| AppLogic { team: 0, slot: 3, in_logic: 1, breaks: 0, out: 1, goal: goal.map(str::to_owned), new: 0, items: 1 };
+        b.app(room, &report(None));
+        b.app(room, &report(Some("in")));
+        b.app(room, &report(Some("in")));
+        assert_eq!(events(&b, "go").len(), 2);
     }
 
     #[test]

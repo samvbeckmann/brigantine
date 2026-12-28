@@ -433,6 +433,14 @@ impl Store {
         Ok(out)
     }
 
+    /// Everyone who has been in go mode, by the logic recorded.
+    pub fn gone(&self, room: i64) -> Result<HashSet<Player>> {
+        self.db
+            .prepare("SELECT DISTINCT team, slot FROM events WHERE room = ?1 AND kind = 'logic' AND json_extract(data, '$.goal') = 'in'")?
+            .query_map([room], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
     /// The items a player received as numbers `range` (from 0), in order.
     pub fn items(&self, room: i64, player: Player, range: std::ops::Range<usize>) -> Result<Vec<Found>> {
         let mut out = Vec::new();
@@ -516,7 +524,8 @@ impl Store {
             )
             .optional()?;
         let data = json!({"color": color});
-        if last.is_some_and(|l| l == data.to_string()) {
+        let text = data.to_string();
+        if last.is_some_and(|l| l == text) {
             return Ok(false);
         }
         self.add_event(room, now, "color", Some(player), &data).map(|_| true)

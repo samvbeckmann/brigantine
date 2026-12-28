@@ -10,6 +10,7 @@
   import Skull from "@lucide/svelte/icons/skull";
   import { colors } from "../relay/colors.svelte";
   import { relay } from "../relay/store.svelte";
+  import GoIcon from "../ui/GoIcon.svelte";
   import StateIcon from "../ui/StateIcon.svelte";
   import { ut } from "../ut/store.svelte";
   import { ap } from "../ap/store.svelte";
@@ -81,6 +82,8 @@
     deaths: number;
     /** Checks in logic now: this app's own answer, else the relay's. */
     inLogic: number | null;
+    /** Everything their goal needs is in logic. */
+    go: boolean;
     /** Why live counts are missing for this player. */
     note: string | null;
   };
@@ -112,6 +115,7 @@
         total: own ? own.total : relayOk ? r.total : liveOk ? o.total : (w?.total ?? null),
         deaths: r?.deaths ?? 0,
         inLogic: r?.goal ? null : mine?.ok ? mine.locations.filter((l) => !l.glitched).length : relayOk ? (r.logic?.in_logic ?? null) : null,
+        go: !r?.goal && (mine?.ok ? mine.goal : relayOk ? r.logic?.goal : null) === "in",
         note: !own && !relayOk && o?.error ? o.error : null,
       };
     });
@@ -174,7 +178,10 @@
                 {#if r.deaths}
                   <span class="deaths num" title="{r.deaths} deathlink{r.deaths === 1 ? '' : 's'} sent"><Skull size={12} aria-label="Deathlinks sent" /> {r.deaths}</span>
                 {/if}
-                {#if r.inLogic && r.status !== 30}
+                {#if r.go && r.status !== 30}
+                  <!-- What is left in logic no longer matters much. -->
+                  <span class="go" title="Go mode: everything needed for the goal is in logic{r.inLogic ? ` (${r.inLogic} check${r.inLogic === 1 ? '' : 's'} in logic)` : ''}"><GoIcon size={16} /><span class="sr">Go mode</span></span>
+                {:else if r.inLogic && r.status !== 30}
                   <span class="logic num" title="{r.inLogic} check{r.inLogic === 1 ? '' : 's'} in logic now"><StateIcon kind="in" size={12} /> {r.inLogic}<span class="sr"> in logic</span></span>
                 {:else if r.inLogic === 0 && r.status !== 30 && r.done! < r.total!}
                   <!-- Stuck until someone sends an item: "BK mode", as in
@@ -265,9 +272,10 @@
     gap: var(--space-3);
   }
   .deaths {
-    color: #e2847a;
+    color: var(--death);
   }
-  .logic {
+  .logic,
+  .go {
     color: var(--pin-normal);
   }
   .bk {
@@ -285,6 +293,10 @@
   .bk :global(svg),
   .deaths :global(svg) {
     vertical-align: -0.1em;
+  }
+  /* A little larger than the others, for its finer lines. */
+  .go :global(svg) {
+    vertical-align: -0.2em;
   }
   .pct {
     min-width: 3.2rem;
