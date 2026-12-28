@@ -125,11 +125,11 @@ fn parse_alt(pieces: &[String]) -> Vec<Term> {
             Some(Wrap::Inspect) => Some('}'),
             _ => None,
         };
-        if let Some(c) = closer {
-            if let Some(rest) = t.trim_end().strip_suffix(c) {
-                t = rest;
-                open = None;
-            }
+        if let Some(c) = closer
+            && let Some(rest) = t.trim_end().strip_suffix(c)
+        {
+            t = rest;
+            open = None;
         }
         let t = t.trim();
         let atom = if t.is_empty() {
@@ -147,10 +147,10 @@ fn parse_alt(pieces: &[String]) -> Vec<Term> {
 
 /// Splits a trailing `:N` count off.
 fn split_count(t: &str) -> (&str, Option<i64>) {
-    if let Some((head, tail)) = t.rsplit_once(':') {
-        if let Ok(n) = tail.trim().parse::<i64>() {
-            return (head, Some(n));
-        }
+    if let Some((head, tail)) = t.rsplit_once(':')
+        && let Ok(n) = tail.trim().parse::<i64>()
+    {
+        return (head, Some(n));
     }
     (t, None)
 }

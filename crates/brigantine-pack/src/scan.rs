@@ -208,18 +208,18 @@ fn tokenize(src: &str) -> Vec<Tok> {
             code_line = line;
             continue;
         }
-        if c == '[' {
-            if let Some(level) = long_bracket(&chars, i) {
-                flush(&mut code, &mut toks, code_line);
-                let open = i + level + 2;
-                let (end, lines) = skip_long(&chars, i, level);
-                let close = end.saturating_sub(level + 2);
-                toks.push(Tok::Str(chars[open.min(close)..close].iter().collect()));
-                line += lines;
-                code_line = line;
-                i = end;
-                continue;
-            }
+        if c == '['
+            && let Some(level) = long_bracket(&chars, i)
+        {
+            flush(&mut code, &mut toks, code_line);
+            let open = i + level + 2;
+            let (end, lines) = skip_long(&chars, i, level);
+            let close = end.saturating_sub(level + 2);
+            toks.push(Tok::Str(chars[open.min(close)..close].iter().collect()));
+            line += lines;
+            code_line = line;
+            i = end;
+            continue;
         }
         if c == '\n' {
             line += 1;

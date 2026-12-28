@@ -1,5 +1,7 @@
 # Brigantine: Plan
 
+> **This is history.** It is the plan Brigantine was started from in December 2026, kept for the reasoning behind it. Much was built differently since, and some never was. For how things are now, see [DEVELOPMENT.md](DEVELOPMENT.md) and [RELAY.md](RELAY.md).
+
 Name: **Brigantine**. A Windows desktop app that does three things in one window:
 
 1. **Multiworld client**, like Axolotl: separate chat and item feeds, hints table, received items, multiple slots, overview stats.

@@ -382,8 +382,7 @@ mod tests {
     fn fork_copies_settings_and_layout() {
         let (_tmp, store) = store();
         let a = store.open_startup(None).unwrap();
-        let mut s = Settings::default();
-        s.server = "localhost:38281".into();
+        let s = Settings { server: "localhost:38281".into(), ..Default::default() };
         a.save_settings(&s).unwrap();
         a.save_layout(&serde_json::json!({"x": 1})).unwrap();
 

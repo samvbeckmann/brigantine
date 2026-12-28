@@ -61,9 +61,10 @@ pub struct NetworkSlot {
     pub group_members: Vec<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "u8", into = "u8")]
 pub enum HintStatus {
+    #[default]
     Unspecified,
     NoPriority,
     Avoid,
@@ -95,12 +96,6 @@ impl From<HintStatus> for u8 {
             HintStatus::Found => 40,
             HintStatus::Other(o) => o,
         }
-    }
-}
-
-impl Default for HintStatus {
-    fn default() -> Self {
-        Self::Unspecified
     }
 }
 

@@ -6,14 +6,15 @@
 //! definitions. Everything runs on one thread: the runtime is not `Send`,
 //! and callers keep it on a dedicated thread.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use mlua::{
-    Function, Lua, LuaOptions, LuaSerdeExt, MetaMethod, RegistryKey, SerializeOptions, StdLib, Table, UserData,
-    UserDataMethods, Value as LuaValue, Variadic,
+    ChunkMode, Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, MetaMethod, RegistryKey, SerializeOptions, StdLib,
+    Table, UserData, UserDataMethods, Value as LuaValue, Variadic, VmState,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -28,6 +29,57 @@ use crate::{PackError, scan};
 /// The PopTracker version packs are told they run on.
 pub const POP_VERSION: &str = "0.36.0";
 const LOG_LIMIT: usize = 2000;
+
+/// How long a pack's scripts can take over one thing (loading, an item
+/// coming in, a click) before they are stopped.
+const TIME_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(20) };
+/// The same once they have been stopped, so a script stuck in a loop does
+/// not hold up everything that follows for as long again.
+const TIME_LIMIT_AFTER: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(2) };
+
+/// Keeps the scripts' time.
+#[derive(Default)]
+struct Clock {
+    /// Nested uses of the runtime count as one.
+    depth: Cell<u32>,
+    deadline: Cell<Option<Instant>>,
+    ran_out: Cell<bool>,
+}
+
+/// Runs the clock until dropped.
+struct Timed(Rc<Clock>);
+
+impl Clock {
+    fn start(self: &Rc<Self>) -> Timed {
+        if self.depth.replace(self.depth.get() + 1) == 0 {
+            let limit = if self.ran_out.get() { TIME_LIMIT_AFTER } else { TIME_LIMIT };
+            self.deadline.set(Some(Instant::now() + limit));
+        }
+        Timed(self.clone())
+    }
+
+    /// Stops scripts that go past the limit with an error, also in
+    /// coroutines and `pcall`s.
+    fn watch(self: &Rc<Self>, lua: &Lua) -> mlua::Result<()> {
+        let clock = self.clone();
+        lua.set_global_hook(HookTriggers::new().every_nth_instruction(100_000), move |_, _| {
+            if clock.deadline.get().is_some_and(|d| Instant::now() > d) {
+                clock.ran_out.set(true);
+                return Err(mlua::Error::runtime("the pack's scripts took too long and were stopped"));
+            }
+            Ok(VmState::Continue)
+        })
+    }
+}
+
+impl Drop for Timed {
+    fn drop(&mut self) {
+        self.0.depth.set(self.0.depth.get() - 1);
+        if self.0.depth.get() == 0 {
+            self.0.deadline.set(None);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Handler {
@@ -451,10 +503,10 @@ fn fire(lua: &Lua) {
                         || def.name == code
                 };
                 for (_, code, key) in &c.watches {
-                    if code == "*" || provides(code) {
-                        if let (Ok(f), Ok(s)) = (lua.registry_value::<Function>(key), lua.create_string(code)) {
-                            calls.push((f, LuaValue::String(s)));
-                        }
+                    if (code == "*" || provides(code))
+                        && let (Ok(f), Ok(s)) = (lua.registry_value::<Function>(key), lua.create_string(code))
+                    {
+                        calls.push((f, LuaValue::String(s)));
                     }
                 }
             }
@@ -629,10 +681,10 @@ fn location_rules_level(lua: &Lua, li: usize) -> u8 {
         (c.pack.location_access.get(li).cloned(), c.pack.locations.locations[li].parent)
     };
     let mut l = rules.map_or(level::NORMAL, |r| eval_rules(lua, &r));
-    if l > level::NONE {
-        if let Some(p) = parent {
-            l = l.min(location_rules_level(lua, p));
-        }
+    if l > level::NONE
+        && let Some(p) = parent
+    {
+        l = l.min(location_rules_level(lua, p));
     }
     if let Some(m) = core.borrow_mut().memo.as_mut() {
         m.busy.remove(&(0, li));
@@ -655,10 +707,10 @@ fn section_level(lua: &Lua, si: usize) -> u8 {
         (c.pack.section_access.get(si).cloned(), c.pack.locations.sections[si].location)
     };
     let mut l = location_rules_level(lua, loc);
-    if l > level::NONE {
-        if let Some(r) = rules {
-            l = l.min(eval_rules(lua, &r));
-        }
+    if l > level::NONE
+        && let Some(r) = rules
+    {
+        l = l.min(eval_rules(lua, &r));
     }
     if let Some(m) = core.borrow_mut().memo.as_mut() {
         m.busy.remove(&(1, si));
@@ -799,7 +851,20 @@ fn install_api(lua: &Lua, variant: &str) -> mlua::Result<()> {
         pkg.set("loadlib", LuaValue::Nil)?;
         pkg.set("cpath", "")?;
         pkg.set("path", "")?;
+        // Lua's own loaders, which read files from anywhere.
+        pkg.set("searchers", LuaValue::Nil)?;
+        pkg.set("searchpath", LuaValue::Nil)?;
     }
+    // Only source text: Lua does not check compiled chunks, and a crafted
+    // one can break out of the interpreter.
+    lua.load(
+        r#"
+        local load = load
+        function _G.load(chunk, name, _, ...) return load(chunk, name, "t", ...) end
+        "#,
+    )
+    .set_name("=brigantine-sandbox")
+    .exec()?;
 
     g.set("PopVersion", POP_VERSION)?;
     g.set(
@@ -810,7 +875,7 @@ fn install_api(lua: &Lua, variant: &str) -> mlua::Result<()> {
                 .map(|v| match v {
                     LuaValue::Nil => "nil".to_owned(),
                     LuaValue::Boolean(b) => b.to_string(),
-                    other => string(other).unwrap_or_else(|| format!("{}", other.type_name())),
+                    other => string(other).unwrap_or_else(|| other.type_name().to_string()),
                 })
                 .collect::<Vec<_>>()
                 .join("\t");
@@ -876,10 +941,10 @@ fn install_api(lua: &Lua, variant: &str) -> mlua::Result<()> {
         "require",
         lua.create_function(|lua, module: String| {
             let loaded: Table = lua.globals().get::<Table>("package")?.get("loaded")?;
-            if let Ok(v) = loaded.get::<LuaValue>(module.as_str()) {
-                if !matches!(v, LuaValue::Nil) {
-                    return Ok(v);
-                }
+            if let Ok(v) = loaded.get::<LuaValue>(module.as_str())
+                && !matches!(v, LuaValue::Nil)
+            {
+                return Ok(v);
             }
             let m = module.replace('.', "/");
             let candidates = [
@@ -896,7 +961,7 @@ fn install_api(lua: &Lua, variant: &str) -> mlua::Result<()> {
             let Some((path, bytes)) = found else {
                 return Err(mlua::Error::runtime(format!("module '{module}' not found in the pack")));
             };
-            let v: LuaValue = lua.load(&bytes[..]).set_name(format!("@{path}")).call(module.as_str())?;
+            let v: LuaValue = lua.load(&bytes[..]).set_mode(ChunkMode::Text).set_name(format!("@{path}")).call(module.as_str())?;
             let v = if matches!(v, LuaValue::Nil) { LuaValue::Boolean(true) } else { v };
             loaded.set(module.as_str(), v.clone())?;
             Ok(v)
@@ -982,10 +1047,10 @@ fn find_object(lua: &Lua, code: &str) -> mlua::Result<LuaValue> {
         c.lua_items.iter().filter_map(|k| lua.registry_value(k).ok()).collect()
     };
     for t in items {
-        if let Ok(LuaValue::Function(f)) = t.get::<LuaValue>("CanProvideCodeFunc") {
-            if f.call::<LuaValue>((t.clone(), code)).map(|v| truthy(&v)).unwrap_or(false) {
-                return Ok(LuaValue::Table(t));
-            }
+        if let Ok(LuaValue::Function(f)) = t.get::<LuaValue>("CanProvideCodeFunc")
+            && f.call::<LuaValue>((t.clone(), code)).map(|v| truthy(&v)).unwrap_or(false)
+        {
+            return Ok(LuaValue::Table(t));
         }
     }
     Ok(LuaValue::Nil)
@@ -1039,7 +1104,7 @@ fn load_script(lua: &Lua, path: &str) -> bool {
         core.borrow_mut().report(format!("{path}: script not found"));
         return false;
     };
-    match lua.load(&bytes[..]).set_name(format!("@{path}")).exec() {
+    match lua.load(&bytes[..]).set_mode(ChunkMode::Text).set_name(format!("@{path}")).exec() {
         Ok(()) => true,
         Err(e) => {
             let msg = format!("{path}: {e}");
@@ -1123,7 +1188,7 @@ fn install_script_host(lua: &Lua) -> mlua::Result<()> {
             let core = shared(lua);
             let bytes = core.borrow().pack.read(&path);
             let Some(bytes) = bytes else { return Ok(false) };
-            let result: LuaValue = lua.load(&bytes[..]).set_name(format!("@{path}")).call(arg)?;
+            let result: LuaValue = lua.load(&bytes[..]).set_mode(ChunkMode::Text).set_name(format!("@{path}")).call(arg)?;
             if let Some(f) = done {
                 f.call::<()>(result)?;
             }
@@ -1133,7 +1198,7 @@ fn install_script_host(lua: &Lua) -> mlua::Result<()> {
     t.set(
         "RunStringAsync",
         lua.create_function(|lua, (_, code, arg, done, _progress): (LuaValue, String, LuaValue, Option<Function>, LuaValue)| {
-            let result: LuaValue = lua.load(code).set_name("=RunStringAsync").call(arg)?;
+            let result: LuaValue = lua.load(code).set_mode(ChunkMode::Text).set_name("=RunStringAsync").call(arg)?;
             if let Some(f) = done {
                 f.call::<()>(result)?;
             }
@@ -1410,6 +1475,7 @@ fn explain_scope(lua: &Lua, name: String, kind: &'static str, rules: &Rules) -> 
 pub struct Runtime {
     lua: Lua,
     core: Shared,
+    clock: Rc<Clock>,
 }
 
 impl Runtime {
@@ -1446,7 +1512,10 @@ impl Runtime {
             .map_err(|e| PackError::Lua(e.to_string()))?;
         lua.set_app_data(core.clone());
         install_api(&lua, &variant).map_err(|e| PackError::Lua(e.to_string()))?;
-        let rt = Runtime { lua, core };
+        let clock = Rc::new(Clock::default());
+        clock.watch(&lua).map_err(|e| PackError::Lua(e.to_string()))?;
+        let rt = Runtime { lua, core, clock };
+        let _timed = rt.clock.start();
 
         let has_init = rt.core.borrow().pack.resolve("scripts/init.lua").is_some();
         if has_init {
@@ -1493,11 +1562,11 @@ impl Runtime {
         let mut map = HashMap::new();
         for code in codes {
             for (i, t) in items.iter().enumerate() {
-                if let Ok(LuaValue::Function(f)) = t.get::<LuaValue>("CanProvideCodeFunc") {
-                    if f.call::<LuaValue>((t.clone(), code.as_str())).map(|v| truthy(&v)).unwrap_or(false) {
-                        map.insert(code.clone(), i);
-                        break;
-                    }
+                if let Ok(LuaValue::Function(f)) = t.get::<LuaValue>("CanProvideCodeFunc")
+                    && f.call::<LuaValue>((t.clone(), code.as_str())).map(|v| truthy(&v)).unwrap_or(false)
+                {
+                    map.insert(code.clone(), i);
+                    break;
                 }
             }
         }
@@ -1507,6 +1576,7 @@ impl Runtime {
     /// Why a section (following a reference to the one it tracks) has its
     /// level under the pack's rules. `None` for an unknown section.
     pub fn explain_section(&self, section: usize) -> Option<RuleExplain> {
+        let _timed = self.clock.start();
         let lua = &self.lua;
         let (target, chain) = {
             let mut c = self.core.borrow_mut();
@@ -1546,6 +1616,7 @@ impl Runtime {
 
     /// Reruns the logic pass and stores the result.
     pub fn evaluate(&self) {
+        let _timed = self.clock.start();
         let levels = evaluate_all(&self.lua);
         self.core.borrow_mut().levels = levels;
     }
@@ -1554,6 +1625,7 @@ impl Runtime {
     /// `LOCATION_MAPPING` global (the usual AP pack convention: id → list of
     /// `"@Location/Section"` codes). Empty when the pack has none.
     pub fn location_mapping(&self) -> Rc<HashMap<i64, Vec<usize>>> {
+        let _timed = self.clock.start();
         if let Some(m) = &self.core.borrow().ap_locations {
             return m.clone();
         }
@@ -1589,6 +1661,7 @@ impl Runtime {
     /// lose them. Sections the pack does not map keep the pack's own logic.
     /// Visibility stays the pack's.
     pub fn ut_levels(&self, in_logic: &HashSet<i64>, glitched: &HashSet<i64>) -> Levels {
+        let _timed = self.clock.start();
         let map = self.location_mapping();
         let mut over: HashMap<usize, u8> = HashMap::new();
         for (id, secs) in map.iter() {
@@ -1619,6 +1692,7 @@ impl Runtime {
     }
 
     pub fn lua_item_looks(&self) -> Vec<LuaItemLook> {
+        let _timed = self.clock.start();
         let items: Vec<Table> = {
             let c = self.core.borrow();
             c.lua_items.iter().filter_map(|k| self.lua.registry_value(k).ok()).collect()
@@ -1642,6 +1716,7 @@ impl Runtime {
 
     /// The current dynamic state, serialized.
     pub fn dyn_state(&self) -> Value {
+        let _timed = self.clock.start();
         let looks = self.lua_item_looks();
         let c = self.core.borrow();
         serde_json::to_value(DynState {
@@ -1667,6 +1742,7 @@ impl Runtime {
     }
 
     pub fn click_item(&self, index: usize, button: Button) {
+        let _timed = self.clock.start();
         let ch = {
             let mut c = self.core.borrow_mut();
             let Core { pack, state, .. } = &mut *c;
@@ -1676,6 +1752,7 @@ impl Runtime {
     }
 
     pub fn click_lua_item(&self, index: usize, button: Button) {
+        let _timed = self.clock.start();
         let item: Option<Table> = {
             let c = self.core.borrow();
             c.lua_items.get(index).and_then(|k| self.lua.registry_value(k).ok())
@@ -1685,16 +1762,17 @@ impl Runtime {
             Button::Left => "OnLeftClickFunc",
             Button::Right => "OnRightClickFunc",
         };
-        if let Ok(LuaValue::Function(f)) = t.get::<LuaValue>(name) {
-            if let Err(e) = f.call::<()>(t.clone()) {
-                self.core.borrow_mut().report(format!("{name}: {e}"));
-            }
+        if let Ok(LuaValue::Function(f)) = t.get::<LuaValue>(name)
+            && let Err(e) = f.call::<()>(t.clone())
+        {
+            self.core.borrow_mut().report(format!("{name}: {e}"));
         }
         fire(&self.lua);
         self.evaluate();
     }
 
     pub fn set_section(&self, index: usize, available: i64) {
+        let _timed = self.clock.start();
         let ch = {
             let mut c = self.core.borrow_mut();
             let Core { pack, state, .. } = &mut *c;
@@ -1704,6 +1782,7 @@ impl Runtime {
     }
 
     pub fn toggle_hosted(&self, index: usize) {
+        let _timed = self.clock.start();
         let ch = {
             let mut c = self.core.borrow_mut();
             let Core { pack, state, .. } = &mut *c;
@@ -1714,6 +1793,7 @@ impl Runtime {
 
     /// Back to the pack's initial state.
     pub fn reset(&self) {
+        let _timed = self.clock.start();
         {
             let mut c = self.core.borrow_mut();
             c.state = TrackerState::new(&c.pack);
@@ -1729,6 +1809,7 @@ impl Runtime {
     }
 
     pub fn restore(&self, saved: &SavedState) {
+        let _timed = self.clock.start();
         {
             let mut c = self.core.borrow_mut();
             let Core { pack, state, .. } = &mut *c;
@@ -1780,6 +1861,7 @@ impl Runtime {
     /// A slot was connected (or this pack was bound to one): reset through
     /// the clear handlers, then replay checked locations.
     pub fn ap_connected(&self, info: ApInfo, slot_data: &Value) {
+        let _timed = self.clock.start();
         let checked = info.checked.clone();
         self.core.borrow_mut().ap = ApInfo { connected: true, ..info };
         if let Err(e) = self.set_ap_globals() {
@@ -1792,12 +1874,14 @@ impl Runtime {
     }
 
     pub fn ap_disconnected(&self) {
+        let _timed = self.clock.start();
         self.core.borrow_mut().ap.connected = false;
         let _ = self.set_ap_globals();
     }
 
     /// Items received, starting at `start` in the slot's item list.
     pub fn ap_items(&self, start: usize, items: &[(i64, String, i64)]) {
+        let _timed = self.clock.start();
         for (n, (id, name, player)) in items.iter().enumerate() {
             let index = (start + n) as i64;
             self.call_handlers(Handler::Item, || {
@@ -1834,11 +1918,13 @@ impl Runtime {
     }
 
     pub fn ap_locations(&self, ids: &[i64]) {
+        let _timed = self.clock.start();
         self.locations_checked(ids, true);
         self.evaluate();
     }
 
     pub fn ap_retrieved(&self, key: &str, value: &Value) {
+        let _timed = self.clock.start();
         self.call_handlers(Handler::Retrieved, || {
             Ok(Variadic::from_iter([LuaValue::String(self.lua.create_string(key)?), to_lua(&self.lua, value)?]))
         });
@@ -1846,6 +1932,7 @@ impl Runtime {
     }
 
     pub fn ap_set_reply(&self, key: &str, value: &Value, original: &Value) {
+        let _timed = self.clock.start();
         self.call_handlers(Handler::SetReply, || {
             Ok(Variadic::from_iter([
                 LuaValue::String(self.lua.create_string(key)?),
@@ -1857,6 +1944,7 @@ impl Runtime {
     }
 
     pub fn ap_bounced(&self, data: &Value) {
+        let _timed = self.clock.start();
         self.call_handlers(Handler::Bounced, || Ok(Variadic::from_iter([to_lua(&self.lua, data)?])));
         self.evaluate();
     }
@@ -1867,10 +1955,10 @@ impl Runtime {
 fn collect_location_codes(v: &LuaValue, out: &mut Vec<String>, depth: u8) {
     match v {
         LuaValue::String(s) => {
-            if let Ok(s) = s.to_str() {
-                if s.starts_with('@') {
-                    out.push(s.to_string());
-                }
+            if let Ok(s) = s.to_str()
+                && s.starts_with('@')
+            {
+                out.push(s.to_string());
             }
         }
         LuaValue::Table(t) if depth < 2 => {
@@ -2132,5 +2220,27 @@ mod tests {
             let v: LuaValue = rt.lua.load(code).eval().unwrap();
             assert!(matches!(v, LuaValue::Nil), "{code}");
         }
+        // Not through Lua's own module loaders either, or as compiled code.
+        assert!(rt.lua.load("return package.searchers or package.searchpath").eval::<LuaValue>().unwrap().is_nil());
+        let v: LuaValue = rt.lua.load("return (load(string.dump(function() return 7 end)))").eval().unwrap();
+        assert!(v.is_nil());
+        // Text still loads, with an environment of its own or without.
+        let n: i64 = rt.lua.load("x = 1; return load('return x')() + load('return x', 'c', 't', {x = 2})()").eval().unwrap();
+        assert_eq!(n, 3);
+    }
+
+    #[test]
+    fn stops_scripts_that_never_end() {
+        let started = Instant::now();
+        // At load, though the script catches errors.
+        let (_d, rt) = pack("Tracker:AddItems('items/items.json')\nfunction spin() while true do pcall(function() end) end end\nspin()");
+        assert!(rt.log_lines().iter().any(|l| l.contains("took too long")), "{:?}", rt.log_lines());
+        // Later ones get less time, and what does end still runs.
+        let _timed = rt.clock.start();
+        assert!(rt.lua.load("coroutine.wrap(spin)()").exec().is_err());
+        drop(_timed);
+        let _timed = rt.clock.start();
+        assert_eq!(rt.lua.load("return 1 + 1").eval::<i64>().unwrap(), 2);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

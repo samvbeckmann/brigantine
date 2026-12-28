@@ -160,18 +160,18 @@ impl TrackerState {
                     Button::Left => def.item_left.as_deref(),
                     Button::Right => def.item_right.as_deref(),
                 };
-                if let Some(target) = linked.and_then(|c| pack.find_item(c)) {
-                    if target != index {
-                        return self.click_item(pack, target, Button::Left);
-                    }
+                if let Some(target) = linked.and_then(|c| pack.find_item(c))
+                    && target != index
+                {
+                    return self.click_item(pack, target, Button::Left);
                 }
                 return ch;
             }
             ItemKind::ToggleBadged if button == Button::Left => {
-                if let Some(base) = def.base_item.as_deref().and_then(|c| pack.find_item(c)) {
-                    if base != index {
-                        ch = self.click_item(pack, base, Button::Left);
-                    }
+                if let Some(base) = def.base_item.as_deref().and_then(|c| pack.find_item(c))
+                    && base != index
+                {
+                    ch = self.click_item(pack, base, Button::Left);
                 }
                 // The badge's own composite displays depend on it too.
                 return ch;

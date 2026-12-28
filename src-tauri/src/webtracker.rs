@@ -19,10 +19,13 @@ use tauri::State;
 use crate::AppState;
 use crate::commands::CommandError;
 
+/// (team, player) → total locations.
+type Totals = HashMap<(i64, i64), i64>;
+
 #[derive(Default)]
 pub struct WebTrackerCache {
-    /// Tracker id → (team, player) → total locations.
-    totals: Mutex<HashMap<String, HashMap<(i64, i64), i64>>>,
+    /// By tracker id.
+    totals: Mutex<HashMap<String, Totals>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -130,8 +133,11 @@ fn by_player<'a>(v: &'a Value, list: &str, field: &str) -> HashMap<(i64, i64), &
         .collect()
 }
 
-/// Players and raw hints; the hints are named by the caller.
-fn fetch(cache: &WebTrackerCache, url: &str) -> Result<(String, Vec<WebPlayer>, Vec<(i64, Hint)>), String> {
+/// The tracker's address, its players, and raw hints by team.
+type Fetched = (String, Vec<WebPlayer>, Vec<(i64, Hint)>);
+
+/// The hints are named by the caller.
+fn fetch(cache: &WebTrackerCache, url: &str) -> Result<Fetched, String> {
     let (base, kind, id) = parse(url)?;
     let agent = agent();
     let tracker = if kind == "room" {

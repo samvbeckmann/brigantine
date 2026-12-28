@@ -79,11 +79,11 @@ async fn main() {
                         UiEvent::Message { entry: m } => println!("[{:?}{}] {}", m.kind, if m.personal { "*" } else { "" }, plain(&m.parts)),
                         UiEvent::Slot(s) => {
                             println!("SLOT {} {:?} game={:?} {}/{} hint_points={}", s.name, s.status, s.game, s.checked, s.total, s.hint_points);
-                            if matches!(s.status, connection::ConnStatus::Connected) && !said {
-                                if let Some(text) = &say {
-                                    handles[s.id as usize - 1].send(ClientMessage::Say { text: text.clone() });
-                                    said = true;
-                                }
+                            if matches!(s.status, connection::ConnStatus::Connected) && !said
+                                && let Some(text) = &say
+                            {
+                                handles[s.id as usize - 1].send(ClientMessage::Say { text: text.clone() });
+                                said = true;
                             }
                         }
                         UiEvent::Room(r) => println!("ROOM seed={} server={:?} players={}", r.seed, r.server_version, r.players.len()),

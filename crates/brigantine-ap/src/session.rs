@@ -274,10 +274,10 @@ impl Dedup {
     fn is_new(&mut self, key: String, slot: SlotId) -> bool {
         if !self.seen.contains_key(&key) {
             self.order.push_back(key.clone());
-            if self.order.len() > DEDUP_LIMIT {
-                if let Some(old) = self.order.pop_front() {
-                    self.seen.remove(&old);
-                }
+            if self.order.len() > DEDUP_LIMIT
+                && let Some(old) = self.order.pop_front()
+            {
+                self.seen.remove(&old);
             }
         }
         let counts = self.seen.entry(key).or_default();

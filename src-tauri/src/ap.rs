@@ -314,10 +314,10 @@ fn add_slot(
 
 #[tauri::command]
 pub fn ap_disconnect(state: State<'_, AppState>, id: SlotId) {
-    if let Some(c) = state.ap.conns.lock().unwrap().get_mut(&id) {
-        if let Some(h) = c.handle.take() {
-            h.close();
-        }
+    if let Some(c) = state.ap.conns.lock().unwrap().get_mut(&id)
+        && let Some(h) = c.handle.take()
+    {
+        h.close();
     }
 }
 

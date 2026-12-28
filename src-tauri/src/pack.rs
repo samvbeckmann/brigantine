@@ -531,7 +531,7 @@ pub async fn pack_location_levels(state: State<'_, AppState>) -> CmdResult<PackL
             let map = l.rt.location_mapping();
             let c = l.rt.core();
             let mut sizes: HashMap<usize, usize> = HashMap::new();
-            for (_, secs) in map.iter() {
+            for secs in map.values() {
                 for &s in secs.iter() {
                     *sizes.entry(s).or_default() += 1;
                 }
