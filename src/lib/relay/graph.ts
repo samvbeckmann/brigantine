@@ -87,7 +87,35 @@ export function deathSteps(h: History): Map<string, Point[]> {
   return m;
 }
 
-/** The count (checks done or in logic, or deaths) at a moment. */
+/** Checks still to do, as steps down from all of a player's. Players whose
+ *  total is not known are left out. */
+export function remainingSteps(h: History, players: { key: string; total: number | null }[]): Map<string, Point[]> {
+  const m = new Map<string, Point[]>();
+  if (h.start === null) return m;
+  for (const { key, total } of players) {
+    if (!total) continue;
+    const done = h.steps.get(key) ?? [];
+    m.set(key, [{ t: h.start, n: total }, ...done.map((s) => ({ t: s.t, n: Math.max(total - s.n, 0) }))]);
+  }
+  return m;
+}
+
+/** Each list of steps on top of the ones before it. */
+export function stack(lists: Point[][]): Point[][] {
+  let below: Point[] = [];
+  return lists.map((steps) => {
+    const times = [...new Set([...below, ...steps].map((s) => s.t))].sort((a, b) => a - b);
+    let [b, s] = [0, 0];
+    below = times.map((t) => {
+      while (b < below.length && below[b].t <= t) b++;
+      while (s < steps.length && steps[s].t <= t) s++;
+      return { t, n: (below[b - 1]?.n ?? 0) + (steps[s - 1]?.n ?? 0) };
+    });
+    return below;
+  });
+}
+
+/** The count (checks done, left or in logic, or deaths) at a moment. */
 export function at(steps: Point[], t: number): number {
   let lo = 0;
   let hi = steps.length;

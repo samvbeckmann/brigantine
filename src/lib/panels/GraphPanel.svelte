@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Checks done, checks in logic or deaths over time, a line per player, from
-  // the room's relay. A skull on a checks or in-logic line is a deathlink that player
+  // Checks done, checks in logic or deaths over time, a line per player, or the
+  // checks left, stacked, from the room's relay. A skull on a checks or in-logic line is a deathlink that player
   // sent; shaded spans are when the relay was away, so checks made then show
   // up at the end of the span, and deaths then are not known. Stretches when nothing happened for
   // hours are cut out.
@@ -8,7 +8,7 @@
   import { ap } from "../ap/store.svelte";
   import { colors } from "../relay/colors.svelte";
   import { relay } from "../relay/store.svelte";
-  import { at, deathSteps, duration, peak, quietCuts, readHistory, timeScale, timeTicks, valueTicks } from "../relay/graph";
+  import { at, deathSteps, duration, peak, quietCuts, readHistory, remainingSteps, stack, timeScale, timeTicks, valueTicks, type Point } from "../relay/graph";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import Select from "../ui/Select.svelte";
   import Toggle from "../ui/Toggle.svelte";
@@ -25,9 +25,10 @@
   ];
 
   const KEY = "brigantine.graph";
-  type Show = "checks" | "logic" | "deaths";
+  type Show = "checks" | "left" | "logic" | "deaths";
   const SHOWS: { value: Show; label: string; title?: string }[] = [
     { value: "checks", label: "Checks" },
+    { value: "left", label: "Remaining", title: "Checks left to do, each player's on top of the others'" },
     { value: "logic", label: "In logic", title: "Checks each player could do at the time, without sequence breaks" },
     { value: "deaths", label: "Deaths", title: "Deathlinks each player has sent" },
   ];
@@ -54,8 +55,18 @@
   const history = $derived(readHistory(relay.history));
   const byDeaths = $derived(prefs.show === "deaths");
   const byChecks = $derived(prefs.show === "checks");
+  /** Stacked, so the top of the graph is what the whole room has left. */
+  const byLeft = $derived(prefs.show === "left");
   const percent = $derived(byChecks && prefs.unit === "percent");
-  const lines = $derived(byDeaths ? deathSteps(history) : byChecks ? history.steps : history.logic);
+  const lines = $derived(
+    byDeaths
+      ? deathSteps(history)
+      : byChecks
+        ? history.steps
+        : byLeft
+          ? remainingSteps(history, relay.players.map((p) => ({ key: `${p.team}:${p.slot}`, total: p.total })))
+          : history.logic,
+  );
   /** Stretches the lines can be wrong in. A gap nothing was checked in
    *  leaves the checks right, and what is in logic; missed deaths can't be learned later. */
   const gaps = $derived(byDeaths ? history.gaps : history.gaps.filter((g) => g.missed));
@@ -76,6 +87,16 @@
   );
   const shown = $derived(players.filter((p) => !hidden[p.key]));
   type Player = (typeof players)[number];
+
+  /** For the stack, from the bottom up: the biggest game first, so the order
+   *  stays the same as the checks get done. */
+  const bands = $derived.by(() => {
+    if (!byLeft) return [];
+    const list = shown.filter((p) => p.steps.length).sort((a, b) => (b.total ?? 0) - (a.total ?? 0));
+    const tops = stack(list.map((p) => p.steps));
+    return list.map((p, i) => ({ p, top: tops[i], under: tops[i - 1] ?? null }));
+  });
+  const topOf = $derived(new Map(bands.map((b) => [b.p.key, b.top])));
 
   // -- scales --
 
@@ -101,7 +122,11 @@
 
   const value = (p: Player, n: number) => (!percent ? n : p.total ? (n / p.total) * 100 : 0);
 
-  const ticks = $derived(valueTicks(Math.max(...shown.map((p) => value(p, peak(p.steps, from))), percent ? 4 : 5), Math.floor((height - pad.top - pad.bottom) / 40)));
+  /** How high a player's line is at a moment. */
+  const level = (p: Player, t: number) => (byLeft ? at(topOf.get(p.key) ?? [], t) : value(p, at(p.steps, t)));
+
+  const highest = $derived(byLeft ? peak(bands.at(-1)?.top ?? [], from) : Math.max(...shown.map((p) => value(p, peak(p.steps, from)))));
+  const ticks = $derived(valueTicks(Math.max(highest, percent ? 4 : 5), Math.floor((height - pad.top - pad.bottom) / 40)));
   const top = $derived(ticks.at(-1)!);
 
   /** Names at the line ends, when there are few. Ones that would collide are
@@ -110,7 +135,7 @@
     if (shown.length > 4 || width < 420) return [];
     const list = shown
       .filter((p) => p.steps.length)
-      .map((p) => ({ p, y: y(value(p, p.steps.at(-1)!.n)) }))
+      .map((p) => ({ p, y: y(level(p, to)) }))
       .sort((a, b) => a.y - b.y);
     const room = height - pad.top - pad.bottom - (list.length - 1) * NAME;
     if (room < 0) return [];
@@ -169,11 +194,22 @@
     return out;
   });
 
-  function path(p: Player): string {
-    const start = at(p.steps, from);
-    let d = `M${x(Math.max(from, p.steps[0].t)).toFixed(1)},${y(value(p, p.steps[0].t > from ? p.steps[0].n : start)).toFixed(1)}`;
-    for (const s of p.steps) if (s.t > from) d += `H${x(s.t).toFixed(1)}V${y(value(p, s.n)).toFixed(1)}`;
+  function path(steps: Point[], of: (n: number) => number): string {
+    const start = at(steps, from);
+    let d = `M${x(Math.max(from, steps[0].t)).toFixed(1)},${y(of(steps[0].t > from ? steps[0].n : start)).toFixed(1)}`;
+    for (const s of steps) if (s.t > from) d += `H${x(s.t).toFixed(1)}V${y(of(s.n)).toFixed(1)}`;
     return `${d}H${x(to).toFixed(1)}`;
+  }
+  const same = (n: number) => n;
+
+  /** Between the top of a band and the one under it. */
+  function area(top: Point[], under: Point[] | null): string {
+    const left = x(Math.max(from, top[0].t)).toFixed(1);
+    if (!under) return `${path(top, same)}V${y(0).toFixed(1)}H${left}Z`;
+    // The lower edge is walked backward: down each step, then left.
+    let d = `V${y(at(under, to)).toFixed(1)}`;
+    for (let i = under.length - 1; i > 0 && under[i].t > from; i--) d += `H${x(under[i].t).toFixed(1)}V${y(under[i - 1].n).toFixed(1)}`;
+    return `${path(top, same)}${d}H${left}Z`;
   }
 
   /** Deaths of one player closer together than a marker share it, with
@@ -191,7 +227,7 @@
         near.n++;
         continue;
       }
-      const m = { x: px, y: y(value(p, at(p.steps, d.t))), p, n: 1 };
+      const m = { x: px, y: y(level(p, d.t)), p, n: 1 };
       last.set(d.key, m);
       out.push(m);
     }
@@ -231,7 +267,9 @@
       // What was in logic is not known before the first count.
       rows: (byChecks || byDeaths ? shown : shown.filter((p) => p.steps.length && p.steps[0].t <= t))
         .map((p) => ({ p, n: at(p.steps, t) }))
-        .sort((a, b) => value(b.p, b.n) - value(a.p, a.n)),
+        // The stack's from the top down, as drawn.
+        .sort((a, b) => (byLeft ? level(b.p, t) - level(a.p, t) || (a.p.total ?? 0) - (b.p.total ?? 0) : value(b.p, b.n) - value(a.p, a.n))),
+      all: byLeft && bands.length > 1 ? at(bands.at(-1)!.top, t) : null,
       deaths: marks.filter((m) => Math.abs(m.x - x(t)) <= 9),
     };
   });
@@ -275,7 +313,7 @@
           viewBox="0 0 {width} {height}"
           role="img"
           tabindex="0"
-          aria-label="{byDeaths ? 'Deaths' : byChecks ? 'Checks' : 'Checks in logic'} over time. Left and right arrow keys read values along it."
+          aria-label="{byDeaths ? 'Deaths' : byChecks ? 'Checks' : byLeft ? 'Checks left' : 'Checks in logic'} over time. Left and right arrow keys read values along it."
           onpointerdown={point}
           onpointermove={point}
           onpointerleave={(e) => e.pointerType === "mouse" && (cursor = null)}
@@ -298,7 +336,7 @@
           </g>
           {#each ticks as v (v)}
             <line class="grid" x1={pad.left} x2={width - right} y1={y(v)} y2={y(v)} />
-            <text class="tick" x={pad.left - 8} y={y(v)} dy="0.32em" text-anchor="end">{v}{percent ? "%" : ""}</text>
+            <text class="tick" x={pad.left - 8} y={y(v)} dy="0.32em" text-anchor="end">{v.toLocaleString()}{percent ? "%" : ""}</text>
           {/each}
           {#each times as t (t.t)}
             <text class="tick" x={x(t.t)} y={height - 6} text-anchor="middle">{t.label}</text>
@@ -311,9 +349,20 @@
             <text class="tick" x={l.x} y={pad.top - 7} text-anchor="middle">{l.label}</text>
           {/each}
           <g clip-path="url(#graph-clip)">
-            {#each shown as p (p.key)}
-              {#if p.steps.length}<path class="series" d={path(p)} stroke={p.color} />{/if}
-            {/each}
+            {#if byLeft}
+              {#each bands as b (b.p.key)}
+                <path class="band" d={area(b.top, b.under)} fill={b.p.color} />
+              {/each}
+              <!-- The lowest last, so a finished player's line, with no band left,
+                   is under the one it lies on. -->
+              {#each bands.toReversed() as b (b.p.key)}
+                <path class="series" d={path(b.top, same)} stroke={b.p.color} />
+              {/each}
+            {:else}
+              {#each shown as p (p.key)}
+                {#if p.steps.length}<path class="series" d={path(p.steps, (n) => value(p, n))} stroke={p.color} />{/if}
+              {/each}
+            {/if}
           </g>
           <!-- On the checks and in-logic lines; a deaths line steps up at each one. -->
           {#each byDeaths ? [] : marks as m, i (i)}
@@ -336,11 +385,11 @@
           {#if readout}
             <line class="cross" x1={x(readout.t)} x2={x(readout.t)} y1={pad.top} y2={height - pad.bottom} />
             {#each readout.rows as r (r.p.key)}
-              {#if r.p.steps.length}<circle class="dot" cx={x(readout.t)} cy={y(value(r.p, r.n))} r="4" fill={r.p.color} />{/if}
+              {#if r.p.steps.length}<circle class="dot" cx={x(readout.t)} cy={y(level(r.p, readout.t))} r="4" fill={r.p.color} />{/if}
             {/each}
           {/if}
         </svg>
-        {#if !lines.size}<p class="none">{byDeaths ? "No deaths yet." : byChecks ? "No checks yet." : "The relay has no in-logic counts yet."}</p>{/if}
+        {#if !lines.size}<p class="none">{byDeaths ? "No deaths yet." : byChecks || byLeft ? "No checks yet." : "The relay has no in-logic counts yet."}</p>{/if}
         {#if readout}
           <div
             class="tip"
@@ -355,8 +404,11 @@
               <div class="when">{stamp.format(readout.t)}</div>
             {/if}
             {#each readout.rows as r (r.p.key)}
-              <div class="r"><span class="line" style:background={r.p.color}></span><strong>{percent ? pct(r.p, r.n) : r.n}</strong><span class="who">{r.p.name}</span>{#if byChecks}<span class="alt">{percent ? `${r.n} / ${r.p.total ?? "?"}` : pct(r.p, r.n)}</span>{/if}</div>
+              <div class="r"><span class="line" style:background={r.p.color}></span><strong>{percent ? pct(r.p, r.n) : r.n.toLocaleString()}</strong><span class="who">{r.p.name}</span>{#if byChecks}<span class="alt">{percent ? `${r.n} / ${r.p.total ?? "?"}` : pct(r.p, r.n)}</span>{:else if byLeft}<span class="alt">{pct(r.p, r.n)} left</span>{/if}</div>
             {/each}
+            {#if readout.all !== null}
+              <div class="r all"><span class="line"></span><strong>{readout.all.toLocaleString()}</strong><span class="who">Total</span></div>
+            {/if}
             {#each readout.deaths as d, i (i)}
               <div class="death">{d.p.name} died{d.n > 1 ? ` ${d.n} times` : ""}</div>
             {/each}
@@ -463,6 +515,10 @@
     stroke-linejoin: round;
     stroke-linecap: round;
   }
+  /* Faint, as the line on top says whose it is. */
+  .band {
+    opacity: 0.22;
+  }
   /* Outlined in the panel's color, so the line behind does not cut it. */
   .deaths {
     fill: var(--text);
@@ -513,6 +569,11 @@
   }
   .r strong {
     min-width: 2.4rem;
+  }
+  .r.all {
+    margin-top: var(--space-1);
+    padding-top: var(--space-1);
+    border-top: 1px solid var(--border);
   }
   .who {
     flex: 1;
