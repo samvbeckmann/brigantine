@@ -13,6 +13,7 @@
   import Select from "../ui/Select.svelte";
   import OptionsMenu from "../ui/OptionsMenu.svelte";
   import ColumnOptions from "../ui/ColumnOptions.svelte";
+  import ColumnTable from "../ui/ColumnTable.svelte";
   import { ColumnLayout } from "../ui/columns.svelte";
   import { ap } from "../ap/store.svelte";
   import type { PanelDef } from "../panels";
@@ -36,7 +37,6 @@
   ]);
   // The web page has only the relay's counts, and an older one has none.
   const shown = (k: Col) => k !== "opens" || !relay.alone || relay.hasOpens;
-  const cols = $derived(layout.visible(shown));
 
   // Unfound, wanted hints first when sorting by status.
   const STATUS_ORDER: Record<number, number> = { 30: 0, 0: 1, 10: 2, 20: 3, 40: 4 };
@@ -225,48 +225,26 @@
       {/each}
     </ul>
   {:else}
-  <div class="scroll">
-    <table class="cols" style:min-width="{layout.total(shown)}px">
-      <colgroup>
-        {#each cols as c (c.key)}<col style:width="{layout.width(c.key)}px" />{/each}
-        <col />
-      </colgroup>
-      <thead>
-        <tr>
-          {#each cols as c (c.key)}
-            <th aria-sort={sortBy === c.key ? (asc ? "ascending" : "descending") : "none"}>
-              <button
-                class="sort"
-                onclick={() => sort(c.key)}
-                title={c.key === "item" ? "Sort by importance (progression, useful, filler, trap), then name" : c.key === "opens" ? "Checks the item would put in logic. Sort by how many" : `Sort by ${c.label.toLowerCase()}`}
-                ><span class="th-label">{c.label}{#if sortBy === c.key}{#if asc}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}{/if}</span></button
-              >
-              <span
-                class="col-resize"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize {c.label}"
-                title="Drag to resize; double-click to reset"
-                onpointerdown={(e) => layout.startResize(e, c.key)}
-                ondblclick={() => layout.resetWidth(c.key)}
-              ></span>
-            </th>
-          {/each}
-          <th aria-hidden="true"></th>
+  <ColumnTable {layout} available={shown} sorted={(k) => (sortBy === k ? (asc ? "ascending" : "descending") : "none")}>
+    {#snippet head(c)}
+      <button
+        class="sort"
+        onclick={() => sort(c.key)}
+        title={c.key === "item" ? "Sort by importance (progression, useful, filler, trap), then name" : c.key === "opens" ? "Checks the item would put in logic. Sort by how many" : `Sort by ${c.label.toLowerCase()}`}
+        ><span class="th-label">{c.label}{#if sortBy === c.key}{#if asc}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}{/if}</span></button
+      >
+    {/snippet}
+    {#snippet children(cols)}
+      {#each rows as { hint: h, slot, level, opens: n } (key(h))}
+        <tr class:found={h.found}>
+          {#each cols as c (c.key)}{@render cell(c.key, h, slot, level, n)}{/each}
+          <td></td>
         </tr>
-      </thead>
-      <tbody>
-        {#each rows as { hint: h, slot, level, opens: n } (key(h))}
-          <tr class:found={h.found}>
-            {#each cols as c (c.key)}{@render cell(c.key, h, slot, level, n)}{/each}
-            <td></td>
-          </tr>
-        {:else}
-          <tr><td colspan={cols.length + 1} class="empty">{ap.slots.length || relay.alone ? "No hints." : "Connect a slot to see hints."}</td></tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
+      {:else}
+        <tr><td colspan={cols.length + 1} class="empty">{ap.slots.length || relay.alone ? "No hints." : "Connect a slot to see hints."}</td></tr>
+      {/each}
+    {/snippet}
+  </ColumnTable>
   {/if}
 </div>
 

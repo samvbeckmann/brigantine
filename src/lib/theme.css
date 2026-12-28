@@ -121,6 +121,14 @@
   --item-useful: #8fa8ea;
   --item-trap: #f08a80;
   --item-filler: #84c6cb;
+  /* Deaths: in the feed, the Tracker and the graph. */
+  --death: #e2847a;
+  /* What a command answered, in the feed. */
+  --command: #b7c4d4;
+  /* Where the pack's rules and Universal Tracker disagree. */
+  --differ: #e0a040;
+  /* The web tracker is connected. */
+  --online: #4caf7a;
   /* The feed's "new checks in logic" line. */
   --logic-note: #f5913e;
 

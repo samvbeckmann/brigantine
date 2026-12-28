@@ -4,10 +4,9 @@ import type { PackChoice } from "../backend";
 import { ap } from "../ap/store.svelte";
 import { HINT_STATUS } from "../ap/types";
 import { packClient } from "./client";
+import { Shared } from "../shared.svelte";
 import { skips } from "../skips.svelte";
-import { Highlight, Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin, type SectionLocations } from "./types";
-
-/** How a pin looks without logic: done, partly done or not started. */
+import { Highlight, Level, type DynState, type ItemState, type Levels, type Library, type LayoutNode, type LogicInfo, type LogicSource, type LuaItemLook, type PackView, type Pin, type PackLocationLevels, type SectionLocations } from "./types";
 
 export interface IndexedPin {
   pin: Pin;
@@ -34,9 +33,6 @@ class PackStore {
   badges: (string | null)[] = $state.raw([]);
   highlights: number[] = $state.raw([]);
   levels: Levels = $state.raw(noLevels);
-  /** The tracked slot's AP locations behind every section, so checks the
-   *  user skipped can gray their pins. Kept by the map. */
-  sectionLocs: SectionLocations | null = $state.raw(null);
   luaItems: LuaItemLook[] = $state.raw([]);
   luaCodes: Record<string, number> = $state.raw({});
   choice: number | null = $state(null);
@@ -53,6 +49,41 @@ class PackStore {
   loadingName: string | null = $state(null);
   error: string | null = $state(null);
   private listening = false;
+
+  readonly #sectionLocs = new Shared<SectionLocations>(() => {
+    void this.sections; // again when checks come in
+    // A pack that counts too few checks in a section does not change when a
+    // later one comes in, but this does.
+    void ap.connected.find((s) => s.id === this.bound)?.checked;
+    const n = this.view?.sections.length ?? 0;
+    return this.bound && n ? packClient.sectionLocations([...Array(n).keys()]) : null;
+  });
+  readonly #rated = new Shared<PackLocationLevels>(() => {
+    // Again whenever the pack's state changes.
+    void [this.levels, this.items, this.sections, this.highlights];
+    void ap.connected.find((s) => s.id === this.bound)?.checked;
+    return this.bound ? packClient.locationLevels() : null;
+  });
+
+  /** The tracked slot's AP locations behind every section, while something
+   *  uses them (`useSectionLocs`). */
+  get sectionLocs(): SectionLocations | null {
+    return this.#sectionLocs.value;
+  }
+  /** The tracked slot's unchecked locations as the pack's own rules rate
+   *  them, while something uses them (`useRated`). */
+  get rated(): PackLocationLevels | null {
+    const r = this.#rated.value;
+    return r && r.slot === this.bound ? r : null;
+  }
+  /** Keeps `sectionLocs` current, for an effect to return. */
+  useSectionLocs() {
+    return this.#sectionLocs.use();
+  }
+  /** Keeps `rated` current, for an effect to return. */
+  useRated() {
+    return this.#rated.use();
+  }
 
   /** Item index by code, then by name. */
   private byCode = $derived.by(() => {

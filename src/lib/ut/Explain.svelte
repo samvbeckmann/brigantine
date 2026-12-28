@@ -205,29 +205,7 @@
 </div>
 
 <style>
-  .explain {
-    --edge: var(--border);
-    font-size: var(--text-sm);
-    padding: var(--space-2) var(--space-3) var(--space-2);
-    margin: var(--space-1) 0 var(--space-2);
-    border-left: 2px solid var(--edge);
-    background: var(--bg-field);
-    border-radius: 0 var(--radius) var(--radius) 0;
-  }
-  p {
-    margin: 0 0 var(--space-1);
-  }
-  .verdict {
-    font-weight: 600;
-  }
-  .block {
-    margin-top: var(--space-1);
-  }
-  .label {
-    color: var(--text-dim);
-    font-weight: 600;
-    margin-right: var(--space-2);
-  }
+  /* What the two explanations share is in ui.css. */
   summary {
     width: fit-content;
     color: var(--text-dim);
@@ -242,11 +220,6 @@
     font-family: ui-monospace, monospace;
     font-size: var(--text-xs);
     word-break: break-word;
-  }
-  ul {
-    margin: var(--space-0) 0 0;
-    padding-left: var(--space-1);
-    list-style: none;
   }
   .plus {
     margin: var(--space-2) 0 0;
@@ -268,39 +241,5 @@
     content: "";
     flex: 1;
     border-top: 1px solid var(--border-strong);
-  }
-  /* Wrapped lines hang past the mark, so the marks stay a clean column. */
-  li {
-    padding-left: 1.2em;
-  }
-  .mark {
-    display: inline-block;
-    width: 1.2em;
-    margin-left: -1.2em;
-    font-weight: 700;
-  }
-  .mark :global(svg) {
-    vertical-align: -2px;
-  }
-  .count {
-    color: var(--text-dim);
-  }
-  .name {
-    font-weight: 600;
-  }
-  .ok {
-    color: var(--pin-normal);
-  }
-  .no {
-    color: var(--pin-none);
-  }
-  .break {
-    color: var(--pin-sequence);
-  }
-  .dim {
-    color: var(--text-dim);
-  }
-  .error {
-    color: var(--danger);
   }
 </style>

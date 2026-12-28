@@ -8,6 +8,7 @@
   import { relay, relaySlotId } from "../relay/store.svelte";
   import { itemClass, type SlotId } from "../ap/types";
   import { ColumnLayout } from "../ui/columns.svelte";
+  import ColumnTable from "../ui/ColumnTable.svelte";
 
   type Col = "slot" | "item" | "from" | "location";
   const layout = new ColumnLayout<Col>("received", [
@@ -19,7 +20,6 @@
   // The slot column only with several slots; who sent it and from where
   // only when repeats aren't collapsed into one row.
   const available = (k: Col) => (k === "slot" ? slots.length > 1 && !(relay.alone && slotFilter !== "all") : k === "from" || k === "location" ? !collapse : true);
-  const cols = $derived(layout.visible(available));
 
   let filter = $state("");
   let collapse = $state(true);
@@ -107,48 +107,23 @@
       {/each}
     </ul>
   {:else}
-  <div class="scroll">
-    <table class="cols" style:min-width="{layout.total(available)}px">
-      <colgroup>
-        {#each cols as c (c.key)}<col style:width="{layout.width(c.key)}px" />{/each}
-        <col />
-      </colgroup>
-      <thead>
+  <ColumnTable {layout} {available}>
+    {#snippet children(cols)}
+      {#each rows as r (r.key)}
         <tr>
           {#each cols as c (c.key)}
-            <th>
-              <span class="th-label">{c.label}</span>
-              <span
-                class="col-resize"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize {c.label}"
-                title="Drag to resize; double-click to reset"
-                onpointerdown={(e) => layout.startResize(e, c.key)}
-                ondblclick={() => layout.resetWidth(c.key)}
-              ></span>
-            </th>
+            {#if c.key === "slot"}<td><span class="player" class:me={r.slotMe}>{r.slot}</span></td>
+            {:else if c.key === "item"}<td><span class={itemClass(r.flags)}>{r.item}</span>{#if r.count > 1}<span class="count"> ×{r.count}</span>{/if}</td>
+            {:else if c.key === "from"}<td><span class="player" class:me={r.senderMe}>{r.sender}</span></td>
+            {:else}<td class="location">{r.location}</td>{/if}
           {/each}
-          <th aria-hidden="true"></th>
+          <td></td>
         </tr>
-      </thead>
-      <tbody>
-        {#each rows as r (r.key)}
-          <tr>
-            {#each cols as c (c.key)}
-              {#if c.key === "slot"}<td><span class="player" class:me={r.slotMe}>{r.slot}</span></td>
-              {:else if c.key === "item"}<td><span class={itemClass(r.flags)}>{r.item}</span>{#if r.count > 1}<span class="count"> ×{r.count}</span>{/if}</td>
-              {:else if c.key === "from"}<td><span class="player" class:me={r.senderMe}>{r.sender}</span></td>
-              {:else}<td class="location">{r.location}</td>{/if}
-            {/each}
-            <td></td>
-          </tr>
-        {:else}
-          <tr><td colspan={cols.length + 1} class="empty">{slots.length ? "No items received yet." : "Connect a slot to see received items."}</td></tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
+      {:else}
+        <tr><td colspan={cols.length + 1} class="empty">{slots.length ? "No items received yet." : "Connect a slot to see received items."}</td></tr>
+      {/each}
+    {/snippet}
+  </ColumnTable>
   {/if}
 </div>
 

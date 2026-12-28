@@ -169,7 +169,7 @@
     color: var(--logic-note);
   }
   .kind-death_link .text {
-    color: #e2847a;
+    color: var(--death);
   }
   .skull {
     display: inline-block;
@@ -178,7 +178,7 @@
     line-height: 1;
   }
   .kind-command .text {
-    color: #b7c4d4;
+    color: var(--command);
   }
   .jump {
     position: absolute;

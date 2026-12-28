@@ -585,7 +585,7 @@
     margin-left: var(--space-3);
   }
   .death {
-    color: #e2847a;
+    color: var(--death);
   }
   .none {
     position: absolute;

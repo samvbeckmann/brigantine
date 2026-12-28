@@ -110,34 +110,7 @@
 </div>
 
 <style>
-  .explain {
-    --edge: var(--border);
-    font-size: var(--text-sm);
-    padding: var(--space-2) var(--space-3) var(--space-2);
-    margin: var(--space-1) 0 var(--space-2);
-    border-left: 2px solid var(--edge);
-    background: var(--bg-field);
-    border-radius: 0 var(--radius) var(--radius) 0;
-  }
-  p {
-    margin: 0 0 var(--space-1);
-  }
-  .verdict {
-    font-weight: 600;
-  }
-  .block {
-    margin-top: var(--space-1);
-  }
-  .label {
-    color: var(--text-dim);
-    font-weight: 600;
-    margin-right: var(--space-2);
-  }
-  ul {
-    margin: var(--space-0) 0 0;
-    padding-left: var(--space-1);
-    list-style: none;
-  }
+  /* What the two explanations share is in ui.css. */
   .alt {
     margin-top: var(--space-1);
     padding-left: var(--space-2);
@@ -145,42 +118,5 @@
   }
   .alt.best {
     border-left-color: var(--border);
-  }
-  /* Wrapped lines hang past the mark, so the marks stay a clean column. */
-  li {
-    padding-left: 1.2em;
-  }
-  .mark {
-    display: inline-block;
-    width: 1.2em;
-    margin-left: -1.2em;
-    font-weight: 700;
-  }
-  .mark :global(svg) {
-    vertical-align: -2px;
-  }
-  .name {
-    font-weight: 600;
-  }
-  .count {
-    color: var(--text-dim);
-  }
-  .ok {
-    color: var(--pin-normal);
-  }
-  .no {
-    color: var(--pin-none);
-  }
-  .break {
-    color: var(--pin-sequence);
-  }
-  .inspect {
-    color: var(--pin-inspect);
-  }
-  .dim {
-    color: var(--text-dim);
-  }
-  .error {
-    color: var(--danger);
   }
 </style>

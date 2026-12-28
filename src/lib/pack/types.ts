@@ -127,11 +127,6 @@ export interface ItemState {
   count: number;
 }
 
-export interface TrackerState {
-  items: ItemState[];
-  sections: number[];
-}
-
 /** A layout node; its shape is PopTracker's layout JSON. */
 export type LayoutNode = Record<string, unknown> & { type?: string };
 

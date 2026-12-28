@@ -319,3 +319,65 @@ a,
   rotate: 180deg;
 }
 
+/* Why a check is or is not in logic (ut/Explain, pack/PackExplain). */
+.explain {
+  --edge: var(--border);
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-3) var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
+  border-left: 2px solid var(--edge);
+  background: var(--bg-field);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+.explain p {
+  margin: 0 0 var(--space-1);
+}
+.explain .verdict,
+.explain .name {
+  font-weight: 600;
+}
+.explain .block {
+  margin-top: var(--space-1);
+}
+.explain .label {
+  color: var(--text-dim);
+  font-weight: 600;
+  margin-right: var(--space-2);
+}
+.explain ul {
+  margin: var(--space-0) 0 0;
+  padding-left: var(--space-1);
+  list-style: none;
+}
+/* Wrapped lines hang past the mark, so the marks stay a clean column. */
+.explain li {
+  padding-left: 1.2em;
+}
+.explain .mark {
+  display: inline-block;
+  width: 1.2em;
+  margin-left: -1.2em;
+  font-weight: 700;
+}
+.explain .mark svg {
+  vertical-align: -2px;
+}
+.explain .count,
+.explain .dim {
+  color: var(--text-dim);
+}
+.explain .ok {
+  color: var(--pin-normal);
+}
+.explain .no {
+  color: var(--pin-none);
+}
+.explain .break {
+  color: var(--pin-sequence);
+}
+.explain .inspect {
+  color: var(--pin-inspect);
+}
+.explain .error {
+  color: var(--danger);
+}

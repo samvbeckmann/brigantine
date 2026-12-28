@@ -266,8 +266,8 @@
     border: 1px solid var(--text-dim);
   }
   .wt-dot.on {
-    background: #4caf7a;
-    border-color: #4caf7a;
+    background: var(--online);
+    border-color: var(--online);
   }
   .wt-dot.warn {
     background: var(--pin-sequence);
