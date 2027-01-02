@@ -3,6 +3,7 @@
   import type { DockviewApi } from "dockview-core";
   import Dock from "$lib/Dock.svelte";
   import TopBar from "$lib/TopBar.svelte";
+  import Party from "$lib/ui/Party.svelte";
   import ContextMenu from "$lib/ui/ContextMenu.svelte";
   import WindowButtons from "$lib/ui/WindowButtons.svelte";
   import { dragWindow } from "$lib/window";
@@ -99,6 +100,7 @@
 </script>
 
 <ContextMenu />
+<Party />
 <div class="app">
   {#if session}
     <TopBar
