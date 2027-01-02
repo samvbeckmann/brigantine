@@ -315,15 +315,6 @@
 </script>
 
 <div class="logic">
-  {#if result?.goal && !finished}
-    <div class="go" class:break={result.goal === "break"}>
-      <GoIcon size={18} />
-      <span>
-        <strong>Go mode{result.goal === "break" ? " with sequence breaks" : ""}</strong>
-        <span class="why">{result.goal === "in" ? "Everything the goal needs is in logic" : "The goal can be reached, but not fully in logic yet"}</span>
-      </span>
-    </div>
-  {/if}
   <div class="toolbar">
     <Select
       label="Slot"
@@ -454,6 +445,16 @@
     {/if}
     </div>
     {/key}
+  {/if}
+
+  {#if result?.goal && !finished}
+    <div class="go" class:break={result.goal === "break"}>
+      <GoIcon size={18} />
+      <span>
+        <strong>Go mode{result.goal === "break" ? " with sequence breaks" : ""}</strong>
+        <span class="why">{result.goal === "in" ? "Everything the goal needs is in logic" : "The goal can be reached, but not fully in logic yet"}</span>
+      </span>
+    </div>
   {/if}
 
   <div class="scroll" use:ownTaps>
@@ -690,7 +691,7 @@
     color: var(--pin-none);
   }
 
-  /* Go mode: a banner over everything else, in its state's color. */
+  /* Go mode: a banner between the counts and the list, in its state's color. */
   .go {
     --c: var(--pin-normal);
     flex: none;
@@ -698,8 +699,9 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
+    margin: var(--space-2) var(--space-3) var(--space-1);
     background: color-mix(in srgb, var(--c) 16%, var(--bg-panel));
-    border-bottom: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+    border-radius: var(--radius);
     line-height: 1.3;
   }
   .go.break {
