@@ -1,7 +1,9 @@
 <!-- The app icon: a compass star over a teal ring, in the app's colors.
      Round and edge to edge: a square tile's corners vanish into a dark
      taskbar, which makes the icon look small.
-     After changing it, run: npx tauri icon src-tauri/icons/source.svg -->
+     After changing it, run: npx tauri icon src-tauri/icons/source.svg
+     icons/dev is the same with a #a77bff ring, for dev builds: run it on a
+     copy, then keep its icon.ico, and its 64x64.png as icon.png. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <circle cx="32" cy="32" r="32" fill="#18181b"/>
   <circle cx="32" cy="32" r="22" fill="none" stroke="#4fb3c8" stroke-width="4.5"/>

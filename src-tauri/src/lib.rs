@@ -77,10 +77,13 @@ pub fn run() {
             // Made here, not from the config alone, so the right-click menu's
             // Paste can read the clipboard without a permission question.
             let config = app.config().app.windows.first().expect("tauri.conf.json has the main window");
-            tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
                 .title(&title)
-                .enable_clipboard_access()
-                .build()?;
+                .enable_clipboard_access();
+            // A purple ring, as build.rs gives the program file.
+            #[cfg(debug_assertions)]
+            let window = window.icon(tauri::include_image!("icons/dev/icon.png"))?;
+            window.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
